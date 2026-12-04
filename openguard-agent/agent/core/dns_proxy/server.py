@@ -21,6 +21,7 @@ from agent.core.dns_proxy.safesearch import build_safesearch_response
 from agent.core.dns_proxy.sinkhole import DomainSinkhole
 from agent.core.dns_proxy.upstream_resolver import UpstreamResolver
 from agent.core.fail_mode import is_emergency_domain
+from agent.core.firewall.doh_domain_hook import is_doh_bootstrap_domain
 from agent.core.logger import get_logger
 
 logger = get_logger("dns.server")
@@ -37,12 +38,14 @@ class DNSProxyServer:
         sinkhole: DomainSinkhole | None = None,
         policy_bridge: Any = None,
         category_map: dict[str, str] | None = None,
+        block_doh: bool = True,
     ) -> None:
         self.host = host
         self.port = int(port)
         self.resolver = resolver or UpstreamResolver()
         self.sinkhole = sinkhole or DomainSinkhole()
         self.policy_bridge = policy_bridge
+        self.block_doh = block_doh
         self._category_map = (
             category_map if category_map is not None else load_category_map(include_doh=True)
         )
@@ -103,6 +106,11 @@ class DNSProxyServer:
         if is_emergency_domain(query.qname):
             self._record_allow(query.qname)
             return self._forward_and_cache(raw_query, query.qname, query.qtype, query.txn_id)
+
+        # 1b. Block public DoH bootstrap domains at DNS layer (OGK-104)
+        if self.block_doh and is_doh_bootstrap_domain(query.qname):
+            self._record_block(query.qname)
+            return self.sinkhole.build_response_and_notify(query, "doh", "doh_bootstrap_blocked")
 
         # 2. Device Locked -> block non-emergency domains
         if self._is_locked():
