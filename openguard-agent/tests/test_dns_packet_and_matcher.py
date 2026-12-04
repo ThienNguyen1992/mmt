@@ -24,6 +24,11 @@ from agent.core.dns_proxy.dns_packet import (
     parse_query,
     set_transaction_id,
 )
+from agent.core.dns_proxy.domain_matcher import (
+    DomainMatcher,
+    domain_matches,
+    extract_registrable_domain,
+)
 
 
 def test_parse_and_build_a_and_cname_responses_preserve_ttl_and_types() -> None:
@@ -87,3 +92,43 @@ def test_truncated_and_malformed_packets_raise_dns_parse_error() -> None:
     bad = struct.pack("!HHHHHH", 1, 0x0100, 1, 0, 0, 0) + b"\x10abc"
     with pytest.raises(DNSParseError):
         parse_query(bad)
+
+
+def test_extract_registrable_domain_etld_plus_one() -> None:
+    assert extract_registrable_domain("docs.google.com.") == "google.com"
+    assert extract_registrable_domain("sub.mail.google.com") == "google.com"
+    assert extract_registrable_domain("sv.hcmus.edu.vn") == "hcmus.edu.vn"
+    assert extract_registrable_domain("portal.example.com.vn") == "example.com.vn"
+
+
+def test_wildcard_subdomain_boundary_and_rule_precedence() -> None:
+    assert domain_matches("m.youtube.com", "youtube.com") is True
+    assert domain_matches("sub.a.example.com", "example.com") is True
+    assert domain_matches("notyoutube.com", "youtube.com") is False
+
+    matcher = DomainMatcher(
+        category_map={
+            "youtube.com": "entertainment",
+            "music.youtube.com": "education",
+            "tiktok.com": "social_media",
+            "roblox.com": "gaming",
+        },
+        blocked_categories={"social_media", "uncategorized"},
+        custom_blocked={"youtube.com"},
+        custom_allowed={"music.youtube.com"},
+    )
+
+    # Longest category match works
+    assert matcher.classify("sub.music.youtube.com") == "education"
+
+    # custom_allowed > custom_blocked
+    assert matcher.decide("music.youtube.com")[0] == "allow"
+    assert matcher.decide("www.youtube.com")[0] == "block"
+    assert matcher.decide("www.tiktok.com") == ("block", "social_media", "category_blocked")
+    assert matcher.decide("sub.roblox.com") == ("allow", "gaming", "default_allow")
+    # Unlisted domain -> uncategorized -> blocked when uncategorized is in blocked_categories
+    assert matcher.decide("random-unknown-site.org") == (
+        "block",
+        "uncategorized",
+        "category_blocked",
+    )
