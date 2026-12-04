@@ -219,3 +219,11 @@ class OpenGuardTrayApp:
             icon.notify(STARTUP_NOTIFY_MESSAGE, STARTUP_NOTIFY_TITLE)
 
         self.icon.run(setup=_setup)
+
+
+def main() -> None:
+    OpenGuardTrayApp().run()
+
+
+if __name__ == "__main__":
+    main()
