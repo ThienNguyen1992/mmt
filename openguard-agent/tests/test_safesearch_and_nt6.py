@@ -3,19 +3,28 @@
 from __future__ import annotations
 
 import socket
+from pathlib import Path
 
+import pytest
+
+from agent.core import config as cfg
+from agent.core import local_store, notifier
 from agent.core.dns_proxy.dns_packet import (
     QTYPE_A,
     QTYPE_AAAA,
     QTYPE_CNAME,
     QTYPE_HTTPS,
     RCODE_NOERROR,
+    RCODE_NXDOMAIN,
+    build_a_response,
     build_query,
     decode_domain_name,
     parse_full_message,
     parse_query,
 )
 from agent.core.dns_proxy.safesearch import build_safesearch_response
+from agent.core.dns_proxy.server import DNSProxyServer
+from agent.core.dns_proxy.upstream_resolver import UpstreamResolver
 
 
 def test_safesearch_google_youtube_bing_duckduckgo_cname_and_nodata() -> None:
@@ -51,3 +60,74 @@ def test_safesearch_google_youtube_bing_duckduckgo_cname_and_nodata() -> None:
 
 def test_non_safesearch_domain_returns_none() -> None:
     assert build_safesearch_response(parse_query(build_query("khanacademy.org"))) is None
+
+
+class _BridgeStub:
+    def __init__(self, locked: bool, policy: dict) -> None:
+        self._locked = locked
+        self._policy = policy
+        self.allowed_queries: list[str] = []
+        self.blocked_queries: list[str] = []
+
+    def is_locked(self) -> bool:
+        return self._locked
+
+    def get_effective_policy(self) -> dict:
+        return self._policy
+
+    def record_domain_query(self, domain: str) -> None:
+        self.allowed_queries.append(domain)
+
+    def record_blocked_domain(self, domain: str) -> None:
+        self.blocked_queries.append(domain)
+
+
+class _StubUpstream(UpstreamResolver):
+    def forward(self, query_bytes: bytes) -> bytes | None:
+        msg = parse_query(query_bytes)
+        return build_a_response(msg, ["103.1.2.3"], ttl=60)
+
+
+def test_nt6_emergency_domains_resolve_even_when_locked_or_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cfg, "DATA_DIR", str(tmp_path))
+    local_store.init_schema()
+    notifier.pop_pending_notifications()
+
+    bridge = _BridgeStub(
+        locked=True,
+        policy={
+            "fail_mode_active": True,
+            "domain_rules": {"blocked_categories": ["entertainment", "social_media"]},
+        },
+    )
+    server = DNSProxyServer(
+        host="127.0.0.1",
+        port=0,
+        resolver=_StubUpstream(),
+        policy_bridge=bridge,
+    )
+    server.start()
+    try:
+        assert server.bound_port is not None
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as cli:
+            cli.settimeout(2.0)
+            # NT6 domain MUST resolve via live UDP socket even when device is locked!
+            cli.sendto(
+                build_query("tongdai111.vn", txn_id=0x7777), ("127.0.0.1", server.bound_port)
+            )
+            raw_nt6, _ = cli.recvfrom(4096)
+            msg_nt6 = parse_full_message(raw_nt6)
+            assert msg_nt6.rcode == RCODE_NOERROR
+            assert len(msg_nt6.answers) == 1
+
+            # Non-NT6 domain MUST be NXDOMAIN while locked
+            cli.sendto(build_query("youtube.com", txn_id=0x8888), ("127.0.0.1", server.bound_port))
+            raw_blk, _ = cli.recvfrom(4096)
+            assert parse_full_message(raw_blk).rcode == RCODE_NXDOMAIN
+    finally:
+        server.stop()
+
+    assert "tongdai111.vn" in bridge.allowed_queries
+    assert "youtube.com" in bridge.blocked_queries

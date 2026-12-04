@@ -16,6 +16,7 @@ FLAG_TC = 0x0200
 FLAG_RD = 0x0100
 FLAG_RA = 0x0080
 RCODE_NOERROR = 0
+RCODE_SERVFAIL = 2
 RCODE_NXDOMAIN = 3
 MAX_COMPRESSION_JUMPS = 16
 
@@ -197,6 +198,11 @@ def build_query(qname: str, qtype: int = QTYPE_A, txn_id: int = 0x1234, rd: bool
 
 def build_nxdomain_response(query: DNSMessage) -> bytes:
     flags = FLAG_QR_RESPONSE | FLAG_RA | (query.flags & FLAG_RD) | RCODE_NXDOMAIN
+    return _build_header(query.txn_id, flags, 1, 0) + query.raw_question
+
+
+def build_servfail_response(query: DNSMessage) -> bytes:
+    flags = FLAG_QR_RESPONSE | FLAG_RA | (query.flags & FLAG_RD) | RCODE_SERVFAIL
     return _build_header(query.txn_id, flags, 1, 0) + query.raw_question
 
 
