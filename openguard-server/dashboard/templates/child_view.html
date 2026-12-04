@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}Hôm nay em đã dùng gì — {{ child.name }}{% endblock %}
+{% block content %}
+<div class="card" style="background: linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%);">
+  <div style="display:flex; flex-wrap:wrap; align-items:center; gap:1rem;">
+    <svg width="56" height="56" viewBox="0 0 64 64" aria-hidden="true">
+      <circle cx="32" cy="32" r="28" fill="#dbeafe" stroke="#2563eb" stroke-width="3"/>
+      <path d="M32 16v16l10 6" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linecap="round"/>
+    </svg>
+    <div>
+      <h2 style="margin:0;">Hôm nay em đã dùng gì? ({{ child.name }})</h2>
+      <p style="margin:0.3rem 0 0; color:var(--muted);">
+        Mọi số liệu dưới đây giống hệt thông tin bố mẹ em xem — OpenGuard Kids luôn minh bạch (NT5).
+      </p>
+    </div>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.5rem;">
+      <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="14" rx="2" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>
+        <path d="M8 20h8" stroke="#16a34a" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+      <h3 style="margin:0;">Ứng dụng em đã mở hôm nay ({{ total_today_min }} phút)</h3>
+    </div>
+    {% if daily_apps %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Ứng dụng</th><th>Thời gian</th></tr></thead>
+        <tbody>
+          {% for app in daily_apps %}
+          <tr>
+            <td>{{ app.app }}</td>
+            <td>{{ app.minutes }} phút</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p style="color:var(--muted);">Hôm nay em chưa dùng ứng dụng nào được ghi nhận.</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.5rem;">
+      <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" fill="#e0e7ff" stroke="#4f46e5" stroke-width="2"/>
+        <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" fill="none" stroke="#4f46e5" stroke-width="1.5"/>
+      </svg>
+      <h3 style="margin:0;">Trang web em đã vào (7 ngày)</h3>
+    </div>
+    {% if top_domains %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Trang web</th><th>Số lượt</th></tr></thead>
+        <tbody>
+          {% for d in top_domains %}
+          <tr>
+            <td>{{ d.domain }}</td>
+            <td>{{ d.count }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p style="color:var(--muted);">Chưa có lượt truy cập trang web nào.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <h3>Những lần ứng dụng hoặc trang web bị tạm chặn</h3>
+  {% if blocked_domains or blocked_apps %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Loại</th><th>Tên</th><th>Số lần</th></tr></thead>
+      <tbody>
+        {% for d in blocked_domains %}
+        <tr><td>Trang web</td><td>{{ d.subject }}</td><td>{{ d.count }}</td></tr>
+        {% endfor %}
+        {% for a in blocked_apps %}
+        <tr><td>Ứng dụng</td><td>{{ a.subject }}</td><td>{{ a.count }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color:var(--muted);">Chưa có mục nào bị chặn trong tuần qua.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.5rem;">
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 2l8 4v6c0 5-3.5 9.5-8 10-4.5-.5-8-5-8-10V6l8-4z" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+    </svg>
+    <h3 style="margin:0;">Nhật ký thay đổi luật của Bố Mẹ (Chỉ đọc)</h3>
+  </div>
+  {% if audit_logs %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Thời gian</th><th>Người thực hiện</th><th>Hành động</th><th>Chi tiết</th></tr></thead>
+      <tbody>
+        {% for log in audit_logs %}
+        <tr>
+          <td>{{ log.created_at.strftime("%Y-%m-%d %H:%M") }}</td>
+          <td>{{ log.actor_role }}</td>
+          <td>{{ log.action }}</td>
+          <td>{{ log.new_value or "-" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color:var(--muted);">Chưa có thay đổi luật nào được ghi nhận.</p>
+  {% endif %}
+</div>
+{% endblock %}

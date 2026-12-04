@@ -27,6 +27,7 @@ from app.models.device import Device
 from app.models.misc import Session as SessionModel
 from app.models.parent import Parent
 from app.schemas.policy import AppRule, AppRulesConfig, DomainRulesConfig, PolicyContent
+from app.services import report_service
 from app.services.policy_service import create_new_policy_version, get_latest_policy
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "dashboard" / "templates"
@@ -153,21 +154,50 @@ def create_child_profile(
 def child_view_page(
     child_id: str,
     request: Request,
+    db: Session = Depends(get_db),
     sess: SessionModel | None = Depends(get_optional_session),
     parent: Parent | None = Depends(get_optional_parent),
 ):
     if sess is None:
         return RedirectResponse(url="/dashboard/login", status_code=302)
-    if sess.role == "child-view" and sess.child_id != child_id:
-        return HTMLResponse("Không có quyền xem hồ sơ trẻ khác.", status_code=403)
+    if sess.role == "child-view":
+        if sess.child_id != child_id:
+            return HTMLResponse("Không có quyền xem hồ sơ trẻ khác.", status_code=403)
+        child = db.query(Child).filter(Child.id == child_id).first()
+    else:
+        child = (
+            db.query(Child).filter(Child.id == child_id, Child.parent_id == sess.parent_id).first()
+        )
+    if not child:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ trẻ")
+
+    daily_apps = report_service.get_daily_app_usage(db, child.id)
+    total_today_min = round(sum(item["duration_sec"] for item in daily_apps) / 60.0, 1)
+    top_domains = report_service.get_top_domains(db, child.id)
+    blocked_domains = report_service.get_blocked_domains_summary(db, child.id)
+    blocked_apps = report_service.get_blocked_apps_summary(db, child.id)
+    audit_logs = (
+        db.query(AuditLog)
+        .filter(AuditLog.child_id == child.id)
+        .order_by(AuditLog.created_at.desc())
+        .limit(30)
+        .all()
+    )
+
     return templates.TemplateResponse(
         request,
-        "base.html",
+        "child_view.html",
         {
             "parent": parent,
             "session": sess,
             "csrf_token": get_form_csrf(request),
-            "flash_message": f"Chế độ minh bạch cho trẻ ({child_id}).",
+            "child": child,
+            "daily_apps": daily_apps,
+            "total_today_min": total_today_min,
+            "top_domains": top_domains,
+            "blocked_domains": blocked_domains,
+            "blocked_apps": blocked_apps,
+            "audit_logs": audit_logs,
         },
     )
 
