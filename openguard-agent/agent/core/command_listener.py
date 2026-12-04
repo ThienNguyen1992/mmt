@@ -1,11 +1,11 @@
 import json
-import random
 import ssl
 import threading
 from collections.abc import Callable
 from urllib.parse import urlparse
 
 import websocket
+from shared.backoff import compute_backoff_with_jitter
 
 from agent.core.cert_pinning import (
     compute_cert_fingerprint,
@@ -132,7 +132,12 @@ class CommandListener(threading.Thread):
 
     def next_reconnect_delay(self) -> float:
         """Tính thời gian chờ reconnect kèm jitter [0, 0.2 * backoff]."""
-        delay = self._backoff + random.uniform(0.0, self._backoff * 0.2)
+        delay = compute_backoff_with_jitter(
+            attempt=1,
+            base_sec=self._backoff,
+            max_sec=self.max_backoff_sec,
+            jitter_ratio=0.2,
+        )
         self._backoff = min(self.max_backoff_sec, self._backoff * 2.0)
         return delay
 

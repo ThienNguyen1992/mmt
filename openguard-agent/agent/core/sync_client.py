@@ -1,11 +1,11 @@
 import hashlib
 import platform
-import random
 import threading
 import time
 from collections.abc import Callable
 
 import requests
+from shared.backoff import compute_backoff_with_jitter
 
 from agent.core.cert_pinning import build_pinned_session, load_expected_fingerprint
 from agent.core.config import load_config, save_config
@@ -295,8 +295,12 @@ class HeartbeatWorker(threading.Thread):
     def next_wait_seconds(self) -> float:
         if self.consecutive_failures == 0:
             return self.interval_sec
-        base = min(self.max_backoff_sec, 5.0 * (2 ** (self.consecutive_failures - 1)))
-        return base + random.uniform(0.0, base * 0.2)
+        return compute_backoff_with_jitter(
+            attempt=self.consecutive_failures,
+            base_sec=5.0,
+            max_sec=self.max_backoff_sec,
+            jitter_ratio=0.2,
+        )
 
     def run(self) -> None:
         while not self.stop_event.is_set():
@@ -376,8 +380,12 @@ class EventSyncWorker(threading.Thread):
     def next_wait_seconds(self) -> float:
         if self.consecutive_failures == 0:
             return self.interval_sec
-        base = min(self.max_backoff_sec, 10.0 * (2 ** (self.consecutive_failures - 1)))
-        return base + random.uniform(0.0, base * 0.2)
+        return compute_backoff_with_jitter(
+            attempt=self.consecutive_failures,
+            base_sec=10.0,
+            max_sec=self.max_backoff_sec,
+            jitter_ratio=0.2,
+        )
 
     def run(self) -> None:
         while not self.stop_event.is_set():
