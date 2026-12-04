@@ -200,16 +200,27 @@ def seed_demo_data(
     )
     db.add_all(events)
 
-    db.add(
-        AuditLog(
-            parent_id=parent.id,
-            child_id=child_an.id,
-            actor_role="parent",
-            action="seed_initial_policy",
-            ip_address="127.0.0.1",
-            old_value=None,
-            new_value=policies[0].content_json,
-        )
+    db.add_all(
+        [
+            AuditLog(
+                parent_id=parent.id,
+                child_id=child_an.id,
+                actor_role="parent",
+                action="seed_initial_policy",
+                ip_address="127.0.0.1",
+                old_value=None,
+                new_value=policies[0].content_json,
+            ),
+            AuditLog(
+                parent_id=parent.id,
+                child_id=child_minh.id,
+                actor_role="parent",
+                action="seed_initial_policy",
+                ip_address="127.0.0.1",
+                old_value=None,
+                new_value=policies[1].content_json,
+            ),
+        ]
     )
     db.add(
         ChildRequest(

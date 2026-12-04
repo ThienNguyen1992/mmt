@@ -54,7 +54,7 @@ def test_seed_demo_data_creates_encrypted_children_signed_policies_and_events(tm
             assert db.query(Child).count() == 2
             assert db.query(Device).count() == 2
             assert db.query(Policy).count() == 2
-            assert db.query(AuditLog).count() == 1
+            assert db.query(AuditLog).count() == 2
             assert db.query(ChildRequest).count() == 1
             assert db.query(Event).count() == summary["events"]
 
