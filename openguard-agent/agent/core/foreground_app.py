@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Any
+import time
+from typing import Any, Callable
 
 
 def get_foreground_process_name() -> str | None:
@@ -77,3 +78,72 @@ def get_foreground_app_group(
             return proc_base, str(rule.get("group") or "other")
 
     return proc_base, "other"
+
+
+class AppSessionTracker:
+    """Emits paired ``app_start`` and ``app_stop`` events with exact foreground duration."""
+
+    def __init__(
+        self,
+        device_id: str | None,
+        child_id: str | None,
+        enforcer: Any,
+        enqueue_fn: Callable[..., Any] | None = None,
+        mono_fn: Callable[[], float] | None = None,
+    ) -> None:
+        self.device_id = device_id
+        self.child_id = child_id
+        self.enforcer = enforcer
+        if enqueue_fn is None:
+            from agent.core.event_queue import enqueue_event
+
+            self.enqueue_fn = enqueue_event
+        else:
+            self.enqueue_fn = enqueue_fn
+        self._mono_fn = mono_fn or time.monotonic
+        self._current_app: str | None = None
+        self._started_mono: float = 0.0
+
+    def _policy_id(self) -> str | None:
+        fn = getattr(self.enforcer, "get_current_policy_id", None)
+        if callable(fn):
+            val = fn()
+            return str(val) if val else None
+        return None
+
+    def update(self, current_process: str | None) -> None:
+        proc = os.path.basename(current_process.strip().lower()) if current_process else None
+        if proc == self._current_app:
+            return
+        now = float(self._mono_fn())
+        policy_id = self._policy_id()
+
+        if self._current_app is not None:
+            dur = max(1, int(round(now - self._started_mono)))
+            self.enqueue_fn(
+                event_type="app_stop",
+                subject=self._current_app,
+                duration_sec=dur,
+                policy_id=policy_id,
+                device_id=self.device_id,
+                child_id=self.child_id,
+            )
+
+        self._current_app = proc
+        if proc is not None:
+            self._started_mono = now
+            self.enqueue_fn(
+                event_type="app_start",
+                subject=proc,
+                duration_sec=0,
+                policy_id=policy_id,
+                device_id=self.device_id,
+                child_id=self.child_id,
+            )
+
+    def update_from_foreground(self, override_process_name: str | None = None) -> None:
+        proc = override_process_name or get_foreground_process_name()
+        self.update(proc)
+
+    def flush(self) -> None:
+        self.update(None)
