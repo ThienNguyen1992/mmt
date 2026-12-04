@@ -1,0 +1,18 @@
+services:
+  openguard-server:
+    build:
+      context: ../..
+      dockerfile: openguard-server/deploy/Dockerfile
+    container_name: openguard-server
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+    environment:
+      - OGK_DATABASE_URL=sqlite:////app/data/ogk_server.db
+      - OGK_COOKIE_SECURE=true
+    volumes:
+      - ../certs:/app/certs
+      - ogk_server_data:/app/data
+
+volumes:
+  ogk_server_data:

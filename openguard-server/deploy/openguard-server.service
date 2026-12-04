@@ -1,0 +1,18 @@
+[Unit]
+Description=OpenGuard Kids HTTPS & WebSocket Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=openguard
+Group=openguard
+WorkingDirectory=/opt/openguard-kids/openguard-server
+Environment="OGK_DATABASE_URL=sqlite:////var/lib/openguard-kids/ogk_server.db"
+Environment="OGK_COOKIE_SECURE=true"
+ExecStart=/opt/openguard-kids/openguard-server/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8443 --ssl-certfile /opt/openguard-kids/openguard-server/certs/server.crt --ssl-keyfile /opt/openguard-kids/openguard-server/certs/server.key
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
