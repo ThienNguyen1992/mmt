@@ -28,6 +28,17 @@ class AppRulesConfig(BaseModel):
             seen.add(key)
         return rules
 
+    @field_validator("group_quotas_min")
+    @classmethod
+    def validate_group_quotas(cls, quotas: Dict[str, int]) -> Dict[str, int]:
+        valid_groups = {"study", "game", "entertainment", "other"}
+        for group_name, minutes in quotas.items():
+            if group_name not in valid_groups:
+                raise ValueError(f"Nhóm ứng dụng không hợp lệ: {group_name}")
+            if minutes < 0:
+                raise ValueError(f"Ngân sách nhóm '{group_name}' không được âm: {minutes}")
+        return quotas
+
 
 class DomainRulesConfig(BaseModel):
     # 6 nhóm: education, entertainment, social_media, gaming, inappropriate, uncategorized
