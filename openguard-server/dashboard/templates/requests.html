@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Yêu cầu từ Trẻ (NT3) — OpenGuard Kids{% endblock %}
+{% block content %}
+<div class="card">
+  <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.5rem;">
+    <div>
+      <h2 style="margin:0;">Yêu cầu Xin thêm giờ & Báo chặn nhầm</h2>
+      <p style="color:var(--muted); margin:0.25rem 0 0;">Duyệt hoặc từ chối tức thì (gửi qua WebSocket/Heartbeat tới máy trẻ).</p>
+    </div>
+    <a class="btn btn-secondary" href="/dashboard">Tổng quan</a>
+  </div>
+</div>
+
+{% for row in items %}
+<div class="card">
+  <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.5rem;">
+    <div>
+      <strong>{{ row.child_name }}</strong> —
+      {% if row.req.request_type == "extra_time" %}
+        Xin thêm {{ row.req.requested_minutes or 15 }} phút
+      {% else %}
+        Báo chặn nhầm: <code>{{ row.req.subject }}</code>
+      {% endif %}
+    </div>
+    <span class="badge {% if row.req.status == 'pending' %}badge-pending{% elif row.req.status == 'approved' %}badge-online{% else %}badge-offline{% endif %}">
+      {{ row.req.status }}
+    </span>
+  </div>
+
+  {% if row.req.status == "pending" %}
+  <form method="post" action="/requests/{{ row.req.id }}/respond" class="actions-row" style="margin-top:0.75rem;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="btn btn-success" type="submit" name="action" value="approve">Duyệt</button>
+    <button class="btn btn-danger" type="submit" name="action" value="reject">Từ chối</button>
+  </form>
+  {% endif %}
+</div>
+{% else %}
+<div class="card">
+  <p style="color:var(--muted);">Hiện chưa có yêu cầu nào từ trẻ.</p>
+</div>
+{% endfor %}
+{% endblock %}

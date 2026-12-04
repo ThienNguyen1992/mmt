@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.csrf import csrf_protect
 from app.core.deps import get_current_device, get_current_parent
+from app.core.ws_manager import manager
 from app.database import get_db
 from app.models.audit import AuditLog
 from app.models.child import Child
@@ -105,5 +106,5 @@ def heartbeat(
         server_policy_version=server_ver,
         policy_update_available=(server_ver != payload.policy_version),
         server_utc=now.isoformat(),
-        pending_commands=[],
+        pending_commands=manager.pop_pending_commands(device_id),
     )

@@ -9,7 +9,7 @@ from slowapi.errors import RateLimitExceeded
 import app.models  # noqa: F401 (ensure models registered on Base.metadata)
 from app.core.rate_limit import limiter
 from app.database import Base, engine
-from app.routers import auth, commands, dashboard, enroll, events, policy, reports
+from app.routers import auth, commands, dashboard, enroll, events, policy, reports, requests
 
 
 @asynccontextmanager
@@ -33,6 +33,7 @@ app.include_router(policy.router)
 app.include_router(commands.router)
 app.include_router(dashboard.router)
 app.include_router(reports.router)
+app.include_router(requests.router)
 
 
 @app.get("/health")
