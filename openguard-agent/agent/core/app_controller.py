@@ -12,6 +12,7 @@ import psutil
 
 from agent.core.config import load_config
 from agent.core.event_queue import enqueue_event
+from agent.core.foreground_app import AppSessionTracker
 from agent.core.logger import get_logger
 from agent.core.notifier import push_notification
 
@@ -190,13 +191,18 @@ class AppController:
         self._already_notified: set[int] = set()
 
     def _get_policy_content_and_id(self) -> tuple[dict, str | None]:
-        raw = self.enforcer.get_content() or {}
+        get_eff_fn = getattr(self.enforcer, "get_effective_policy", None)
+        if callable(get_eff_fn):
+            raw = get_eff_fn() or {}
+        else:
+            raw = self.enforcer.get_content() or {}
         if isinstance(raw.get("policy"), dict):
             content = raw["policy"]
         else:
             content = raw
         policy_id = None
-        get_pid_fn = getattr(self.enforcer, "get_current_policy_id", None)
+        enforcer_obj = getattr(self.enforcer, "enforcer", self.enforcer)
+        get_pid_fn = getattr(enforcer_obj, "get_current_policy_id", None)
         if callable(get_pid_fn):
             pid_val = get_pid_fn()
             policy_id = str(pid_val) if pid_val else None
@@ -270,3 +276,54 @@ class AppController:
             self._already_notified &= alive
         except Exception:
             pass
+
+
+class AppControllerWorker:
+    """Background worker enforcing app rules & tracking foreground sessions every 3s."""
+
+    def __init__(self, runtime, interval_sec: float = 3.0) -> None:
+        self.runtime = runtime
+        self.interval_sec = float(interval_sec)
+        self.controller = AppController(
+            enforcer=runtime,
+            screen_time_counter=getattr(runtime, "screen_time", None),
+        )
+        self.session_tracker = AppSessionTracker(
+            device_id=getattr(runtime, "device_id", None),
+            child_id=getattr(runtime, "child_id", "unknown"),
+            enforcer=getattr(runtime, "enforcer", runtime),
+        )
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def step(self) -> None:
+        self.controller.screen_time_counter = getattr(self.runtime, "screen_time", None)
+        self.controller.enforce_once()
+        if getattr(self.runtime, "is_locked", lambda: False)():
+            self.session_tracker.flush()
+        else:
+            self.session_tracker.update_from_foreground(
+                getattr(self.runtime, "_user_fg_process", None)
+            )
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._thread = threading.Thread(
+            target=self._run_loop, name="app-controller-worker", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
+        self.session_tracker.flush()
+
+    def _run_loop(self) -> None:
+        while not self._stop_event.wait(self.interval_sec):
+            try:
+                self.step()
+            except Exception as exc:
+                logger.warning("AppControllerWorker step lỗi: %s", exc)

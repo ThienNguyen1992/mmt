@@ -18,6 +18,8 @@ class _DummyRuntime:
     def __init__(self, policy: dict[str, Any]) -> None:
         self.policy = policy
         self._extra_minutes_today = 0
+        self._user_idle_sec = 0.0
+        self._user_session_locked = False
         self._lock_flag = False
         self._lock_reason = ""
         self.lock_calls: list[str] = []

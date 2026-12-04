@@ -145,11 +145,16 @@ class AgentRuntime:
         self.workers.append(cmd)
 
     def _start_enforcement_workers(self) -> None:
+        from agent.core.app_controller import AppControllerWorker
         from agent.core.screen_time import ScreenTimeCounter
 
         self.screen_time = ScreenTimeCounter(runtime=self)
         self.screen_time.start()
         self.workers.append(self.screen_time)
+
+        self.app_controller_worker = AppControllerWorker(runtime=self)
+        self.app_controller_worker.start()
+        self.workers.append(self.app_controller_worker)
 
     def _start_housekeeping(self) -> None:
         try:
