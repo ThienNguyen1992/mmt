@@ -10,7 +10,10 @@ from typing import Optional
 
 import psutil
 
+from agent.core.config import load_config
+from agent.core.event_queue import enqueue_event
 from agent.core.logger import get_logger
+from agent.core.notifier import push_notification
 
 logger = get_logger("app_controller")
 
@@ -170,3 +173,100 @@ def terminate_process(pid: int, grace_timeout: float = 2.0) -> bool:
     except psutil.AccessDenied as exc:
         logger.warning("Không đủ quyền terminate PID %s: %s", pid, exc)
         return False
+
+
+class AppController:
+    """Enforces policy app rules and exhausted group budgets against running apps."""
+
+    def __init__(
+        self,
+        enforcer,
+        screen_time_counter=None,
+        on_block_event=None,
+    ) -> None:
+        self.enforcer = enforcer
+        self.screen_time_counter = screen_time_counter
+        self.on_block_event = on_block_event
+        self._already_notified: set[int] = set()
+
+    def _get_policy_content_and_id(self) -> tuple[dict, str | None]:
+        raw = self.enforcer.get_content() or {}
+        if isinstance(raw.get("policy"), dict):
+            content = raw["policy"]
+        else:
+            content = raw
+        policy_id = None
+        get_pid_fn = getattr(self.enforcer, "get_current_policy_id", None)
+        if callable(get_pid_fn):
+            pid_val = get_pid_fn()
+            policy_id = str(pid_val) if pid_val else None
+        elif content.get("policy_id"):
+            policy_id = str(content["policy_id"])
+        return content, policy_id
+
+    def enforce_once(self) -> list[RunningApp]:
+        """Scan processes once, terminate violations, and emit NT4 alerts + events."""
+        content, policy_id = self._get_policy_content_and_id()
+        app_rules = content.get("app_rules") or {
+            "mode": "blacklist",
+            "rules": [],
+            "group_quotas_min": {},
+        }
+
+        blocked: list[RunningApp] = []
+        for app in scan_running_processes():
+            action, group, reason = evaluate_app(app, app_rules)
+
+            if action == "allow" and group and self.screen_time_counter is not None:
+                rem = self.screen_time_counter.get_group_remaining_sec(group)
+                if rem is not None and rem <= 0:
+                    action = "block"
+                    reason = f"group_quota_exhausted:{group}"
+
+            if action == "block":
+                if terminate_process(app.pid):
+                    blocked.append(app)
+                    if app.pid not in self._already_notified:
+                        self._already_notified.add(app.pid)
+                        self._notify_child(app, reason)
+                        cfg = load_config()
+                        enqueue_event(
+                            event_type="blocked_app",
+                            subject=app.name,
+                            policy_id=policy_id,
+                            device_id=cfg.get("device_id") or None,
+                            child_id=cfg.get("child_id") or None,
+                        )
+                        if self.on_block_event:
+                            self.on_block_event(app, group, reason)
+
+        self._cleanup_notified_cache()
+        return blocked
+
+    @staticmethod
+    def _notify_child(app: RunningApp, reason: str) -> None:
+        human_reason = (
+            "Đã hết thời gian dành cho nhóm ứng dụng này hôm nay."
+            if reason.startswith("group_quota_exhausted")
+            else "Ứng dụng nằm trong danh sách hạn chế do Phụ huynh cài đặt."
+        )
+        push_notification(
+            "blocked_app",
+            {
+                "app_name": app.name,
+                "reason": human_reason,
+                "rule_owner": "Phụ huynh",
+                "message": (
+                    f"Ứng dụng '{app.name}' đã được đóng.\n"
+                    f"Lý do: {human_reason}\n"
+                    "Người đặt luật: Phụ huynh."
+                ),
+            },
+        )
+
+    def _cleanup_notified_cache(self) -> None:
+        try:
+            alive = {p.pid for p in psutil.process_iter(["pid"])}
+            self._already_notified &= alive
+        except Exception:
+            pass
