@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Đăng nhập — OpenGuard Kids{% endblock %}
+{% block content %}
+<div class="card" style="max-width: 440px; margin: 2rem auto;">
+  <h2>Đăng nhập Phụ huynh</h2>
+  <p style="color: var(--muted); font-size: 0.9rem;">
+    Quản lý thời gian sử dụng máy, ứng dụng, bộ lọc web và tính minh bạch cho gia đình.
+  </p>
+  <div id="login-error" class="alert-banner" style="display:none; background:#fee2e2; color:#991b1b;"></div>
+  <form id="login-form">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" required placeholder="parent@example.com">
+    <label for="password">Mật khẩu</label>
+    <input id="password" name="password" type="password" required placeholder="••••••••">
+    <button class="btn" type="submit" style="width:100%;">Đăng nhập</button>
+  </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById("login-form").addEventListener("submit", async function (e) {
+  e.preventDefault();
+  const errBox = document.getElementById("login-error");
+  errBox.style.display = "none";
+  const email = document.getElementById("email").value.trim();
+  const password = document.getElementById("password").value;
+  try {
+    const res = await fetch("/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password })
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      errBox.textContent = data.detail || "Đăng nhập thất bại";
+      errBox.style.display = "block";
+      return;
+    }
+    window.location.href = "/dashboard";
+  } catch (err) {
+    errBox.textContent = "Không thể kết nối tới máy chủ OpenGuard Kids";
+    errBox.style.display = "block";
+  }
+});
+</script>
+{% endblock %}

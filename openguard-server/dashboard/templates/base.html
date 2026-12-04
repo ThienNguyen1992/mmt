@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}OpenGuard Kids{% endblock %}</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  {% block head_extra %}{% endblock %}
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/dashboard">OpenGuard Kids</a>
+    <nav class="nav-links">
+      {% if session and session.role == "child-view" %}
+        <a href="/dashboard/child-view/{{ session.child_id }}">Hôm nay em đã dùng gì</a>
+        <a href="/audit?child_id={{ session.child_id }}">Nhật ký luật</a>
+        <form method="post" action="/auth/logout" style="display:inline">
+          <button type="submit">Thoát chế độ xem</button>
+        </form>
+      {% elif parent %}
+        <a href="/dashboard">Tổng quan</a>
+        <a href="/requests">Yêu cầu của trẻ</a>
+        <a href="/audit">Audit Log</a>
+        <button type="button" onclick="ogkLogout()">Đăng xuất</button>
+      {% else %}
+        <a href="/dashboard/login">Đăng nhập</a>
+      {% endif %}
+    </nav>
+  </header>
+
+  <main class="container">
+    {% if flash_message %}
+      <div class="alert-banner">{{ flash_message }}</div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <script>
+    async function ogkLogout() {
+      await fetch("/auth/logout", {
+        method: "POST",
+        headers: { "X-CSRF-Token": "{{ csrf_token or '' }}" }
+      });
+      window.location.href = "/dashboard/login";
+    }
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>
