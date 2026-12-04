@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% block title %}Tổng quan Gia đình — OpenGuard Kids{% endblock %}
+{% block content %}
+<div class="card">
+  <h2>Quản lý Gia đình & Thiết bị</h2>
+  <p style="color: var(--muted); font-size: 0.9rem;">
+    Tài khoản: <strong>{{ parent.email }}</strong> · Yêu cầu chờ duyệt: <strong>{{ pending_requests_count }}</strong>
+    {% if pending_requests_count > 0 %}
+      (<a href="/requests">Xem yêu cầu</a>)
+    {% endif %}
+  </p>
+</div>
+
+<div class="card">
+  <h3>Thêm hồ sơ trẻ mới</h3>
+  <form method="post" action="/dashboard/children">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="grid">
+      <div>
+        <label for="child-name">Tên của trẻ</label>
+        <input id="child-name" name="name" type="text" required maxlength="80" placeholder="Ví dụ: Bé An">
+      </div>
+      <div>
+        <label for="age-group">Nhóm độ tuổi</label>
+        <select id="age-group" name="age_group">
+          <option value="6-11" selected>6–11 tuổi (Chặn MXH & nội dung xấu)</option>
+          <option value="12-15">12–15 tuổi</option>
+        </select>
+      </div>
+    </div>
+    <button class="btn" type="submit">Tạo hồ sơ trẻ</button>
+  </form>
+</div>
+
+<div id="enroll-result" class="alert-banner" style="display:none;"></div>
+
+{% for item in children_data %}
+<div class="card">
+  <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.5rem;">
+    <div>
+      <h3 style="margin:0;">{{ item.child.name }} <span class="badge">{{ item.child.age_group }}</span></h3>
+    </div>
+    <div class="actions-row">
+      <a class="btn btn-secondary" href="/dashboard/children/{{ item.child.id }}/reports">Báo cáo sử dụng</a>
+      <button type="button" class="btn btn-secondary" onclick="openChildView('{{ item.child.id }}')">Chế độ Trẻ em</button>
+    </div>
+  </div>
+
+  <div style="margin-top:0.85rem; padding:0.75rem; background:#f8fafc; border-radius:8px; border:1px solid var(--border);">
+    <label style="display:flex; align-items:flex-start; gap:0.5rem; font-weight:500;">
+      <input type="checkbox" id="consent-{{ item.child.id }}" style="width:auto; margin:0.2rem 0 0;">
+      <span>Tôi là cha mẹ/người giám hộ đồng ý cài đặt (Nghị định 13/2023)</span>
+    </label>
+    <button type="button" class="btn" style="margin-top:0.4rem;" onclick="createEnrollCode('{{ item.child.id }}')">
+      Tạo mã ghép đôi 8 ký tự
+    </button>
+  </div>
+
+  {% if item.devices %}
+    <div class="table-wrap" style="margin-top:0.85rem;">
+      <table>
+        <thead>
+          <tr>
+            <th>Thiết bị</th>
+            <th>Trạng thái</th>
+            <th>Thao tác nhanh</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for dev in item.devices %}
+          <tr>
+            <td>
+              <strong>{{ dev.name }}</strong><br>
+              <small style="color:var(--muted);">{{ dev.id }}</small>
+            </td>
+            <td>
+              {% if not dev.is_active %}
+                <span class="badge badge-offline">Đã gỡ</span>
+              {% elif dev.is_online %}
+                <span class="badge badge-online">Online</span>
+              {% else %}
+                <span class="badge badge-offline">Offline</span>
+              {% endif %}
+            </td>
+            <td>
+              <div class="actions-row">
+                <a class="btn" href="/dashboard/devices/{{ dev.id }}/policy">Chỉnh luật</a>
+                <button type="button" class="btn btn-danger" onclick="sendCmd('{{ dev.id }}', 'lock_now')">Khóa ngay</button>
+                <button type="button" class="btn btn-success" onclick="sendCmd('{{ dev.id }}', 'unlock')">Mở khóa</button>
+                <button type="button" class="btn btn-warning" onclick="sendCmd('{{ dev.id }}', 'add_minutes', 15)">Cộng 15 phút</button>
+                <button type="button" class="btn btn-secondary" onclick="revokeDevice('{{ dev.id }}')">Gỡ thiết bị</button>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p style="color:var(--muted); margin-top:0.75rem;">Chưa có thiết bị nào được ghép đôi cho trẻ này.</p>
+  {% endif %}
+</div>
+{% else %}
+<div class="card">
+  <p>Bạn chưa thêm hồ sơ trẻ nào. Hãy tạo hồ sơ đầu tiên ở biểu mẫu phía trên.</p>
+</div>
+{% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+const CSRF_TOKEN = "{{ csrf_token }}";
+
+async function createEnrollCode(childId) {
+  const cb = document.getElementById("consent-" + childId);
+  const box = document.getElementById("enroll-result");
+  if (!cb || !cb.checked) {
+    alert("Vui lòng xác nhận checkbox đồng ý cài đặt theo Nghị định 13/2023.");
+    return;
+  }
+  const res = await fetch("/enroll/create-code", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": CSRF_TOKEN },
+    body: JSON.stringify({ child_id: childId, consent_confirmed: true })
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    alert(data.detail || "Không tạo được mã ghép đôi");
+    return;
+  }
+  box.textContent = "Mã ghép đôi mới: " + data.code + " (hết hạn lúc " + data.expires_at + ")";
+  box.style.display = "block";
+}
+
+async function sendCmd(deviceId, cmdType, minutes) {
+  const payload = minutes ? { type: cmdType, minutes: minutes } : { type: cmdType };
+  const res = await fetch("/commands/send/" + encodeURIComponent(deviceId), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": CSRF_TOKEN },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    alert(data.detail || "Gửi lệnh thất bại");
+    return;
+  }
+  alert(data.delivered ? "Đã gửi lệnh xuống máy trẻ (<5s)!" : "Máy đang offline — lệnh đã được ghi nhận.");
+}
+
+async function revokeDevice(deviceId) {
+  if (!confirm("Bạn chắc chắn muốn gỡ thiết bị này?")) return;
+  const res = await fetch("/enroll/revoke/" + encodeURIComponent(deviceId), {
+    method: "POST",
+    headers: { "X-CSRF-Token": CSRF_TOKEN }
+  });
+  if (res.ok) window.location.reload();
+}
+
+async function openChildView(childId) {
+  const res = await fetch("/auth/child-view", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": CSRF_TOKEN },
+    body: JSON.stringify({ child_id: childId })
+  });
+  if (res.ok) window.location.href = "/dashboard/child-view/" + encodeURIComponent(childId);
+}
+</script>
+{% endblock %}
