@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import threading
 from dataclasses import dataclass
 from typing import Optional
 
@@ -74,3 +76,41 @@ def scan_running_processes() -> list[RunningApp]:
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             continue
     return apps
+
+
+_hash_cache: dict[str, tuple[int, int, str]] = {}
+_hash_lock = threading.Lock()
+
+
+def clear_hash_cache() -> None:
+    """Clear the cached SHA-256 file digests."""
+    with _hash_lock:
+        _hash_cache.clear()
+
+
+def compute_file_hash(path: Optional[str]) -> Optional[str]:
+    """Compute SHA-256 digest of ``path`` using an ``(st_mtime_ns, st_size)`` cache."""
+    if not path:
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+
+    with _hash_lock:
+        cached = _hash_cache.get(path)
+        if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            return cached[2]
+
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+    except OSError:
+        return None
+
+    digest = h.hexdigest().lower()
+    with _hash_lock:
+        _hash_cache[path] = (st.st_mtime_ns, st.st_size, digest)
+    return digest
