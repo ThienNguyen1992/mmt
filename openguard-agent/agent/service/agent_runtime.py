@@ -21,6 +21,7 @@ class AgentRuntime:
         self.config = load_config()
         self.start_network = start_network
         self.start_dns = start_network if start_dns is None else start_dns
+        self.start_watchdog = start_network
         self.device_id = self.config.get("device_id")
         self.child_id = self.config.get("child_id", "unknown")
         self.server_base_url = (
@@ -92,6 +93,11 @@ class AgentRuntime:
         if self.start_network and self.device_id:
             self._start_network_workers()
         self._start_enforcement_workers()
+        if self.start_watchdog:
+            from agent.core.tray_watchdog import TrayWatchdog
+
+            self.tray_watchdog = TrayWatchdog(runtime=self)
+            self.tray_watchdog.start()
         self._start_housekeeping()
 
     def _refresh_token(self) -> str:
