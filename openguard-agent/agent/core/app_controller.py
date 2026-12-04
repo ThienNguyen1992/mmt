@@ -114,3 +114,59 @@ def compute_file_hash(path: Optional[str]) -> Optional[str]:
     with _hash_lock:
         _hash_cache[path] = (st.st_mtime_ns, st.st_size, digest)
     return digest
+
+
+def evaluate_app(app: RunningApp, app_rules: dict) -> tuple[str, Optional[str], str]:
+    """Evaluate an app against policy rules with priority ``hash > path > name``."""
+    if is_protected_process(app):
+        return "allow", "other", "system_protected"
+
+    mode = str(app_rules.get("mode", "blacklist")).lower()
+    rules = app_rules.get("rules") or []
+    default_action = "block" if mode == "whitelist" else "allow"
+
+    name_lower = (app.name or "").strip().lower()
+    path_lower = (app.exe_path or "").strip().lower()
+    has_hash_rule = any(r.get("match_type") == "hash" for r in rules)
+    file_hash = compute_file_hash(app.exe_path) if has_hash_rule else None
+
+    for match_type in ("hash", "path", "name"):
+        for rule in rules:
+            if rule.get("match_type") != match_type:
+                continue
+            value = str(rule.get("value", "")).strip().lower()
+            if not value:
+                continue
+            matched = (
+                (match_type == "hash" and file_hash is not None and file_hash == value)
+                or (match_type == "path" and path_lower == value)
+                or (match_type == "name" and name_lower == value)
+            )
+            if matched:
+                action = str(rule.get("action", "allow")).lower()
+                reason = f"rule_{match_type}_{action}"
+                return action, str(rule.get("group") or "other"), reason
+
+    reason = "whitelist_not_listed" if default_action == "block" else "default_allow"
+    return default_action, "other", reason
+
+
+def terminate_process(pid: int, grace_timeout: float = 2.0) -> bool:
+    """Gracefully terminate ``pid``, escalating to force-kill on timeout."""
+    if pid in (0, 4) or pid == os.getpid():
+        logger.error("Từ chối kill tiến trình được bảo vệ PID=%s", pid)
+        return False
+    try:
+        p = psutil.Process(pid)
+        p.terminate()
+        try:
+            p.wait(timeout=grace_timeout)
+        except psutil.TimeoutExpired:
+            p.kill()
+            p.wait(timeout=grace_timeout)
+        return True
+    except psutil.NoSuchProcess:
+        return True
+    except psutil.AccessDenied as exc:
+        logger.warning("Không đủ quyền terminate PID %s: %s", pid, exc)
+        return False
