@@ -344,3 +344,32 @@ async def save_policy_editor(
     )
     db.commit()
     return RedirectResponse(url=f"/dashboard/devices/{device_id}/policy?saved=1", status_code=303)
+
+
+@router.get("/dashboard/children/{child_id}/reports", response_class=HTMLResponse)
+def child_reports_page(
+    child_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    sess: SessionModel | None = Depends(get_optional_session),
+    parent: Parent | None = Depends(get_optional_parent),
+):
+    if sess is not None and sess.role == "child-view":
+        return RedirectResponse(url=f"/dashboard/child-view/{sess.child_id}", status_code=302)
+    if parent is None:
+        return RedirectResponse(url="/dashboard/login", status_code=302)
+
+    child = db.query(Child).filter(Child.id == child_id, Child.parent_id == parent.id).first()
+    if not child:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ trẻ")
+
+    return templates.TemplateResponse(
+        request,
+        "reports.html",
+        {
+            "parent": parent,
+            "session": sess,
+            "csrf_token": get_form_csrf(request),
+            "child": child,
+        },
+    )

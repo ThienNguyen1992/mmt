@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}Báo cáo Hoạt động — {{ child.name }}{% endblock %}
+{% block head_extra %}
+<script src="/static/js/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.5rem;">
+    <div>
+      <h2 style="margin:0;">Báo cáo Sử dụng: {{ child.name }}</h2>
+      <p style="color:var(--muted); margin:0.25rem 0 0;">Dữ liệu thật tổng hợp từ thiết bị (chạy 100% LAN/Offline).</p>
+    </div>
+    <div class="actions-row">
+      <a class="btn btn-secondary" href="/dashboard">Tổng quan</a>
+      <a class="btn btn-secondary" href="/dashboard/transparency/{{ child.id }}/export.json">Xuất JSON minh bạch</a>
+    </div>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h3>Thời lượng hôm nay theo giờ (phút)</h3>
+    <canvas id="dailyChart" height="200"></canvas>
+  </div>
+  <div class="card">
+    <h3>Xu hướng 7 ngày gần nhất (phút)</h3>
+    <canvas id="weeklyChart" height="200"></canvas>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h3>Top 10 Ứng dụng (7 ngày)</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Ứng dụng</th><th>Thời lượng (phút)</th></tr></thead>
+        <tbody id="top-apps-body"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card">
+    <h3>Top 10 Tên miền truy cập (eTLD+1)</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Tên miền</th><th>Số lượt</th></tr></thead>
+        <tbody id="top-domains-body"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h3>Thống kê Vi phạm bị Chặn (7 ngày)</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Loại</th><th>Đối tượng</th><th>Số lần chặn</th></tr></thead>
+      <tbody id="blocked-body"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const CHILD_ID = "{{ child.id }}";
+
+function appendCell(row, text) {
+  const td = document.createElement("td");
+  td.textContent = text == null ? "" : String(text);
+  row.appendChild(td);
+}
+
+function renderRows(tbodyId, rows, colGetters) {
+  const tbody = document.getElementById(tbodyId);
+  while (tbody.firstChild) {
+    tbody.removeChild(tbody.firstChild);
+  }
+  if (!rows || rows.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = colGetters.length;
+    td.textContent = "Chưa có dữ liệu.";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+  for (const item of rows) {
+    const tr = document.createElement("tr");
+    for (const getter of colGetters) {
+      appendCell(tr, getter(item));
+    }
+    tbody.appendChild(tr);
+  }
+}
+
+async function loadReports() {
+  const [dailyRes, weeklyRes, appsRes, domainsRes, blockedRes] = await Promise.all([
+    fetch("/reports/" + encodeURIComponent(CHILD_ID) + "/daily"),
+    fetch("/reports/" + encodeURIComponent(CHILD_ID) + "/weekly"),
+    fetch("/reports/" + encodeURIComponent(CHILD_ID) + "/top-apps"),
+    fetch("/reports/" + encodeURIComponent(CHILD_ID) + "/top-domains"),
+    fetch("/reports/" + encodeURIComponent(CHILD_ID) + "/blocked"),
+  ]);
+
+  const daily = await dailyRes.json();
+  const weekly = await weeklyRes.json();
+  const apps = await appsRes.json();
+  const domains = await domainsRes.json();
+  const blocked = await blockedRes.json();
+
+  if (typeof Chart !== "undefined") {
+    new Chart(document.getElementById("dailyChart"), {
+      type: "bar",
+      data: {
+        labels: (daily.hourly || []).map((h) => String(h.hour).padStart(2, "0") + "h"),
+        datasets: [{
+          label: "Phút sử dụng",
+          data: (daily.hourly || []).map((h) => h.minutes),
+          backgroundColor: "#3b82f6"
+        }]
+      }
+    });
+
+    new Chart(document.getElementById("weeklyChart"), {
+      type: "line",
+      data: {
+        labels: (weekly.trend || []).map((d) => d.date),
+        datasets: [{
+          label: "Tổng phút / ngày",
+          data: (weekly.trend || []).map((d) => d.minutes),
+          borderColor: "#16a34a",
+          tension: 0.25
+        }]
+      }
+    });
+  }
+
+  renderRows("top-apps-body", apps.items || [], [
+    (x) => x.app,
+    (x) => x.minutes + " phút"
+  ]);
+  renderRows("top-domains-body", domains.items || [], [
+    (x) => x.domain,
+    (x) => x.count
+  ]);
+
+  const blockedRows = [];
+  for (const d of (blocked.domains || [])) {
+    blockedRows.push({ kind: "Tên miền", subject: d.subject, count: d.count });
+  }
+  for (const a of (blocked.apps || [])) {
+    blockedRows.push({ kind: "Ứng dụng", subject: a.subject, count: a.count });
+  }
+  renderRows("blocked-body", blockedRows, [
+    (x) => x.kind,
+    (x) => x.subject,
+    (x) => x.count
+  ]);
+}
+
+loadReports();
+</script>
+{% endblock %}
