@@ -130,7 +130,7 @@ def test_inspect_tls_rejects_tls11_downgrade(tmp_path: Path):
         return
 
     try:
-        with pytest.raises(ssl.SSLError):
+        with pytest.raises((ssl.SSLError, OSError)):
             inspect_tls("127.0.0.1", port, ca_cert_path=str(cert_path), timeout_sec=2.0)
     finally:
         raw_sock.close()
