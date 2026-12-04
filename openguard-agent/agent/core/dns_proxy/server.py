@@ -43,7 +43,9 @@ class DNSProxyServer:
         self.resolver = resolver or UpstreamResolver()
         self.sinkhole = sinkhole or DomainSinkhole()
         self.policy_bridge = policy_bridge
-        self._category_map = category_map if category_map is not None else load_category_map()
+        self._category_map = (
+            category_map if category_map is not None else load_category_map(include_doh=True)
+        )
 
         self._sock: socket.socket | None = None
         self.bound_port: int | None = None

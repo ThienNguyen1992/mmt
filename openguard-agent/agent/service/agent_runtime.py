@@ -17,9 +17,10 @@ logger = get_logger("agent_runtime")
 class AgentRuntime:
     """Bộ điều phối vòng đời Agent chạy trong Windows Service OGKAgent hoặc console."""
 
-    def __init__(self, start_network: bool = True):
+    def __init__(self, start_network: bool = True, start_dns: bool | None = None):
         self.config = load_config()
         self.start_network = start_network
+        self.start_dns = start_network if start_dns is None else start_dns
         self.device_id = self.config.get("device_id")
         self.child_id = self.config.get("child_id", "unknown")
         self.server_base_url = (
@@ -146,6 +147,7 @@ class AgentRuntime:
 
     def _start_enforcement_workers(self) -> None:
         from agent.core.app_controller import AppControllerWorker
+        from agent.core.dns_proxy.worker import DNSProxyWorker
         from agent.core.screen_time import ScreenTimeCounter
 
         self.screen_time = ScreenTimeCounter(runtime=self)
@@ -155,6 +157,19 @@ class AgentRuntime:
         self.app_controller_worker = AppControllerWorker(runtime=self)
         self.app_controller_worker.start()
         self.workers.append(self.app_controller_worker)
+
+        if self.start_dns:
+            try:
+                dns_worker = DNSProxyWorker(runtime=self)
+                dns_worker.start()
+                self.dns_proxy_worker = dns_worker
+                self.workers.append(dns_worker)
+            except Exception as exc:
+                logger.warning(
+                    "Không thể bật DNSProxyWorker (có thể đang chạy dev non-admin/port 53 bận): %s",
+                    exc,
+                )
+                self.dns_proxy_worker = None
 
     def _start_housekeeping(self) -> None:
         try:

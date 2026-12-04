@@ -21,6 +21,14 @@ DEFAULT_PRESET_BLOCKED: dict[str, set[str]] = {
     "12-15": {"inappropriate"},
 }
 
+DOH_BOOTSTRAP_DOMAINS: tuple[str, ...] = (
+    "dns.google",
+    "cloudflare-dns.com",
+    "mozilla.cloudflare-dns.com",
+    "dns.quad9.net",
+    "dns.adguard-dns.com",
+)
+
 
 def resolve_default_categories_csv() -> Path:
     """Locate ``domain_categories.csv`` in workspace monorepo or packaged data dir."""
@@ -36,7 +44,9 @@ def resolve_default_categories_csv() -> Path:
     return candidates[0]
 
 
-def load_category_map(csv_path: Path | str | None = None) -> dict[str, str]:
+def load_category_map(
+    csv_path: Path | str | None = None, include_doh: bool = False
+) -> dict[str, str]:
     path = Path(csv_path) if csv_path is not None else resolve_default_categories_csv()
     category_map: dict[str, str] = {}
     with path.open("r", encoding="utf-8", newline="") as f:
@@ -47,6 +57,9 @@ def load_category_map(csv_path: Path | str | None = None) -> dict[str, str]:
             if not domain or category not in REQUIRED_CATEGORIES:
                 continue
             category_map[domain] = category
+    if include_doh:
+        for doh_domain in DOH_BOOTSTRAP_DOMAINS:
+            category_map.setdefault(doh_domain, "doh")
     return category_map
 
 
