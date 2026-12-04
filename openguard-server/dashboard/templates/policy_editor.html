@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+{% block title %}Cấu hình Chính sách — {{ device.name }}{% endblock %}
+{% block head_extra %}
+<style>
+  .sched-grid {
+    display: grid;
+    grid-template-columns: 60px repeat(48, 1fr);
+    gap: 2px;
+    min-width: 720px;
+    margin-top: 0.5rem;
+  }
+  .sched-day {
+    font-size: 0.78rem;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+  }
+  .sched-cell {
+    height: 22px;
+    border-radius: 3px;
+    cursor: pointer;
+    border: 1px solid #cbd5e1;
+  }
+  .sched-cell.A {
+    background: #86efac;
+  }
+  .sched-cell.B {
+    background: #fca5a5;
+  }
+  .cat-checks {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 0.4rem;
+    margin-bottom: 0.75rem;
+  }
+  .cat-checks label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-weight: 500;
+    margin: 0;
+  }
+  .cat-checks input {
+    width: auto;
+    margin: 0;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.5rem;">
+    <div>
+      <h2 style="margin:0;">Cấu hình Chính sách: {{ device.name }}</h2>
+      <p style="color:var(--muted); margin:0.25rem 0 0;">Trẻ: <strong>{{ child.name }}</strong> · Phiên bản hiện tại: v{{ current_version }}</p>
+    </div>
+    <a class="btn btn-secondary" href="/dashboard">Quay lại Tổng quan</a>
+  </div>
+</div>
+
+{% if saved %}
+<div class="alert-banner">Đã lưu & ký Ed25519 chính sách mới thành công (v{{ current_version }}).</div>
+{% endif %}
+
+<form method="post" action="/dashboard/devices/{{ device.id }}/policy" id="policy-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="weekly_schedule" id="weekly-schedule-input" value="{{ content.weekly_schedule }}">
+
+  <div class="card">
+    <h3>1. Giới hạn Thời lượng (Phút / Ngày)</h3>
+    <div class="grid">
+      <div>
+        <label for="quota-weekday">Ngày thường (Thứ 2 – Thứ 6)</label>
+        <input id="quota-weekday" name="quota_weekday_min" type="number" min="0" max="1440" value="{{ content.quota_weekday_min }}" required>
+      </div>
+      <div>
+        <label for="quota-weekend">Cuối tuần (Thứ 7 – Chủ nhật)</label>
+        <input id="quota-weekend" name="quota_weekend_min" type="number" min="0" max="1440" value="{{ content.quota_weekend_min }}" required>
+      </div>
+      <div>
+        <label for="game-quota">Ngân sách nhóm Trò chơi (tùy chọn)</label>
+        <input id="game-quota" name="game_quota_min" type="number" min="0" max="1440" value="{{ game_quota_min }}" placeholder="Bỏ trống nếu không giới hạn riêng">
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>2. Khung giờ Tuần 7×48 (Mỗi ô = 30 phút)</h3>
+    <div class="actions-row" style="margin-bottom:0.5rem;">
+      <button type="button" class="btn btn-secondary" onclick="applySchedulePreset('school')">Giờ ban ngày (07:00–21:00)</button>
+      <button type="button" class="btn btn-secondary" onclick="applySchedulePreset('all_allow')">Mở cả tuần (A)</button>
+      <button type="button" class="btn btn-secondary" onclick="applySchedulePreset('all_block')">Khóa toàn bộ (B)</button>
+    </div>
+    <p style="font-size:0.85rem; color:var(--muted);">Xanh (A) = Cho phép · Đỏ (B) = Khóa ngoài giờ. Bấm vào ô để đổi.</p>
+    <div class="table-wrap">
+      <div id="sched-grid" class="sched-grid"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>3. Bộ lọc Web & SafeSearch</h3>
+    <div class="grid">
+      <div>
+        <label for="age-preset">Preset độ tuổi</label>
+        <select id="age-preset" name="age_preset">
+          <option value="6-11" {% if content.domain_rules.age_preset == "6-11" %}selected{% endif %}>6–11 tuổi</option>
+          <option value="12-15" {% if content.domain_rules.age_preset == "12-15" %}selected{% endif %}>12–15 tuổi</option>
+          <option value="custom" {% if content.domain_rules.age_preset == "custom" %}selected{% endif %}>Tùy chỉnh</option>
+        </select>
+      </div>
+      <div style="display:flex; align-items:center; gap:0.5rem; margin-top:1.4rem;">
+        <input type="checkbox" id="safesearch" name="safesearch_enforce" value="true" {% if content.domain_rules.safesearch_enforce %}checked{% endif %} style="width:auto; margin:0;">
+        <label for="safesearch" style="margin:0;">Cưỡng chế SafeSearch (Google, YouTube, Bing, DuckDuckGo)</label>
+      </div>
+    </div>
+
+    <label>Các nhóm trang web cần chặn</label>
+    <div class="cat-checks">
+      {% for cat_key, cat_label in category_options %}
+      <label>
+        <input type="checkbox" name="blocked_categories" value="{{ cat_key }}" {% if cat_key in content.domain_rules.blocked_categories %}checked{% endif %}>
+        <span>{{ cat_label }}</span>
+      </label>
+      {% endfor %}
+    </div>
+
+    <div class="grid">
+      <div>
+        <label for="custom-blocked">Danh sách domain CHẶN thêm (mỗi dòng 1 domain)</label>
+        <textarea id="custom-blocked" name="custom_blocked_domains" rows="3" placeholder="tiktok.com&#10;game-site.example">{{ content.domain_rules.custom_blocked_domains | join('\n') }}</textarea>
+      </div>
+      <div>
+        <label for="custom-allowed">Danh sách domain LUÔN CHO PHÉP (mỗi dòng 1 domain)</label>
+        <textarea id="custom-allowed" name="custom_allowed_domains" rows="3" placeholder="hocmai.vn&#10;vioedu.vn">{{ content.domain_rules.custom_allowed_domains | join('\n') }}</textarea>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>4. Kiểm soát Ứng dụng</h3>
+    <label for="app-mode">Chế độ lọc ứng dụng</label>
+    <select id="app-mode" name="app_mode">
+      <option value="blacklist" {% if content.app_rules.mode == "blacklist" %}selected{% endif %}>Blacklist (Chặn theo danh sách)</option>
+      <option value="whitelist" {% if content.app_rules.mode == "whitelist" %}selected{% endif %}>Whitelist (Chỉ cho phép ứng dụng trong danh sách)</option>
+    </select>
+
+    <label for="app-rules-lines">Danh sách luật ứng dụng (mỗi dòng dạng: <code>match_type|value|action|group</code>)</label>
+    <textarea id="app-rules-lines" name="app_rules_lines" rows="4" placeholder="name|roblox.exe|block|game&#10;name|winword.exe|allow|study">{{ app_rules_text }}</textarea>
+  </div>
+
+  <button class="btn" type="submit" style="width:100%; font-size:1rem; padding:0.75rem;">
+    Lưu & Ký Ed25519 Chính sách
+  </button>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const DAYS = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "CN"];
+const inputEl = document.getElementById("weekly-schedule-input");
+let slots = (inputEl.value || "A".repeat(336)).split("");
+if (slots.length !== 336) slots = "A".repeat(336).split("");
+
+function renderSchedule() {
+  const grid = document.getElementById("sched-grid");
+  grid.innerHTML = "";
+  for (let d = 0; d < 7; d++) {
+    const label = document.createElement("div");
+    label.className = "sched-day";
+    label.textContent = DAYS[d];
+    grid.appendChild(label);
+    for (let s = 0; s < 48; s++) {
+      const idx = d * 48 + s;
+      const cell = document.createElement("div");
+      cell.className = "sched-cell " + (slots[idx] === "B" ? "B" : "A");
+      const h = String(Math.floor(s / 2)).padStart(2, "0");
+      const m = s % 2 === 0 ? "00" : "30";
+      cell.title = DAYS[d] + " " + h + ":" + m;
+      cell.addEventListener("click", function () {
+        slots[idx] = slots[idx] === "A" ? "B" : "A";
+        cell.className = "sched-cell " + slots[idx];
+        inputEl.value = slots.join("");
+      });
+      grid.appendChild(cell);
+    }
+  }
+  inputEl.value = slots.join("");
+}
+
+function applySchedulePreset(kind) {
+  if (kind === "all_allow") {
+    slots = "A".repeat(336).split("");
+  } else if (kind === "all_block") {
+    slots = "B".repeat(336).split("");
+  } else {
+    slots = [];
+    for (let d = 0; d < 7; d++) {
+      for (let s = 0; s < 48; s++) {
+        slots.push(s >= 14 && s < 42 ? "A" : "B");
+      }
+    }
+  }
+  renderSchedule();
+}
+
+renderSchedule();
+</script>
+{% endblock %}
