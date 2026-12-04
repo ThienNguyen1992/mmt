@@ -115,6 +115,7 @@ class AgentRuntime:
             pinned_cert_path=self.pinned_cert_path,
             policy_enforcer=self.enforcer,
             offline_tracker=self.offline_tracker,
+            on_command=self._handle_pending_command,
         )
         hb.start()
         self.workers.append(hb)
@@ -144,6 +145,24 @@ class AgentRuntime:
         )
         cmd.start()
         self.workers.append(cmd)
+
+    def _handle_pending_command(self, cmd: dict) -> None:
+        ctype = cmd.get("type")
+        if ctype == "lock_now":
+            self.lock_device("parent_emergency_lock")
+        elif ctype == "unlock":
+            self.unlock_device()
+        elif ctype == "add_minutes":
+            self.add_extra_minutes(int(cmd.get("minutes", 15)))
+        elif ctype == "wipe_local_cache":
+            self.wipe_local_data()
+        elif ctype in ("notify", "policy_updated", "request_rejected"):
+            try:
+                from agent.core.notifier import push_notification
+
+                push_notification("parent_reply", {"message": cmd.get("message", "")})
+            except ImportError:
+                pass
 
     def _start_enforcement_workers(self) -> None:
         from agent.core.app_controller import AppControllerWorker

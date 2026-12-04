@@ -169,6 +169,7 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 | Method | Path | Auth | CSRF | Mô tả |
 |---|---|---|---|---|
 | `GET` | `/requests` | Cookie (`parent`, `admin`, `child-view`) | Không | Danh sách yêu cầu *Xin thêm giờ* / *Báo chặn nhầm* (`child-view` chỉ xem của mình) |
+| `GET` | `/requests/api` | Cookie (`parent`, `admin`) | Không | Danh sách JSON yêu cầu của trẻ thuộc phụ huynh |
 | `POST` | `/requests/{request_id}/respond` | Cookie (`parent`/`admin`) | Có | Phụ huynh Duyệt/Từ chối (`approved`/`rejected`), tự đẩy WS `add_minutes` hoặc mở `custom_allowed_domains` (ký Ed25519) + ghi event `override_granted` |
 
 ---
@@ -185,6 +186,7 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 
 | Method | Path | Auth | CSRF | Mô tả |
 |---|---|---|---|---|
+| `GET` | `/dashboard/login` | Public | Không | Trang HTML đăng nhập phụ huynh (`POST /auth/login`) |
 | `GET` | `/dashboard` | Cookie (`parent`/`admin`) | Không | Trang tổng quan `1 parent : n child : m device`, trạng thái Online/Offline (120s), nút lệnh khẩn |
 | `POST` | `/dashboard/children` | Cookie (`parent`/`admin`) | Form `csrf_token` | Tạo hồ sơ trẻ mới (`name`, `age_group`: `6-11` \| `12-15`) |
 | `POST` | `/dashboard/devices/{device_id}/policy` | Cookie (`parent`/`admin`) | Form `csrf_token` | Lưu cấu hình Quota, lịch `7×48`, App/Domain rules → parse `PolicyContent` → ký Ed25519 + ghi `AuditLog` |

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Nhật ký Kiểm toán (Audit Log) — OpenGuard Kids{% endblock %}
+{% block content %}
+<div class="card">
+  <h2>Nhật ký Kiểm toán (Append-only Audit Log)</h2>
+  <p style="color:var(--muted); margin:0.25rem 0 0;">
+    Toàn bộ thay đổi luật, ghép đôi thiết bị, lệnh khẩn cấp và yêu cầu xóa dữ liệu được lưu minh bạch.
+  </p>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Thời gian (UTC)</th>
+          <th>Vai trò</th>
+          <th>Hành động</th>
+          <th>IP</th>
+          <th>Giá trị mới</th>
+        </tr>
+      </thead>
+      <tbody id="audit-body"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script id="audit-json-data" type="application/json">{{ logs | tojson }}</script>
+<script>
+const rows = JSON.parse(document.getElementById("audit-json-data").textContent || "[]");
+const tbody = document.getElementById("audit-body");
+if (rows.length === 0) {
+  const tr = document.createElement("tr");
+  const td = document.createElement("td");
+  td.colSpan = 5;
+  td.textContent = "Chưa có nhật ký nào.";
+  tr.appendChild(td);
+  tbody.appendChild(tr);
+} else {
+  for (const item of rows) {
+    const tr = document.createElement("tr");
+    for (const val of [item.created_at, item.actor_role, item.action, item.ip_address, item.new_value || "-"]) {
+      const td = document.createElement("td");
+      td.textContent = val == null ? "" : String(val);
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+}
+</script>
+{% endblock %}

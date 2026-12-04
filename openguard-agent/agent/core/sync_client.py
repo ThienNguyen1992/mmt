@@ -221,6 +221,7 @@ class HeartbeatWorker(threading.Thread):
         policy_enforcer: PolicyEnforcer | None = None,
         on_policy_updated: Callable[[dict | None], None] | None = None,
         offline_tracker=None,
+        on_command: Callable[[dict], None] | None = None,
     ):
         super().__init__(daemon=True, name="OGK-HeartbeatWorker")
         self.server_base_url = server_base_url
@@ -233,6 +234,7 @@ class HeartbeatWorker(threading.Thread):
         self.policy_enforcer = policy_enforcer
         self.on_policy_updated = on_policy_updated
         self.offline_tracker = offline_tracker
+        self.on_command = on_command
         self.stop_event = threading.Event()
         self.last_rtt_ms: float | None = None
         self.consecutive_failures = 0
@@ -274,6 +276,13 @@ class HeartbeatWorker(threading.Thread):
                     )
                     if applied and self.on_policy_updated is not None:
                         self.on_policy_updated(self.policy_enforcer.get_content())
+
+            if self.on_command is not None:
+                for cmd in data.get("pending_commands") or []:
+                    try:
+                        self.on_command(cmd)
+                    except Exception as exc:
+                        logger.warning("Lỗi xử lý pending_command %s: %s", cmd, exc)
 
             return data
         except Exception as exc:

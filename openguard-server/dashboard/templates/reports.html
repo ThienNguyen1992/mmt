@@ -14,6 +14,10 @@
     <div class="actions-row">
       <a class="btn btn-secondary" href="/dashboard">Tổng quan</a>
       <a class="btn btn-secondary" href="/dashboard/transparency/{{ child.id }}/export.json">Xuất JSON minh bạch</a>
+      <form method="post" action="/privacy/{{ child.id }}/delete-all" onsubmit="return confirm('Xóa toàn bộ lịch sử hoạt động của con trên cả Server & Agent?');" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-danger">Xóa toàn bộ dữ liệu của con tôi</button>
+      </form>
     </div>
   </div>
 </div>
