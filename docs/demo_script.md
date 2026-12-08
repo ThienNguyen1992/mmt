@@ -1,6 +1,6 @@
 # Kịch bản Demo 7 Bước — OpenGuard Kids (OGK-089)
 
-Thời lượng dự kiến: **10–12 phút**. Đảm bảo Server HTTPS (`:8443`), Agent Service (`OGKAgent`), Tray UI (`OGKAgentTray.exe`) và Dashboard (`https://localhost:8443/dashboard/login`) đã khởi động sẵn với dữ liệu seed (`demo.parent` / `phuhuynh.demo@openguard.local`).
+Thời lượng dự kiến: **10–12 phút**. Đảm bảo Server HTTPS (`:8443`), Agent Service (`OGKAgent`), Tray UI (`OGKAgentTray.exe`) và Dashboard (`https://localhost:8443/dashboard/login`) đã khởi động sẵn với dữ liệu seed (`demo.parent` / `phuhuynh.demo@example.com`).
 
 ---
 

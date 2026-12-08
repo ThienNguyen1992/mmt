@@ -11,13 +11,19 @@ from app.core.dashboard_auth import get_current_viewer
 from app.database import get_db
 from app.models.child import Child
 from app.models.misc import Session as SessionModel
+from app.models.parent import Parent
 from app.services import report_service
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
 
 def authorize_child_report_access(child_id: str, viewer: SessionModel, db: Session) -> Child:
-    """Enforce ownership for parent/admin (404 on unowned) and strict child_id match (403)."""
+    """Enforce ownership for parent (404), 403 for admin, and strict child_id match (403)."""
+    owner = db.query(Parent).filter(Parent.id == viewer.parent_id).first()
+    if owner is None or owner.role == "admin":
+        raise HTTPException(
+            status_code=403, detail="Tài khoản quản trị không có quyền xem báo cáo trẻ"
+        )
     if viewer.role == "child-view":
         if viewer.child_id != child_id:
             raise HTTPException(status_code=403, detail="Chỉ được xem báo cáo của chính mình")

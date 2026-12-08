@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.core.csrf import validate_csrf_value
@@ -38,6 +38,10 @@ async def delete_all_child_data(
 ):
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập tài khoản phụ huynh")
+    if parent.role != "parent":
+        raise HTTPException(
+            status_code=403, detail="Chỉ tài khoản phụ huynh mới được xóa dữ liệu trẻ"
+        )
 
     content_type = request.headers.get("content-type", "")
     is_json = "application/json" in content_type
@@ -87,14 +91,12 @@ async def delete_all_child_data(
     )
     db.commit()
 
-    if is_json or "application/json" in request.headers.get("accept", ""):
-        return {
-            "child_id": child.id,
-            "deleted_events": int(deleted_events),
-            "deleted_requests": int(deleted_requests),
-            "devices_notified": len(devices),
-        }
-    return RedirectResponse(url="/dashboard", status_code=303)
+    return {
+        "child_id": child.id,
+        "deleted_events": int(deleted_events),
+        "deleted_requests": int(deleted_requests),
+        "devices_notified": len(devices),
+    }
 
 
 @router.get("/dashboard/transparency/{child_id}/export.json")

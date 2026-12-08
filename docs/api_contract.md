@@ -19,6 +19,7 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
   8. `/requests` — Luồng yêu cầu NT3 (*Xin thêm giờ*, *Báo chặn nhầm*)
   9. `/privacy` — Xóa toàn bộ dữ liệu trẻ (Server DB + lệnh `wipe_local_cache` Agent)
   10. `/dashboard` — Giao diện web responsive mobile cho phụ huynh & trẻ
+  11. `/admin` — Quản trị hệ thống (`role="admin"`): chỉ tạo tài khoản Phụ huynh và tạo hồ sơ trẻ cho Phụ huynh
 
 ### Chuẩn xác thực & bảo mật (F5)
 
@@ -182,14 +183,68 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 
 ---
 
-## 12. Nhóm `/dashboard` — Giao diện Web Responsive (Jinja2 + Chart.js Local)
+## 12. Nhóm `/admin` — Quản trị Hệ thống (Chỉ `role="admin"`)
+
+`admin` chỉ có quyền tạo tài khoản Phụ huynh và tạo hồ sơ trẻ cho Phụ huynh; bị từ chối (`403`) ở các endpoint vận hành của Phụ huynh (`/children/*`, `/enroll/*`, `/policy/*`, `/commands/*`, `/requests/*`, `/privacy/*`, `/reports/*`, `/audit`).
 
 | Method | Path | Auth | CSRF | Mô tả |
 |---|---|---|---|---|
-| `GET` | `/dashboard/login` | Public | Không | Trang HTML đăng nhập phụ huynh (`POST /auth/login`) |
-| `GET` | `/dashboard` | Cookie (`parent`/`admin`) | Không | Trang tổng quan `1 parent : n child : m device`, trạng thái Online/Offline (120s), nút lệnh khẩn |
-| `POST` | `/dashboard/children` | Cookie (`parent`/`admin`) | Form `csrf_token` | Tạo hồ sơ trẻ mới (`name`, `age_group`: `6-11` \| `12-15`) |
-| `POST` | `/dashboard/devices/{device_id}/policy` | Cookie (`parent`/`admin`) | Form `csrf_token` | Lưu cấu hình Quota, lịch `7×48`, App/Domain rules → parse `PolicyContent` → ký Ed25519 + ghi `AuditLog` |
-| `GET` | `/dashboard/children/{child_id}/reports` | Cookie (`parent`/`admin`) | Không | Trang biểu đồ ngày/tuần & bảng Top 10 dùng `chart.umd.min.js` local + `textContent` chống XSS |
-| `GET` | `/dashboard/child-view/{child_id}` | Cookie (`parent`, `admin`, `child-view`) | Không | Màn hình *"Hôm nay em đã dùng gì"* cho trẻ + Audit Log chỉ đọc (NT5) |
+| `GET` | `/admin/parents` | Cookie (`admin`) | Không | Liệt kê danh sách Phụ huynh (`role="parent"`) và danh sách trẻ trực thuộc |
+| `POST` | `/admin/parents` | Cookie (`admin`) | Header `X-CSRF-Token` | Tạo tài khoản Phụ huynh mới (`role="parent"`, mật khẩu ≥ 10 ký tự) |
+| `POST` | `/admin/children` | Cookie (`admin`) | Header `X-CSRF-Token` | Tạo hồ sơ trẻ mới gắn vào `parent_id` chỉ định |
+
+---
+
+## 13. Nhóm API cho React Frontend (`openguard-web`)
+
+*(Giao diện HTML cũ trong `openguard-server/dashboard/` đã được tách hoàn toàn sang React `openguard-web/`.)*
+
+| Method | Path | Auth | CSRF | Mô tả |
+|---|---|---|---|---|
 | `GET` | `/dashboard/transparency/{child_id}/export.json` | Cookie (`parent`, `admin`, `child-view`) | Không | Xuất dữ liệu sử dụng & audit log của trẻ dạng JSON |
+| `GET` | `/auth/me` | Cookie (`parent`, `admin`, `child-view`) | Không | Trả về thông tin phiên hiện tại (`parent_id`, `email`, `role`, `child_id`, `csrf_token`) cho React SPA |
+| `GET` | `/children/overview` | Cookie (`parent`, `admin`, `child-view`) | Không | Trả về JSON danh sách trẻ, thiết bị (`is_online`), và số yêu cầu chờ duyệt cho React SPA |
+| `POST` | `/children` | Cookie (`parent`/`admin`) | Header `X-CSRF-Token` | Tạo hồ sơ trẻ mới bằng JSON (`name`, `age_group`) |
+| `GET` | `/devices/{device_id}/policy` | Cookie (`parent`/`admin`) | Không | Lấy JSON Policy hiện hành của thiết bị cho trang React Policy Editor |
+
+---
+
+## 13. Tổng hợp Toàn bộ 37 Endpoint trên Server `:8443` (36 HTTP + 1 WebSocket)
+
+| STT | Method | Endpoint | Nhóm | Ý nghĩa |
+|---|---|---|---|---|
+| 1 | `GET` | `/health` | System | Kiểm tra trạng thái sống của Server (`{"status":"ok"}`) |
+| 2 | `POST` | `/auth/register` | Auth | Đăng ký tài khoản phụ huynh mới (Argon2id, mật khẩu ≥ 10 ký tự) |
+| 3 | `POST` | `/auth/login` | Auth | Đăng nhập phụ huynh, cấp cookie `ogk_session` 12h + `csrf_token` |
+| 4 | `POST` | `/auth/child-view` | Auth | Chuyển sang phiên xem minh bạch chỉ đọc cho trẻ (`role=child-view`) |
+| 5 | `POST` | `/auth/logout` | Auth | Thu hồi session phía server & xóa cookie đăng nhập |
+| 6 | `GET` | `/auth/me` | Auth / SPA | Lấy thông tin người dùng & `csrf_token` của phiên hiện tại cho React |
+| 7 | `POST` | `/enroll/create-code` | Enroll | Tạo mã ghép đôi 8 ký tự (bắt buộc tick đồng ý Nghị định 13/2023) |
+| 8 | `POST` | `/enroll/device` | Enroll | Agent đổi mã 8 ký tự lấy `device_id`, JWT, refresh token & public key Ed25519 |
+| 9 | `POST` | `/enroll/refresh` | Enroll | Agent làm mới `access_token` khi gần hết hạn / gặp WS `4401` |
+| 10 | `POST` | `/enroll/revoke/{device_id}` | Enroll | Phụ huynh thu hồi quyền truy cập của thiết bị |
+| 10b | `GET` | `/enroll/agent-bundle` | Enroll | Tải gói cài đặt `.zip` (certs TLS + `agent_bootstrap.json` + `install_and_enroll.ps1`) cho máy trẻ |
+| 11 | `POST` | `/policy/{device_id}` | Policy | Phụ huynh lưu Policy mới → Server ký Ed25519 & ghi `AuditLog` |
+| 12 | `GET` | `/policy/{device_id}` | Policy | Agent tải Policy mới nhất kèm chữ ký Ed25519 |
+| 13 | `POST` | `/policy/heartbeat/{device_id}` | Policy | Agent báo sống mỗi 60s, gửi trạng thái & nhận lệnh/version mới nhất |
+| 14 | `POST` | `/events/batch` | Events | Agent đẩy lô sự kiện telemetry (idempotent theo `event_id`) |
+| 15 | `WS` | `/commands/ws/{device_id}` | Commands | Kênh WebSocket đẩy lệnh khẩn `< 5s` (`lock_now`, `unlock`, `add_minutes`, `wipe_local_cache`) |
+| 16 | `POST` | `/commands/send/{device_id}` | Commands | Phụ huynh bấm nút gửi lệnh khẩn tới Agent qua WebSocket |
+| 17 | `GET` | `/reports/{child_id}/daily` | Reports | Thống kê tổng thời lượng & số lần chặn trong ngày |
+| 18 | `GET` | `/reports/{child_id}/weekly` | Reports | Thống kê sử dụng 7 ngày gần nhất |
+| 19 | `GET` | `/reports/{child_id}/top-apps` | Reports | Top ứng dụng dùng nhiều nhất |
+| 20 | `GET` | `/reports/{child_id}/top-domains` | Reports | Top tên miền cấp hai (eTLD+1) truy cập nhiều nhất |
+| 21 | `GET` | `/reports/{child_id}/blocked` | Reports | Thống kê app/domain bị chặn |
+| 22 | `GET` | `/requests/api` | Requests | API JSON lấy danh sách yêu cầu NT3 cho React UI |
+| 23 | `POST` | `/requests/{request_id}/respond` | Requests | Phụ huynh Duyệt / Từ chối yêu cầu NT3 (tự đẩy WS/cập nhật Policy) |
+| 24 | `GET` | `/audit` | Audit | Nhật ký thay đổi luật chỉ đọc (JSON) |
+| 25 | `POST` | `/privacy/{child_id}/delete-all` | Privacy | Xóa toàn bộ `Event` & `ChildRequest` trên Server + gửi `wipe_local_cache` xuống Agent |
+| 26 | `GET` | `/children/overview` | SPA JSON | Lấy JSON danh sách trẻ, thiết bị (`is_online`), số yêu cầu chờ duyệt cho React |
+| 27 | `POST` | `/children` | SPA JSON | Tạo hồ sơ trẻ mới từ React UI |
+| 28 | `GET` | `/devices/{device_id}/policy` | SPA JSON | Lấy JSON Policy hiện hành của thiết bị cho trang React Policy Editor |
+| 29 | `GET` | `/dashboard/transparency/{child_id}/export.json` | Export JSON | Xuất toàn bộ dữ liệu minh bạch của trẻ ra file JSON |
+| 30 | `GET` | `/admin/parents` | Admin | Liệt kê danh sách phụ huynh & hồ sơ trẻ (chỉ `role="admin"`) |
+| 31 | `POST` | `/admin/parents` | Admin | Admin tạo tài khoản phụ huynh mới (`role="parent"`) |
+| 32 | `POST` | `/admin/children` | Admin | Admin tạo hồ sơ trẻ cho tài khoản phụ huynh chỉ định |
+
+*(Ngoài 29 API + 1 WebSocket trên còn có `GET /docs`, `GET /openapi.json` của FastAPI Swagger.)*

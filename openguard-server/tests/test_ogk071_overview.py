@@ -97,30 +97,28 @@ def test_overview_renders_only_owned_children_online_offline_and_decree13_contro
     assert login_res.status_code == 200
     csrf_tok = login_res.json()["csrf_token"]
 
-    res = client.get("/dashboard")
+    res = client.get("/children/overview")
     assert res.status_code == 200
-    assert "Be An" in res.text
-    assert "Be Bi Mat" not in res.text
-    assert "Laptop Online" in res.text
-    assert "PC Offline" in res.text
-    assert "Online" in res.text
-    assert "Offline" in res.text
-    assert "Nghị định 13/2023" in res.text
-    assert "Khóa ngay" in res.text
-    assert "Cộng 15 phút" in res.text
+    payload = res.json()
+    assert len(payload["children"]) == 1
+    assert payload["children"][0]["name"] == "Be An"
+    devs = {d["name"]: d["is_online"] for d in payload["children"][0]["devices"]}
+    assert devs == {"Laptop Online": True, "PC Offline": False}
 
-    # POST /dashboard/children without valid CSRF -> 403
+    # POST /children without valid CSRF -> 403
     bad_child = client.post(
-        "/dashboard/children",
-        data={"name": "Be Moi", "age_group": "6-11", "csrf_token": "wrong"},
+        "/children",
+        json={"name": "Be Moi", "age_group": "6-11"},
+        headers={"X-CSRF-Token": "wrong"},
     )
     assert bad_child.status_code == 403
 
-    # POST /dashboard/children with valid CSRF -> 303 redirect and child shows on overview
+    # POST /children with valid CSRF -> 201 and child shows on overview
     good_child = client.post(
-        "/dashboard/children",
-        data={"name": "Be Moi", "age_group": "6-11", "csrf_token": csrf_tok},
-        follow_redirects=False,
+        "/children",
+        json={"name": "Be Moi", "age_group": "6-11"},
+        headers={"X-CSRF-Token": csrf_tok},
     )
-    assert good_child.status_code == 303
-    assert "Be Moi" in client.get("/dashboard").text
+    assert good_child.status_code == 201
+    names = [c["name"] for c in client.get("/children/overview").json()["children"]]
+    assert "Be Moi" in names

@@ -1,3 +1,4 @@
+import argparse
 import threading
 
 from agent.core.config import load_config
@@ -309,3 +310,28 @@ class AgentRuntime:
             "fail_mode_active": eff.get("fail_mode_active", False),
             "fail_mode_reason": eff.get("reason", ""),
         }
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Chạy AgentRuntime trực tiếp trong console (hữu ích cho dev và demo Hyper-V VM)."""
+    parser = argparse.ArgumentParser(description="Chạy OpenGuard Kids AgentRuntime")
+    parser.add_argument(
+        "--no-dns",
+        action="store_true",
+        help="Không bật DNSProxyWorker (tránh đổi DNS máy thật khi dev)",
+    )
+    args = parser.parse_args(argv)
+
+    rt = AgentRuntime(start_network=True, start_dns=not args.no_dns)
+    rt.start()
+    try:
+        while not rt.wait(timeout=1.0):
+            pass
+    except KeyboardInterrupt:
+        logger.info("Nhận Ctrl+C — đang dừng AgentRuntime...")
+    finally:
+        rt.stop()
+
+
+if __name__ == "__main__":
+    main()

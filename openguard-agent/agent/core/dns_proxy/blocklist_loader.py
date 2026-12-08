@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import sys
 from pathlib import Path
 
 from agent.core.dns_proxy.domain_matcher import normalize_domain
@@ -33,11 +34,17 @@ DOH_BOOTSTRAP_DOMAINS: tuple[str, ...] = (
 def resolve_default_categories_csv() -> Path:
     """Locate ``domain_categories.csv`` in workspace monorepo or packaged data dir."""
     here = Path(__file__).resolve()
-    candidates = [
-        here.parents[4] / "openguard-server" / "data" / "domain_categories.csv",
-        here.parents[3] / "data" / "domain_categories.csv",
-        here.parents[2] / "data" / "domain_categories.csv",
-    ]
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "data" / "domain_categories.csv")
+    candidates.extend(
+        [
+            here.parents[4] / "openguard-server" / "data" / "domain_categories.csv",
+            here.parents[3] / "data" / "domain_categories.csv",
+            here.parents[2] / "data" / "domain_categories.csv",
+        ]
+    )
     for path in candidates:
         if path.is_file():
             return path

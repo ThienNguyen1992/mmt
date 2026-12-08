@@ -23,7 +23,7 @@ cd openguard-server
 ```
 
 Script tạo sẵn:
-- **Phụ huynh demo:** `phuhuynh.demo@openguard.local` / `DemoPassword123!`
+- **Phụ huynh demo:** `phuhuynh.demo@example.com` / `DemoPassword123!`
 - **2 hồ sơ trẻ (AES-GCM):** `Bé An` (`6-11`), `Bé Minh` (`12-15`)
 - **2 thiết bị & Policy ký Ed25519**
 - **Lịch sử 7 ngày `Event`** (`app_start`, `app_stop`, `domain_query`, `blocked_app`, `blocked_domain`, `quota_warning`, `unlock_request`, `override_granted`)

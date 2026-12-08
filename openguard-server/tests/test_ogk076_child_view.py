@@ -98,13 +98,22 @@ def test_child_view_displays_shared_usage_svg_and_readonly_audit(child_view_env)
     csrf_tok = login_res.json()["csrf_token"]
     client.post("/auth/child-view", json={"child_id": cid}, headers={"X-CSRF-Token": csrf_tok})
 
-    res = client.get(f"/dashboard/child-view/{cid}")
-    assert res.status_code == 200
-    assert "Hôm nay em đã dùng gì?" in res.text
-    assert "<svg" in res.text
-    assert "winword.exe" in res.text
-    assert "khanacademy.org" in res.text
-    assert "update_policy" in res.text
+    apps_res = client.get(f"/reports/{cid}/top-apps")
+    assert apps_res.status_code == 200
+    assert "winword.exe" in apps_res.text
+
+    dom_res = client.get(f"/reports/{cid}/top-domains")
+    assert dom_res.status_code == 200
+    assert "khanacademy.org" in dom_res.text
+
+    audit_res = client.get("/audit")
+    assert audit_res.status_code == 200
+    assert "update_policy" in audit_res.text
 
     # Child-view cannot edit device policy
-    assert client.get(f"/dashboard/devices/{did}/policy").status_code == 403
+    assert (
+        client.post(
+            f"/policy/{did}", json={"content": {}}, headers={"X-CSRF-Token": csrf_tok}
+        ).status_code
+        == 403
+    )

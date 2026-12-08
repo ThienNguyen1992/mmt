@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.core.csrf import csrf_protect
-from app.core.deps import get_current_device, get_current_parent
+from app.core.deps import get_current_device, get_parent_only
 from app.core.ws_manager import manager
 from app.database import get_db
 from app.models.audit import AuditLog
@@ -25,7 +25,7 @@ def update_policy(
     payload: PolicyUpdateRequest,
     request: Request,
     db: Session = Depends(get_db),
-    parent: Parent = Depends(get_current_parent),
+    parent: Parent = Depends(get_parent_only),
 ):
     device = (
         db.query(Device)

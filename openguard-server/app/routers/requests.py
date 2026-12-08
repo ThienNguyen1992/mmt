@@ -5,19 +5,14 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
 from app.core.csrf import validate_csrf_value
 from app.core.dashboard_auth import (
     SESSION_COOKIE_NAME,
-    get_form_csrf,
     get_optional_parent,
-    get_optional_session,
 )
 from app.core.ws_manager import manager
 from app.database import get_db
@@ -25,49 +20,11 @@ from app.models.audit import AuditLog
 from app.models.child import Child
 from app.models.child_request import ChildRequest
 from app.models.event import Event, EventType
-from app.models.misc import Session as SessionModel
 from app.models.parent import Parent
 from app.schemas.policy import PolicyContent
 from app.services.policy_service import create_new_policy_version, get_latest_policy
 
-TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "dashboard" / "templates"
-templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
-
 router = APIRouter(prefix="/requests", tags=["requests"])
-
-
-@router.get("", response_class=HTMLResponse)
-def requests_page(
-    request: Request,
-    db: Session = Depends(get_db),
-    sess: SessionModel | None = Depends(get_optional_session),
-    parent: Parent | None = Depends(get_optional_parent),
-):
-    if sess is not None and sess.role == "child-view":
-        return RedirectResponse(url=f"/dashboard/child-view/{sess.child_id}", status_code=302)
-    if parent is None:
-        return RedirectResponse(url="/dashboard/login", status_code=302)
-
-    rows = (
-        db.query(ChildRequest, Child)
-        .join(Child, ChildRequest.child_id == Child.id)
-        .filter(Child.parent_id == parent.id)
-        .order_by(ChildRequest.created_at.desc())
-        .limit(100)
-        .all()
-    )
-    items = [{"req": r, "child_name": c.name} for r, c in rows]
-
-    return templates.TemplateResponse(
-        request,
-        "requests.html",
-        {
-            "parent": parent,
-            "session": sess,
-            "csrf_token": get_form_csrf(request),
-            "items": items,
-        },
-    )
 
 
 @router.get("/api")
@@ -77,6 +34,10 @@ def list_requests_json(
 ):
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập phụ huynh")
+    if parent.role != "parent":
+        raise HTTPException(
+            status_code=403, detail="Chỉ tài khoản phụ huynh mới được xem yêu cầu của trẻ"
+        )
     rows = (
         db.query(ChildRequest)
         .join(Child, ChildRequest.child_id == Child.id)
@@ -112,6 +73,10 @@ async def respond_child_request(
 ):
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập phụ huynh")
+    if parent.role != "parent":
+        raise HTTPException(
+            status_code=403, detail="Chỉ tài khoản phụ huynh mới được duyệt yêu cầu của trẻ"
+        )
 
     content_type = request.headers.get("content-type", "")
     is_json = "application/json" in content_type
@@ -236,11 +201,9 @@ async def respond_child_request(
     )
     db.commit()
 
-    if is_json or "application/json" in request.headers.get("accept", ""):
-        return {
-            "request_id": child_req.id,
-            "status": child_req.status,
-            "delivered": delivered,
-            "policy_id": policy_id_for_event,
-        }
-    return RedirectResponse(url="/requests", status_code=303)
+    return {
+        "request_id": child_req.id,
+        "status": child_req.status,
+        "delivered": delivered,
+        "policy_id": policy_id_for_event,
+    }

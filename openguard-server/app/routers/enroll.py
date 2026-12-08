@@ -1,13 +1,16 @@
+import io
+import json
 import secrets
+import zipfile
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.crypto import hash_device_secret
 from app.core.csrf import csrf_protect
-from app.core.deps import get_current_parent
+from app.core.deps import get_parent_only
 from app.core.rate_limit import limiter
 from app.core.security import (
     generate_device_access_token,
@@ -49,7 +52,7 @@ def create_enrollment_code(
     request: Request,
     payload: CreateEnrollmentCodeRequest,
     db: Session = Depends(get_db),
-    parent: Parent = Depends(get_current_parent),
+    parent: Parent = Depends(get_parent_only),
 ):
     if not payload.consent_confirmed:
         raise HTTPException(
@@ -188,7 +191,7 @@ def revoke_device(
     device_id: str,
     request: Request,
     db: Session = Depends(get_db),
-    parent: Parent = Depends(get_current_parent),
+    parent: Parent = Depends(get_parent_only),
 ):
     device = (
         db.query(Device)
@@ -215,3 +218,68 @@ def revoke_device(
     )
     db.commit()
     return {"message": "Đã gỡ thiết bị và thu hồi toàn bộ token"}
+
+
+@router.get("/agent-bundle")
+def download_agent_bundle(
+    request: Request,
+    server_host: str | None = Query(default=None, max_length=255),
+    _parent: Parent = Depends(get_parent_only),
+):
+    """Đóng gói zip cài đặt độc lập (OGKAgent.exe + certs TLS + setup.bat) cho máy trẻ."""
+    target_host = (server_host or "").strip() or (request.url.hostname or "127.0.0.1")
+    target_port = int(settings.server_port)
+
+    ca_path = settings.resolve_path("./certs/ca.crt")
+    srv_cert_path = settings.resolve_path(settings.tls_cert_path)
+    agent_exe_path = settings.resolve_path("../openguard-agent/dist/OGKAgent.exe")
+
+    bootstrap_json = json.dumps(
+        {"server_host": target_host, "server_port": target_port},
+        indent=2,
+    )
+    setup_bat = (
+        "@echo off\r\n"
+        'cd /d "%~dp0"\r\n'
+        'if not exist "OGKAgent.exe" (\r\n'
+        "  echo Khong tim thay OGKAgent.exe trong thu muc giai nen.\r\n"
+        "  pause\r\n"
+        "  exit /b 1\r\n"
+        ")\r\n"
+        'set /p CODE="Nhap ma ghep doi 8 ky tu tu Web Dashboard: "\r\n'
+        f"OGKAgent.exe --enroll --code %CODE% --host {target_host} --port {target_port}\r\n"
+        "if errorlevel 1 (\r\n"
+        "  echo Ghep doi that bai! Kiem tra lai ma hoac ket noi Server.\r\n"
+        "  pause\r\n"
+        "  exit /b 1\r\n"
+        ")\r\n"
+        "echo Ghep doi thanh cong! Dang khoi chay AgentRuntime va Tray UI...\r\n"
+        'start "OpenGuard Agent Runtime" cmd /k "cd /d ""%~dp0"" && OGKAgent.exe --runtime"\r\n'
+        'start "OpenGuard Tray UI" cmd /k "cd /d ""%~dp0"" && OGKAgent.exe --tray"\r\n'
+    )
+    readme_txt = (
+        "OpenGuard Kids - Bo cai dat doc lap (khong can cai Python)\n"
+        f"Server dich: https://{target_host}:{target_port}\n\n"
+        "1. Giai nen toan bo file zip nay vao mot thu muc (vd C:\\OpenGuardKids).\n"
+        "2. Chuot phai setup.bat -> Run as administrator.\n"
+        "3. Nhap ma ghep doi 8 ky tu lay tu Web Dashboard.\n"
+        "   He thong se tu dong xac thuc cert, ghep doi va bat Agent + Tray UI!\n"
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("agent_bootstrap.json", bootstrap_json)
+        zf.writestr("setup.bat", setup_bat)
+        zf.writestr("README_INSTALL.txt", readme_txt)
+        if agent_exe_path.is_file():
+            zf.write(agent_exe_path, arcname="OGKAgent.exe")
+        if ca_path.is_file():
+            zf.write(ca_path, arcname="certs/ca.crt")
+        if srv_cert_path.is_file():
+            zf.write(srv_cert_path, arcname="certs/server.crt")
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="OpenGuardKids-Agent-Setup.zip"'},
+    )

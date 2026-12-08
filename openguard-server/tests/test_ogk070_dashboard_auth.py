@@ -41,21 +41,33 @@ def server_client():
     engine.dispose()
 
 
-def test_login_page_and_local_static_assets_without_external_cdn(server_client) -> None:
-    client, _ = server_client
-    resp = client.get("/dashboard/login")
-    assert resp.status_code == 200
-    assert 'name="viewport"' in resp.text
-    assert 'href="/static/css/style.css"' in resp.text
-    assert "/auth/login" in resp.text
-    assert "cdn.jsdelivr.net" not in resp.text
+def test_auth_me_requires_session_and_returns_role_and_csrf(server_client) -> None:
+    client, TestingSession = server_client
+    assert client.get("/auth/me").status_code == 401
 
-    chart_js = client.get("/static/js/chart.umd.min.js")
-    assert chart_js.status_code == 200
-    assert len(chart_js.content) > 50_000
+    db = TestingSession()
+    try:
+        db.add(
+            Parent(
+                email="me-070@example.com",
+                password_hash=hash_password("StrongPass123!"),
+                role="parent",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
 
-    css = client.get("/static/css/style.css")
-    assert css.status_code == 200
+    login_res = client.post(
+        "/auth/login",
+        json={"email": "me-070@example.com", "password": "StrongPass123!"},
+    )
+    assert login_res.status_code == 200
+
+    me = client.get("/auth/me")
+    assert me.status_code == 200
+    assert me.json()["role"] == "parent"
+    assert me.json()["csrf_token"]
 
 
 def test_child_view_session_blocked_from_parent_dashboard_and_isolated(server_client) -> None:
@@ -92,9 +104,14 @@ def test_child_view_session_blocked_from_parent_dashboard_and_isolated(server_cl
     )
     assert cv_res.status_code == 200
 
-    dash = client.get("/dashboard", follow_redirects=False)
-    assert dash.status_code == 302
-    assert dash.headers["location"] == f"/dashboard/child-view/{child_a_id}"
+    me = client.get("/auth/me")
+    assert me.status_code == 200
+    assert me.json()["role"] == "child-view"
+    assert me.json()["child_id"] == child_a_id
 
-    other = client.get(f"/dashboard/child-view/{child_b_id}")
+    ov = client.get("/children/overview")
+    assert ov.status_code == 200
+    assert [c["id"] for c in ov.json()["children"]] == [child_a_id]
+
+    other = client.get(f"/reports/{child_b_id}/daily")
     assert other.status_code == 403

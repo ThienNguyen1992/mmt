@@ -58,11 +58,11 @@ def test_e2e_enroll_ed25519_policy_idempotent_event_batch_and_report(pipeline_cl
 
     # 2. Create AES-GCM encrypted Child & 8-char enrollment code
     child_res = client.post(
-        "/dashboard/children",
-        data={"name": "Bé An E2E", "age_group": "6-11", "csrf_token": csrf_tok},
-        follow_redirects=False,
+        "/children",
+        json={"name": "Bé An E2E", "age_group": "6-11"},
+        headers={"X-CSRF-Token": csrf_tok},
     )
-    assert child_res.status_code == 303
+    assert child_res.status_code == 201
     child = db.query(Child).filter(Child.parent_id == parent_id).first()
     assert child is not None
     assert child.name == "Bé An E2E"

@@ -9,9 +9,15 @@ from sqlalchemy.orm import sessionmaker
 
 import app.models  # noqa: F401
 from app.core import crypto
+from app.core.security import verify_password
 from app.database import Base
 from app.models import AuditLog, Child, ChildRequest, Device, Event, Parent, Policy
-from scripts.seed_demo_data import DEMO_PARENT_EMAIL, seed_demo_data
+from scripts.seed_demo_data import (
+    DEMO_ADMIN_EMAIL,
+    DEMO_LEGACY_PARENT_EMAIL,
+    DEMO_PARENT_EMAIL,
+    seed_demo_data,
+)
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
 
@@ -50,7 +56,18 @@ def test_seed_demo_data_creates_encrypted_children_signed_policies_and_events(tm
             # Idempotent on second run
             second = seed_demo_data(db, signer=signer)
             assert second["status"] == "already_seeded"
-            assert db.query(Parent).filter(Parent.email == DEMO_PARENT_EMAIL).count() == 1
+            assert (
+                db.query(Parent)
+                .filter(Parent.email == DEMO_ADMIN_EMAIL, Parent.role == "admin")
+                .count()
+                == 1
+            )
+            assert (
+                db.query(Parent)
+                .filter(Parent.email == DEMO_PARENT_EMAIL, Parent.role == "parent")
+                .count()
+                == 1
+            )
             assert db.query(Child).count() == 2
             assert db.query(Device).count() == 2
             assert db.query(Policy).count() == 2
@@ -83,6 +100,37 @@ def test_seed_demo_data_creates_encrypted_children_signed_policies_and_events(tm
         test_engine.dispose()
 
 
+def test_seed_demo_data_migrates_legacy_demo_email(tmp_path):
+    db_file = tmp_path / "legacy_seed.db"
+    test_engine = create_engine(f"sqlite:///{db_file}", future=True)
+    Base.metadata.create_all(bind=test_engine)
+    SessionLocal = sessionmaker(bind=test_engine, autoflush=False, autocommit=False)
+
+    db = SessionLocal()
+    try:
+        db.add(
+            Parent(
+                email=DEMO_LEGACY_PARENT_EMAIL,
+                password_hash="legacy-password",
+                role="parent",
+                failed_login_count=3,
+            )
+        )
+        db.commit()
+
+        summary = seed_demo_data(db)
+
+        assert summary["status"] == "already_seeded"
+        migrated = db.query(Parent).filter(Parent.email == DEMO_PARENT_EMAIL).one()
+        assert migrated.failed_login_count == 0
+        assert migrated.locked_until is None
+        assert verify_password("DemoPassword123!", migrated.password_hash)
+        assert db.query(Parent).filter(Parent.email == DEMO_LEGACY_PARENT_EMAIL).count() == 0
+    finally:
+        db.close()
+        test_engine.dispose()
+
+
 def test_seed_demo_data_cli_execution(tmp_path):
     db_file = tmp_path / "cli_seed.db"
     env = os.environ.copy()
@@ -102,7 +150,9 @@ def test_seed_demo_data_cli_execution(tmp_path):
     assert db_file.exists()
 
     with sqlite3.connect(db_file) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM parents").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM parents").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM parents WHERE role = 'admin'").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM parents WHERE role = 'parent'").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM children").fetchone()[0] == 2
         assert conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0] == 2
         assert conn.execute("SELECT COUNT(*) FROM policies").fetchone()[0] == 2

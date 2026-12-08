@@ -1,0 +1,574 @@
+{
+  "info": {
+    "name": "OpenGuard Kids API (v1.0)",
+    "_postman_id": "a7f1c312-90ab-4f5e-b6c1-ogk112postman",
+    "description": "Postman Collection v2.1 cho OpenGuard Kids Backend (:8443) với dữ liệu mẫu & auto-save biến môi trường (csrf_token, child_id, device_id, enroll_code, device_token).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "https://localhost:8443" },
+    { "key": "csrf_token", "value": "" },
+    { "key": "child_id", "value": "" },
+    { "key": "device_id", "value": "" },
+    { "key": "enroll_code", "value": "" },
+    { "key": "device_token", "value": "" },
+    { "key": "refresh_token", "value": "" },
+    { "key": "request_id", "value": "" },
+    { "key": "new_parent_id", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Health & Auth",
+      "item": [
+        {
+          "name": "GET /health",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/health"
+          }
+        },
+        {
+          "name": "POST /auth/register (Phụ huynh mới)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"phuhuynh.test@example.com\",\n  \"password\": \"ParentTest123!\"\n}"
+            },
+            "url": "{{base_url}}/auth/register"
+          }
+        },
+        {
+          "name": "POST /auth/login (Tài khoản Demo Seed)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.csrf_token) pm.collectionVariables.set('csrf_token', data.csrf_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"phuhuynh.demo@example.com\",\n  \"password\": \"DemoPassword123!\"\n}"
+            },
+            "url": "{{base_url}}/auth/login"
+          }
+        },
+        {
+          "name": "GET /auth/me",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.csrf_token) pm.collectionVariables.set('csrf_token', data.csrf_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/auth/me"
+          }
+        },
+        {
+          "name": "POST /auth/child-view (Bật chế độ Trẻ em)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"child_id\": \"{{child_id}}\"\n}"
+            },
+            "url": "{{base_url}}/auth/child-view"
+          }
+        },
+        {
+          "name": "POST /auth/logout",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-CSRF-Token", "value": "{{csrf_token}}" }],
+            "url": "{{base_url}}/auth/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Children & Overview",
+      "item": [
+        {
+          "name": "GET /children/overview (Tự lưu child_id & device_id đầu tiên)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.children && data.children.length > 0) {",
+                  "    pm.collectionVariables.set('child_id', data.children[0].id);",
+                  "    if (data.children[0].devices && data.children[0].devices.length > 0) {",
+                  "      pm.collectionVariables.set('device_id', data.children[0].devices[0].id);",
+                  "    }",
+                  "  }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/children/overview"
+          }
+        },
+        {
+          "name": "POST /children (Thêm hồ sơ trẻ mới)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.id) pm.collectionVariables.set('child_id', data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Bé An Postman\",\n  \"age_group\": \"6-11\"\n}"
+            },
+            "url": "{{base_url}}/children"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Enroll & Device Tokens",
+      "item": [
+        {
+          "name": "POST /enroll/create-code (Tạo mã 8 ký tự - Nghị định 13/2023)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.code) pm.collectionVariables.set('enroll_code', data.code);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"child_id\": \"{{child_id}}\",\n  \"parent_consent_confirmed\": true\n}"
+            },
+            "url": "{{base_url}}/enroll/create-code"
+          }
+        },
+        {
+          "name": "POST /enroll/device (Agent ghép đôi lấy JWT & Public Key)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.device_id) pm.collectionVariables.set('device_id', data.device_id);",
+                  "  if (data.access_token) pm.collectionVariables.set('device_token', data.access_token);",
+                  "  if (data.refresh_token) pm.collectionVariables.set('refresh_token', data.refresh_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"{{enroll_code}}\",\n  \"fingerprint\": \"postman-lab-hw-fingerprint-001\",\n  \"device_name\": \"Postman-Virtual-PC\"\n}"
+            },
+            "url": "{{base_url}}/enroll/device"
+          }
+        },
+        {
+          "name": "POST /enroll/refresh (Làm mới Access Token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.access_token) pm.collectionVariables.set('device_token', data.access_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}"
+            },
+            "url": "{{base_url}}/enroll/refresh"
+          }
+        },
+        {
+          "name": "POST /enroll/revoke/{device_id}",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-CSRF-Token", "value": "{{csrf_token}}" }],
+            "url": "{{base_url}}/enroll/revoke/{{device_id}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Policy & Heartbeat",
+      "item": [
+        {
+          "name": "GET /devices/{device_id}/policy (Phụ huynh xem Policy)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/devices/{{device_id}}/policy"
+          }
+        },
+        {
+          "name": "POST /policy/{device_id} (Lưu & Ký Ed25519 Policy)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": {\n    \"quota_weekday_min\": 60,\n    \"quota_weekend_min\": 120,\n    \"weekly_schedule\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\n    \"app_rules\": {\n      \"mode\": \"blacklist\",\n      \"rules\": [\n        { \"match_type\": \"name\", \"value\": \"steam.exe\", \"action\": \"block\", \"group\": \"game\" }\n      ],\n      \"group_quotas_min\": { \"game\": 30 }\n    },\n    \"domain_rules\": {\n      \"age_preset\": \"6-11\",\n      \"blocked_categories\": [\"social_media\", \"gaming\", \"inappropriate\"],\n      \"custom_blocked_domains\": [\"example-blocked.test\"],\n      \"custom_allowed_domains\": [\"hocmai.vn\", \"tongdai111.vn\"],\n      \"safesearch_enforce\": true\n    }\n  }\n}"
+            },
+            "url": "{{base_url}}/policy/{{device_id}}"
+          }
+        },
+        {
+          "name": "GET /policy/{device_id} (Agent tải Policy ký Ed25519)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{device_token}}" }],
+            "url": "{{base_url}}/policy/{{device_id}}"
+          }
+        },
+        {
+          "name": "POST /policy/heartbeat/{device_id} (Agent báo sống 60s)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{device_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policy_version\": 1,\n  \"quota_used_min\": 15,\n  \"is_locked\": false,\n  \"offline_since_iso\": null\n}"
+            },
+            "url": "{{base_url}}/policy/heartbeat/{{device_id}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Events Batch",
+      "item": [
+        {
+          "name": "POST /events/batch (Agent đẩy sự kiện telemetry)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{device_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"events\": [\n    {\n      \"idempotency_key\": \"postman-evt-001\",\n      \"ts\": \"2026-12-06T09:00:00Z\",\n      \"device_id\": \"{{device_id}}\",\n      \"child_id\": \"{{child_id}}\",\n      \"type\": \"app_stop\",\n      \"subject\": \"chrome.exe\",\n      \"duration_sec\": 300\n    },\n    {\n      \"idempotency_key\": \"postman-evt-002\",\n      \"ts\": \"2026-12-06T09:01:00Z\",\n      \"device_id\": \"{{device_id}}\",\n      \"child_id\": \"{{child_id}}\",\n      \"type\": \"domain_blocked\",\n      \"subject\": \"facebook.com\",\n      \"duration_sec\": 0\n    }\n  ]\n}"
+            },
+            "url": "{{base_url}}/events/batch"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Commands & Requests NT3",
+      "item": [
+        {
+          "name": "POST /commands/send/{device_id} (Khóa ngay - lock_now)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"lock_now\"\n}"
+            },
+            "url": "{{base_url}}/commands/send/{{device_id}}"
+          }
+        },
+        {
+          "name": "POST /commands/send/{device_id} (Mở khóa - unlock)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"unlock\"\n}"
+            },
+            "url": "{{base_url}}/commands/send/{{device_id}}"
+          }
+        },
+        {
+          "name": "POST /commands/send/{device_id} (Cộng +15 phút)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"add_minutes\",\n  \"minutes\": 15\n}"
+            },
+            "url": "{{base_url}}/commands/send/{{device_id}}"
+          }
+        },
+        {
+          "name": "GET /requests/api (Danh sách yêu cầu NT3)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.items && data.items.length > 0) {",
+                  "    pm.collectionVariables.set('request_id', data.items[0].id);",
+                  "  }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/requests/api"
+          }
+        },
+        {
+          "name": "POST /requests/{request_id}/respond (Duyệt yêu cầu)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"approve\",\n  \"parent_note\": \"Đồng ý cho con dùng thêm\"\n}"
+            },
+            "url": "{{base_url}}/requests/{{request_id}}/respond"
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Reports, Audit & Privacy",
+      "item": [
+        {
+          "name": "GET /reports/{child_id}/daily",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/reports/{{child_id}}/daily"
+          }
+        },
+        {
+          "name": "GET /reports/{child_id}/weekly",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/reports/{{child_id}}/weekly"
+          }
+        },
+        {
+          "name": "GET /reports/{child_id}/top-apps",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/reports/{{child_id}}/top-apps"
+          }
+        },
+        {
+          "name": "GET /reports/{child_id}/top-domains",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/reports/{{child_id}}/top-domains"
+          }
+        },
+        {
+          "name": "GET /reports/{child_id}/blocked",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/reports/{{child_id}}/blocked"
+          }
+        },
+        {
+          "name": "GET /audit (Nhật ký minh bạch)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{base_url}}/audit"
+          }
+        },
+        {
+          "name": "GET /dashboard/transparency/{child_id}/export.json",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/dashboard/transparency/{{child_id}}/export.json"
+          }
+        },
+        {
+          "name": "POST /privacy/{child_id}/delete-all (Xóa toàn bộ dữ liệu trẻ)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-CSRF-Token", "value": "{{csrf_token}}" }],
+            "url": "{{base_url}}/privacy/{{child_id}}/delete-all"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Admin (Chỉ tạo Phụ huynh & Hồ sơ trẻ)",
+      "item": [
+        {
+          "name": "POST /auth/login (Admin Seed)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.csrf_token) pm.collectionVariables.set('csrf_token', data.csrf_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@example.com\",\n  \"password\": \"AdminPassword123!\"\n}"
+            },
+            "url": "{{base_url}}/auth/login"
+          }
+        },
+        {
+          "name": "GET /admin/parents",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/admin/parents"
+          }
+        },
+        {
+          "name": "POST /admin/parents (Admin tạo Phụ huynh)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.id) pm.collectionVariables.set('new_parent_id', data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"phuhuynh.admincreated@example.com\",\n  \"password\": \"ParentPass123!\"\n}"
+            },
+            "url": "{{base_url}}/admin/parents"
+          }
+        },
+        {
+          "name": "POST /admin/children (Admin tạo bé cho Phụ huynh)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"parent_id\": \"{{new_parent_id}}\",\n  \"name\": \"Bé Bông\",\n  \"age_group\": \"6-11\"\n}"
+            },
+            "url": "{{base_url}}/admin/children"
+          }
+        }
+      ]
+    }
+  ]
+}

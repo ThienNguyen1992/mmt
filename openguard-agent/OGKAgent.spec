@@ -1,12 +1,23 @@
 # -*- mode: python ; coding: utf-8 -*-
 
-
 a = Analysis(
     ['agent/main.py'],
-    pathex=['.'],
+    pathex=['.', '../openguard-shared'],
     binaries=[],
-    datas=[],
-    hiddenimports=[],
+    datas=[
+        ('../openguard-server/data/domain_categories.csv', 'data'),
+        ('agent/tray/icon.ico', 'agent/tray'),
+    ],
+    hiddenimports=[
+        'pystray._win32',
+        'PIL._tkinter_finder',
+        'tkinter',
+        'tkinter.simpledialog',
+        'tkinter.messagebox',
+        'shared.network_constants',
+        'shared.schedule_utils',
+        'shared.backoff',
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

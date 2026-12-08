@@ -54,6 +54,16 @@ def get_current_admin(parent: Parent = Depends(get_current_parent)) -> Parent:
     return parent
 
 
+def get_parent_only(parent: Parent = Depends(get_current_parent)) -> Parent:
+    """Chỉ cho phép vai trò parent (chặn admin gọi các API nghiệp vụ riêng của phụ huynh)."""
+    if parent.role != "parent":
+        raise HTTPException(
+            status_code=403,
+            detail="Tài khoản admin chỉ có quyền tạo phụ huynh và tạo thông tin bé",
+        )
+    return parent
+
+
 def get_current_viewer(
     db_session: SessionModel = Depends(get_current_session),
 ) -> SessionModel:

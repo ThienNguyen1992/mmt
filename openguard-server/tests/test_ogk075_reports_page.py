@@ -75,18 +75,12 @@ def test_reports_page_uses_local_chartjs_and_xss_safe_textcontent(reports_ui_env
         db.close()
 
     client.post("/auth/login", json={"email": "p-075@example.com", "password": "Pass123!"})
-    res = client.get(f"/dashboard/children/{cid}/reports")
-    assert res.status_code == 200
-    assert "/static/js/chart.umd.min.js" in res.text
-    assert "cdn." not in res.text
-    # Ensure DOM rendering uses textContent and avoids unsafe innerHTML
-    assert "td.textContent" in res.text
-    assert "innerHTML" not in res.text
-    # Jinja autoescapes child.name containing <script>
-    assert "<script>alert(1)</script>" not in res.text
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in res.text
+    export_res = client.get(f"/dashboard/transparency/{cid}/export.json")
+    assert export_res.status_code == 200
+    assert "application/json" in export_res.headers["content-type"]
+    assert export_res.json()["child"]["name"] == "<script>alert(1)</script>"
 
-    # /reports API still returns the raw JSON subject safely for textContent rendering
+    # /reports API returns raw JSON subject safely for React JSX/textContent rendering
     api_res = client.get(f"/reports/{cid}/top-apps")
     assert api_res.status_code == 200
     assert api_res.json()["items"][0]["app"] == "<script>alert(2)</script>"

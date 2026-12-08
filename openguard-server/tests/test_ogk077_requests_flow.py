@@ -133,7 +133,7 @@ def test_nt3_extra_time_and_wrong_block_full_approval_loop(requests_env) -> None
         "/auth/login", json={"email": "pa-077@example.com", "password": "Pass123!"}
     )
     csrf_a = login_a.json()["csrf_token"]
-    assert "hocmai.vn" in client.get("/requests").text
+    assert "hocmai.vn" in client.get("/requests/api").text
 
     # Missing CSRF -> 403
     assert (

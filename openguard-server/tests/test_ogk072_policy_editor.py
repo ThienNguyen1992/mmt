@@ -87,43 +87,62 @@ def test_policy_editor_saves_signed_version_writes_audit_and_enforces_csrf(
     assert login_res.status_code == 200
     csrf_tok = login_res.json()["csrf_token"]
 
-    page = client.get(f"/dashboard/devices/{d1_id}/policy")
+    page = client.get(f"/devices/{d1_id}/policy")
     assert page.status_code == 200
-    assert "7×48" in page.text
+    assert page.json()["device_id"] == d1_id
 
     # Unowned device returns 404
-    assert client.get(f"/dashboard/devices/{d2_id}/policy").status_code == 404
+    assert client.get(f"/devices/{d2_id}/policy").status_code == 404
 
     schedule_336 = ("B" * 14 + "A" * 28 + "B" * 6) * 7
-    form_payload = {
-        "csrf_token": csrf_tok,
-        "quota_weekday_min": "75",
-        "quota_weekend_min": "150",
-        "game_quota_min": "40",
-        "weekly_schedule": schedule_336,
-        "age_preset": "6-11",
-        "safesearch_enforce": "true",
-        "blocked_categories": ["social_media", "inappropriate"],
-        "custom_blocked_domains": "tiktok.com\ngame-bad.example",
-        "custom_allowed_domains": "hocmai.vn",
-        "app_mode": "blacklist",
-        "app_rules_lines": "name|roblox.exe|block|game\nname|winword.exe|allow|study",
+    policy_payload = {
+        "content": {
+            "quota_weekday_min": 75,
+            "quota_weekend_min": 150,
+            "weekly_schedule": schedule_336,
+            "app_rules": {
+                "mode": "blacklist",
+                "rules": [
+                    {
+                        "match_type": "name",
+                        "value": "roblox.exe",
+                        "action": "block",
+                        "group": "game",
+                    },
+                    {
+                        "match_type": "name",
+                        "value": "winword.exe",
+                        "action": "allow",
+                        "group": "study",
+                    },
+                ],
+                "group_quotas_min": {"game": 40},
+            },
+            "domain_rules": {
+                "age_preset": "6-11",
+                "safesearch_enforce": True,
+                "blocked_categories": ["social_media", "inappropriate"],
+                "custom_blocked_domains": ["tiktok.com", "game-bad.example"],
+                "custom_allowed_domains": ["hocmai.vn"],
+            },
+        }
     }
 
     # Missing CSRF -> 403
     bad_post = client.post(
-        f"/dashboard/devices/{d1_id}/policy",
-        data={**form_payload, "csrf_token": "tampered"},
+        f"/policy/{d1_id}",
+        json=policy_payload,
+        headers={"X-CSRF-Token": "tampered"},
     )
     assert bad_post.status_code == 403
 
     # Valid POST -> creates signed Policy v1 + AuditLog
     ok_post = client.post(
-        f"/dashboard/devices/{d1_id}/policy",
-        data=form_payload,
-        follow_redirects=False,
+        f"/policy/{d1_id}",
+        json=policy_payload,
+        headers={"X-CSRF-Token": csrf_tok},
     )
-    assert ok_post.status_code == 303
+    assert ok_post.status_code == 200
 
     db = TestingSession()
     try:
