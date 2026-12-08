@@ -48,6 +48,7 @@ class ScreenTimeCounter:
         self._quota_used_sec: int = 0
         self._quota_used_sec_by_group: dict[str, int] = {}
         self._schedule_locked: bool = False
+        self._schedule_override_until: datetime | None = None
         self._locked_emitted_reason: str | None = None
         self._sent_warnings: set[int] = set()
         self._in_grace: bool = False
@@ -160,6 +161,20 @@ class ScreenTimeCounter:
             self._exhausted_groups_notified.clear()
             self._save_today_usage()
 
+    def grant_unlock_window(self, extra_minutes: int = 0) -> None:
+        """Xóa trạng thái khóa/ân hạn và tạm cho phép vượt khung giờ khi phụ huynh mở khóa."""
+        with self._lock:
+            self._in_grace = False
+            self._grace_elapsed_sec = 0
+            self._locked_emitted_reason = None
+            self._schedule_locked = False
+            if extra_minutes > 0:
+                from datetime import timedelta
+
+                self._schedule_override_until = self._safe_now() + timedelta(
+                    minutes=int(extra_minutes)
+                )
+
     def _rollover_if_new_day(self, today_str: str) -> None:
         if today_str == self._current_date:
             return
@@ -271,7 +286,11 @@ class ScreenTimeCounter:
             policy_id = str(content.get("policy_id")) if content.get("policy_id") else None
 
             weekly_schedule = content.get("weekly_schedule") or ("A" * 336)
-            if not is_allowed_now(weekly_schedule, current_now):
+            override_active = (
+                self._schedule_override_until is not None
+                and current_now < self._schedule_override_until
+            )
+            if not is_allowed_now(weekly_schedule, current_now) and not override_active:
                 self._schedule_locked = True
                 self._emit_lock("outside_weekly_schedule", policy_id=policy_id)
                 return

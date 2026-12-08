@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSo
 from jwt import PyJWTError
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.core.csrf import csrf_protect
 from app.core.deps import get_parent_only
 from app.core.security import decode_access_token
@@ -94,6 +95,8 @@ async def send_emergency_command(
         raise HTTPException(status_code=422, detail="Loại lệnh khẩn không hợp lệ")
 
     payload = dict(command)
+    if payload.get("type") == "unlock" and "minutes" not in payload:
+        payload["minutes"] = settings.unlock_default_extra_minutes
     payload["issued_at"] = datetime.now(timezone.utc).isoformat()
     sent = await manager.send_command(device_id, payload)
 

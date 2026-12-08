@@ -122,6 +122,7 @@ class AgentRuntime:
             pinned_cert_path=self.pinned_cert_path,
             policy_enforcer=self.enforcer,
             offline_tracker=self.offline_tracker,
+            on_policy_updated=self._on_policy_updated,
             on_command=self._handle_pending_command,
         )
         hb.start()
@@ -146,19 +147,28 @@ class AgentRuntime:
             ca_cert_path=self.verify_cert_path,
             pinned_cert_path=self.pinned_cert_path,
             on_lock_now=lambda _cmd: self.lock_device("parent_emergency_lock"),
-            on_unlock=lambda _cmd: self.unlock_device(),
+            on_unlock=lambda cmd: self.unlock_device(
+                extra_minutes=int((cmd or {}).get("minutes", 0))
+            ),
             on_add_minutes=lambda mins, _cmd: self.add_extra_minutes(mins),
             on_wipe_local_cache=lambda _cmd: self.wipe_local_data(),
         )
         cmd.start()
         self.workers.append(cmd)
 
+    def _on_policy_updated(self, _content: dict) -> None:
+        """Khi phụ huynh cập nhật Policy mới, tính lại hạn mức từ 0 theo số phút mới."""
+        if self.screen_time:
+            self.screen_time.reset_counters()
+        if self._lock_flag and self._lock_reason == "quota_exceeded":
+            self.unlock_device()
+
     def _handle_pending_command(self, cmd: dict) -> None:
         ctype = cmd.get("type")
         if ctype == "lock_now":
             self.lock_device("parent_emergency_lock")
         elif ctype == "unlock":
-            self.unlock_device()
+            self.unlock_device(extra_minutes=int(cmd.get("minutes", 0)))
         elif ctype == "add_minutes":
             self.add_extra_minutes(int(cmd.get("minutes", 15)))
         elif ctype == "wipe_local_cache":
@@ -252,10 +262,15 @@ class AgentRuntime:
             pass
         logger.info("Thiết bị chuyển sang trạng thái LOCKED: %s", reason)
 
-    def unlock_device(self) -> None:
+    def unlock_device(self, extra_minutes: int = 0) -> None:
         self._lock_flag = False
         self._lock_reason = ""
-        logger.info("Thiết bị được MỞ KHÓA theo lệnh phụ huynh")
+        mins = max(0, int(extra_minutes))
+        if mins > 0:
+            self._extra_minutes_today += mins
+        if self.screen_time:
+            self.screen_time.grant_unlock_window(mins)
+        logger.info("Thiết bị được MỞ KHÓA theo lệnh phụ huynh (extra_minutes=%s)", mins)
 
     def add_extra_minutes(self, minutes: int) -> None:
         self._extra_minutes_today += int(minutes)

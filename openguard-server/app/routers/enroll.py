@@ -246,6 +246,9 @@ def download_agent_bundle(
         "  pause\r\n"
         "  exit /b 1\r\n"
         ")\r\n"
+        "echo Dang dung tien trinh OGKAgent cu (neu co)...\r\n"
+        "taskkill /F /IM OGKAgent.exe >nul 2>&1\r\n"
+        "timeout /t 1 /nobreak >nul\r\n"
         'set /p CODE="Nhap ma ghep doi 8 ky tu tu Web Dashboard: "\r\n'
         f"OGKAgent.exe --enroll --code %CODE% --host {target_host} --port {target_port}\r\n"
         "if errorlevel 1 (\r\n"
@@ -253,9 +256,40 @@ def download_agent_bundle(
         "  pause\r\n"
         "  exit /b 1\r\n"
         ")\r\n"
-        "echo Ghep doi thanh cong! Dang khoi chay AgentRuntime va Tray UI...\r\n"
-        'start "OpenGuard Agent Runtime" cmd /k "cd /d ""%~dp0"" && OGKAgent.exe --runtime"\r\n'
-        'start "OpenGuard Tray UI" cmd /k "cd /d ""%~dp0"" && OGKAgent.exe --tray"\r\n'
+        "echo Ghep doi thanh cong! Dang dang ky tu chay ngam khi khoi dong Windows...\r\n"
+        'set "BASE_DIR=%~dp0"\r\n'
+        'if "%BASE_DIR:~-1%"=="\\" set "BASE_DIR=%BASE_DIR:~0,-1%"\r\n'
+        'schtasks /Create /TN "OpenGuardKids_Runtime" '
+        '/TR "wscript.exe \\"%BASE_DIR%\\run_hidden.vbs\\" --runtime" '
+        "/SC ONLOGON /RL HIGHEST /F >nul 2>&1\r\n"
+        'schtasks /Create /TN "OpenGuardKids_Tray" '
+        '/TR "wscript.exe \\"%BASE_DIR%\\run_hidden.vbs\\" --tray" '
+        "/SC ONLOGON /RL HIGHEST /F >nul 2>&1\r\n"
+        "echo Dang khoi chay ngam AgentRuntime va Tray UI...\r\n"
+        'wscript.exe "%~dp0run_hidden.vbs" --runtime\r\n'
+        "timeout /t 2 /nobreak >nul\r\n"
+        'wscript.exe "%~dp0run_hidden.vbs" --tray\r\n'
+        "echo Da bat chay ngam va tu khoi dong cung Windows! Khong con cua so terminal nao.\r\n"
+        "echo Kiem tra icon khien xanh OpenGuard Kids o goc duoi ben phai man hinh.\r\n"
+        "pause\r\n"
+    )
+    run_hidden_vbs = (
+        'Set fso = CreateObject("Scripting.FileSystemObject")\r\n'
+        "baseDir = fso.GetParentFolderName(WScript.ScriptFullName)\r\n"
+        'Set sh = CreateObject("WScript.Shell")\r\n'
+        "sh.CurrentDirectory = baseDir\r\n"
+        'arg = ""\r\n'
+        "If WScript.Arguments.Count > 0 Then arg = WScript.Arguments(0)\r\n"
+        'sh.Run """" & baseDir & "\\OGKAgent.exe"" " & arg, 0, False\r\n'
+    )
+    start_hidden_bat = (
+        "@echo off\r\n"
+        'cd /d "%~dp0"\r\n'
+        "taskkill /F /IM OGKAgent.exe >nul 2>&1\r\n"
+        "timeout /t 1 /nobreak >nul\r\n"
+        'wscript.exe "%~dp0run_hidden.vbs" --runtime\r\n'
+        "timeout /t 2 /nobreak >nul\r\n"
+        'wscript.exe "%~dp0run_hidden.vbs" --tray\r\n'
     )
     readme_txt = (
         "OpenGuard Kids - Bo cai dat doc lap (khong can cai Python)\n"
@@ -263,13 +297,16 @@ def download_agent_bundle(
         "1. Giai nen toan bo file zip nay vao mot thu muc (vd C:\\OpenGuardKids).\n"
         "2. Chuot phai setup.bat -> Run as administrator.\n"
         "3. Nhap ma ghep doi 8 ky tu lay tu Web Dashboard.\n"
-        "   He thong se tu dong xac thuc cert, ghep doi va bat Agent + Tray UI!\n"
+        "   He thong se tu dong xac thuc cert, ghep doi va chay ngam Agent + Tray UI!\n"
+        "4. Neu khoi dong lai VM, chay start_hidden.bat (Run as admin) de bat lai ngam.\n"
     )
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("agent_bootstrap.json", bootstrap_json)
         zf.writestr("setup.bat", setup_bat)
+        zf.writestr("start_hidden.bat", start_hidden_bat)
+        zf.writestr("run_hidden.vbs", run_hidden_vbs)
         zf.writestr("README_INSTALL.txt", readme_txt)
         if agent_exe_path.is_file():
             zf.write(agent_exe_path, arcname="OGKAgent.exe")

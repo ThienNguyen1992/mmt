@@ -34,6 +34,8 @@ def test_download_agent_bundle_requires_auth_and_returns_valid_zip():
         names = set(zf.namelist())
         assert "agent_bootstrap.json" in names
         assert "setup.bat" in names
+        assert "start_hidden.bat" in names
+        assert "run_hidden.vbs" in names
         assert "OGKAgent.exe" in names
         assert "README_INSTALL.txt" in names
         bootstrap = json.loads(zf.read("agent_bootstrap.json").decode("utf-8"))

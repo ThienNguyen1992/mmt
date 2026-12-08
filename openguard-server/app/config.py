@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     # Khoảng thời gian không có heartbeat (120s = 2 chu kỳ) để đánh dấu thiết bị là Offline
     device_online_threshold_sec: int = 120
 
+    # Số phút mặc định cộng thêm cho trẻ khi phụ huynh bấm "Mở khóa" trên Web
+    unlock_default_extra_minutes: int = 5
+
     # --- 8. Bảo mật Cookie ---
     # Cờ Secure cho Cookie: bắt buộc True ở prod/lab để cookie chỉ truyền qua kết nối HTTPS
     cookie_secure: bool = True

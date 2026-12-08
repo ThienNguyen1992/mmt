@@ -271,11 +271,45 @@ def seed_demo_data(
     }
 
 
+def seed_fresh_minimal(db) -> dict:
+    """Seed sạch chỉ 1 Admin + 1 Phụ huynh + 1 Bé An trống (0 thiết bị) để cài Hyper-V từ đầu."""
+    admin = _ensure_admin_account(db)
+    parent = Parent(
+        email=DEMO_PARENT_EMAIL,
+        password_hash=hash_password(DEMO_PARENT_PASSWORD),
+        role="parent",
+    )
+    db.add(parent)
+    db.flush()
+
+    child_an = Child(parent_id=parent.id, age_group="6-11")
+    child_an.name = "Bé An"
+    db.add(child_an)
+    db.commit()
+    return {
+        "status": "fresh_minimal_seeded",
+        "admin_id": admin.id,
+        "parent_id": parent.id,
+        "children": 1,
+        "devices": 0,
+    }
+
+
 def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Seed OpenGuard Kids demo database")
+    parser.add_argument(
+        "--fresh-minimal",
+        action="store_true",
+        help="Chỉ tạo 1 Admin, 1 Phụ huynh và 1 Bé An trống (0 thiết bị)",
+    )
+    args = parser.parse_args()
+
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
-        summary = seed_demo_data(db)
+        summary = seed_fresh_minimal(db) if args.fresh_minimal else seed_demo_data(db)
         print(f"[OGK-014] Seed demo data complete: {summary}")
     finally:
         db.close()
