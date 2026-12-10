@@ -19,7 +19,6 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
   8. `/requests` — Luồng yêu cầu NT3 (*Xin thêm giờ*, *Báo chặn nhầm*)
   9. `/privacy` — Xóa toàn bộ dữ liệu trẻ (Server DB + lệnh `wipe_local_cache` Agent)
   10. `/dashboard` — Giao diện web responsive mobile cho phụ huynh & trẻ
-  11. `/admin` — Quản trị hệ thống (`role="admin"`): chỉ tạo tài khoản Phụ huynh và tạo hồ sơ trẻ cho Phụ huynh
 
 ### Chuẩn xác thực & bảo mật (F5)
 
@@ -183,19 +182,7 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 
 ---
 
-## 12. Nhóm `/admin` — Quản trị Hệ thống (Chỉ `role="admin"`)
-
-`admin` chỉ có quyền tạo tài khoản Phụ huynh và tạo hồ sơ trẻ cho Phụ huynh; bị từ chối (`403`) ở các endpoint vận hành của Phụ huynh (`/children/*`, `/enroll/*`, `/policy/*`, `/commands/*`, `/requests/*`, `/privacy/*`, `/reports/*`, `/audit`).
-
-| Method | Path | Auth | CSRF | Mô tả |
-|---|---|---|---|---|
-| `GET` | `/admin/parents` | Cookie (`admin`) | Không | Liệt kê danh sách Phụ huynh (`role="parent"`) và danh sách trẻ trực thuộc |
-| `POST` | `/admin/parents` | Cookie (`admin`) | Header `X-CSRF-Token` | Tạo tài khoản Phụ huynh mới (`role="parent"`, mật khẩu ≥ 10 ký tự) |
-| `POST` | `/admin/children` | Cookie (`admin`) | Header `X-CSRF-Token` | Tạo hồ sơ trẻ mới gắn vào `parent_id` chỉ định |
-
----
-
-## 13. Nhóm API cho React Frontend (`openguard-web`)
+## 12. Nhóm API cho React Frontend (`openguard-web`)
 
 *(Giao diện HTML cũ trong `openguard-server/dashboard/` đã được tách hoàn toàn sang React `openguard-web/`.)*
 
@@ -243,8 +230,5 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 | 27 | `POST` | `/children` | SPA JSON | Tạo hồ sơ trẻ mới từ React UI |
 | 28 | `GET` | `/devices/{device_id}/policy` | SPA JSON | Lấy JSON Policy hiện hành của thiết bị cho trang React Policy Editor |
 | 29 | `GET` | `/dashboard/transparency/{child_id}/export.json` | Export JSON | Xuất toàn bộ dữ liệu minh bạch của trẻ ra file JSON |
-| 30 | `GET` | `/admin/parents` | Admin | Liệt kê danh sách phụ huynh & hồ sơ trẻ (chỉ `role="admin"`) |
-| 31 | `POST` | `/admin/parents` | Admin | Admin tạo tài khoản phụ huynh mới (`role="parent"`) |
-| 32 | `POST` | `/admin/children` | Admin | Admin tạo hồ sơ trẻ cho tài khoản phụ huynh chỉ định |
 
 *(Ngoài 29 API + 1 WebSocket trên còn có `GET /docs`, `GET /openapi.json` của FastAPI Swagger.)*

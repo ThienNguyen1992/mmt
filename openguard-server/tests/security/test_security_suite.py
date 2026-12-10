@@ -115,10 +115,7 @@ def test_idor_parent_isolation_and_3_role_rbac(sec_client) -> None:
     client, db = sec_client
     pa = Parent(email="pa-084@example.com", password_hash=hash_password("Pass123!"), role="parent")
     pb = Parent(email="pb-084@example.com", password_hash=hash_password("Pass123!"), role="parent")
-    admin = Parent(
-        email="adm-084@example.com", password_hash=hash_password("Pass123!"), role="admin"
-    )
-    db.add_all([pa, pb, admin])
+    db.add_all([pa, pb])
     db.flush()
 
     ca1 = Child(parent_id=pa.id, name_enc="An A", age_group="6-11")
@@ -202,10 +199,8 @@ def test_idor_parent_isolation_and_3_role_rbac(sec_client) -> None:
         json={"content": {}},
         headers={"X-CSRF-Token": csrf_a},
     ).status_code in (401, 403)
-
-    # Admin login accepted
-    adm_login = client.post(
-        "/auth/login", json={"email": "adm-084@example.com", "password": "Pass123!"}
-    )
-    assert adm_login.status_code == 200
-    assert adm_login.json()["role"] == "admin"
+    assert client.post(
+        "/children",
+        json={"name": "Blocked Child", "age_group": "6-11"},
+        headers={"X-CSRF-Token": csrf_a},
+    ).status_code in (401, 403)

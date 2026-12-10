@@ -13,7 +13,6 @@ from app.core.security import verify_password
 from app.database import Base
 from app.models import AuditLog, Child, ChildRequest, Device, Event, Parent, Policy
 from scripts.seed_demo_data import (
-    DEMO_ADMIN_EMAIL,
     DEMO_LEGACY_PARENT_EMAIL,
     DEMO_PARENT_EMAIL,
     seed_demo_data,
@@ -56,12 +55,6 @@ def test_seed_demo_data_creates_encrypted_children_signed_policies_and_events(tm
             # Idempotent on second run
             second = seed_demo_data(db, signer=signer)
             assert second["status"] == "already_seeded"
-            assert (
-                db.query(Parent)
-                .filter(Parent.email == DEMO_ADMIN_EMAIL, Parent.role == "admin")
-                .count()
-                == 1
-            )
             assert (
                 db.query(Parent)
                 .filter(Parent.email == DEMO_PARENT_EMAIL, Parent.role == "parent")
@@ -150,8 +143,7 @@ def test_seed_demo_data_cli_execution(tmp_path):
     assert db_file.exists()
 
     with sqlite3.connect(db_file) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM parents").fetchone()[0] == 2
-        assert conn.execute("SELECT COUNT(*) FROM parents WHERE role = 'admin'").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM parents").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM parents WHERE role = 'parent'").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM children").fetchone()[0] == 2
         assert conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0] == 2

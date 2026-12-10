@@ -38,8 +38,8 @@ def get_current_parent(
     db_session: SessionModel = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> Parent:
-    """Chỉ cho phép vai trò parent hoặc admin — chặn child-view thao tác ghi/quản trị."""
-    if db_session.role not in ("parent", "admin"):
+    """Chỉ cho phép vai trò parent — chặn child-view thao tác ghi/quản trị."""
+    if db_session.role != "parent":
         raise HTTPException(status_code=403, detail="Vai trò child-view chỉ có quyền xem")
     parent = db.query(Parent).filter(Parent.id == db_session.parent_id).first()
     if not parent:
@@ -47,28 +47,11 @@ def get_current_parent(
     return parent
 
 
-def get_current_admin(parent: Parent = Depends(get_current_parent)) -> Parent:
-    """Chỉ cho phép vai trò admin."""
-    if parent.role != "admin":
-        raise HTTPException(status_code=403, detail="Yêu cầu quyền admin")
-    return parent
-
-
-def get_parent_only(parent: Parent = Depends(get_current_parent)) -> Parent:
-    """Chỉ cho phép vai trò parent (chặn admin gọi các API nghiệp vụ riêng của phụ huynh)."""
-    if parent.role != "parent":
-        raise HTTPException(
-            status_code=403,
-            detail="Tài khoản admin chỉ có quyền tạo phụ huynh và tạo thông tin bé",
-        )
-    return parent
-
-
 def get_current_viewer(
     db_session: SessionModel = Depends(get_current_session),
 ) -> SessionModel:
-    """Cho phép parent, admin hoặc child-view (trả về SessionModel để kiểm tra child_id)."""
-    if db_session.role not in ("parent", "child-view", "admin"):
+    """Cho phép parent hoặc child-view (trả về SessionModel để kiểm tra child_id)."""
+    if db_session.role not in ("parent", "child-view"):
         raise HTTPException(status_code=403, detail="Không có quyền truy cập")
     return db_session
 

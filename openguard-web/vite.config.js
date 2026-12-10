@@ -28,7 +28,6 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      "/admin": makeProxy(),
       "/auth": makeProxy(),
       "/children": makeProxy(),
       "/devices": makeProxy(),

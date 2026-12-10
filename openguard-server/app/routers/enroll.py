@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.core.crypto import hash_device_secret
 from app.core.csrf import csrf_protect
-from app.core.deps import get_parent_only
+from app.core.deps import get_current_parent
 from app.core.rate_limit import limiter
 from app.core.security import (
     generate_device_access_token,
@@ -52,7 +52,7 @@ def create_enrollment_code(
     request: Request,
     payload: CreateEnrollmentCodeRequest,
     db: Session = Depends(get_db),
-    parent: Parent = Depends(get_parent_only),
+    parent: Parent = Depends(get_current_parent),
 ):
     if not payload.consent_confirmed:
         raise HTTPException(
@@ -191,7 +191,7 @@ def revoke_device(
     device_id: str,
     request: Request,
     db: Session = Depends(get_db),
-    parent: Parent = Depends(get_parent_only),
+    parent: Parent = Depends(get_current_parent),
 ):
     device = (
         db.query(Device)
@@ -224,7 +224,7 @@ def revoke_device(
 def download_agent_bundle(
     request: Request,
     server_host: str | None = Query(default=None, max_length=255),
-    _parent: Parent = Depends(get_parent_only),
+    _parent: Parent = Depends(get_current_parent),
 ):
     """Đóng gói zip cài đặt độc lập (OGKAgent.exe + certs TLS + setup.bat) cho máy trẻ."""
     target_host = (server_host or "").strip() or (request.url.hostname or "127.0.0.1")

@@ -10,7 +10,7 @@ Tài liệu liệt kê **đầy đủ 100% tính năng** của hệ thống Open
 
 | # | Tính năng | Cách check thực tế (Web / VM) | Test tự động (`pytest`) |
 |---|---|---|---|
-| **1** | **Phân quyền Admin vs Phụ huynh & Tạo tài khoản Phụ huynh** | Đăng nhập `admin@example.com` / `AdminPassword123!` tại `http://localhost:5173` → vào màn **Quản trị hệ thống** (tạo tài khoản Phụ huynh & tạo hồ sơ bé cho Phụ huynh; không có quyền tải Agent/khóa máy/xem báo cáo). | `openguard-server`: `pytest tests/test_admin_rbac.py -v` |
+| **1** | **Đăng ký tài khoản Phụ huynh** (Argon2id, mật khẩu ≥ 10 ký tự gồm hoa/thường/số) | Trên `http://localhost:5173` bấm **Chưa có tài khoản?** → nhập email mới + pass yếu `<10` ký tự → bị từ chối (`422`). Nhập pass mạnh `ParentTest123!` → tạo thành công và tự đăng nhập. | `openguard-server`: `pytest tests/test_ogk015_register.py -v` |
 | **2** | **Đăng nhập Phụ huynh & Cookie 12h + CSRF** | Đăng nhập `phuhuynh.demo@example.com` / `DemoPassword123!` tại `http://localhost:5173` → vào được **Tổng quan Gia đình**, F5 tải lại vẫn giữ phiên (nhờ cookie `ogk_session` + `/auth/me`). | `openguard-server`: `pytest tests/test_ogk016_login_rbac.py tests/test_ogk019_csrf.py -v` |
 | **3** | **Chống Brute-Force (khóa 15 phút) & Rate Limit IP** | Tạo 1 user test, nhập sai mật khẩu **5 lần liên tiếp** → từ lần khóa báo HTTP `423` *"Tài khoản đang bị khóa tạm thời..."*. | `openguard-server`: `pytest tests/test_ogk017_lockout.py tests/test_ogk018_rate_limit.py -v` |
 | **4** | **Đăng xuất hủy Session phía Server** | Bấm **Đăng xuất** góc phải trên React UI → quay về màn hình Login; thử gọi lại `/children/overview` bị trả `401`. | `openguard-server`: `pytest tests/test_ogk020_logout.py -v` |

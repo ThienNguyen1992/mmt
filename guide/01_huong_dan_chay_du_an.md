@@ -102,10 +102,10 @@ npm.cmd run dev
 ```
 
 Mở trình duyệt Chrome/Edge trên **Windows Host** vào **`http://localhost:5173`** (hoặc từ bên trong **Hyper-V VM** vào **`http://<HOST_VETH_IP>:5173`** để tải bộ cài trực tiếp trên máy trẻ):
-1. Có 2 tài khoản seed sẵn:
-   - **Quản trị viên (`admin`)**: `admin@example.com` / `AdminPassword123!` — **chỉ** dùng để tạo tài khoản **Phụ huynh** mới và tạo **hồ sơ bé** cho Phụ huynh.
-   - **Phụ huynh (`parent`)**: `phuhuynh.demo@example.com` / `DemoPassword123!` — dùng để tạo bé, tạo mã ghép đôi, tải bộ cài Agent `.zip` và quản lý thiết bị.
-2. Đăng nhập bằng tài khoản **Phụ huynh**, trên thẻ của một trẻ (ví dụ **Bé An** hoặc **Bé Minh**), đảm bảo ô **Cam kết & Tuân thủ** đã tick → bấm **`+ Mã ghép đôi`** để lấy mã 8 ký tự.
+1. Đăng nhập tài khoản mẫu (hoặc bấm **Chưa có tài khoản? Đăng ký** để tự tạo phụ huynh mới):
+   - **Email:** `phuhuynh.demo@example.com`
+   - **Mật khẩu:** `DemoPassword123!`
+2. Trên thẻ của một trẻ (ví dụ **Bé An**), đảm bảo ô **Cam kết & Tuân thủ** đã tick → bấm **`+ Mã ghép đôi`** để lấy mã 8 ký tự.
 3. Nhập `<HOST_VETH_IP>` (mặc định `172.21.192.1`) vào ô IP Server → bấm **`⬇ Tải bộ cài Agent (.zip)`** để tải về `OpenGuardKids-Agent-Setup.zip`.
 
 ---

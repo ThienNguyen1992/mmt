@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.dashboard_auth import get_current_viewer
 from app.database import get_db
 from app.models.misc import Session as SessionModel
-from app.models.parent import Parent
 from app.services.audit_service import list_audit_logs_for_viewer
 
 router = APIRouter(prefix="/audit", tags=["audit"])
@@ -21,11 +20,6 @@ def get_audit_logs(
     db: Session = Depends(get_db),
     viewer: SessionModel = Depends(get_current_viewer),
 ):
-    owner = db.query(Parent).filter(Parent.id == viewer.parent_id).first()
-    if owner is None or owner.role == "admin":
-        raise HTTPException(
-            status_code=403, detail="Tài khoản quản trị chỉ tạo phụ huynh và hồ sơ trẻ"
-        )
     logs = list_audit_logs_for_viewer(db, viewer, child_id=child_id, limit=limit)
     serialized = [
         {

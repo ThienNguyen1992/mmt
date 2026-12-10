@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { api, setStoredCsrf } from "./api/client";
-import AdminPage from "./pages/AdminPage";
 import AuditPage from "./pages/AuditPage";
 import LoginPage from "./pages/LoginPage";
 import OverviewPage from "./pages/OverviewPage";
@@ -16,10 +15,6 @@ import {
 } from "./icons";
 
 const PAGE_META = {
-  admin: {
-    title: "Quản trị hệ thống",
-    sub: "Chỉ tạo tài khoản Phụ huynh và tạo hồ sơ trẻ cho Phụ huynh.",
-  },
   overview: {
     title: "Tổng quan gia đình",
     sub: "Giám sát thiết bị, thời gian sử dụng và yêu cầu của trẻ.",
@@ -64,9 +59,6 @@ export default function App() {
       try {
         const me = await api.me();
         setUser(me);
-        if (me?.role === "admin") {
-          setTab("admin");
-        }
       } catch {
         setUser(null);
       } finally {
@@ -104,22 +96,17 @@ export default function App() {
         onSuccess={async () => {
           const me = await api.me();
           setUser(me);
-          setTab(me?.role === "admin" ? "admin" : "overview");
+          setTab("overview");
         }}
       />
     );
   }
 
-  const isAdmin = user.role === "admin";
-  const isParent = user.role === "parent";
-  const activeNav = isAdmin
-    ? "admin"
-    : tab === "policy" || tab === "reports"
-      ? "overview"
-      : tab;
-  const meta = PAGE_META[isAdmin ? "admin" : tab] || PAGE_META.overview;
+  const isParent = user.role !== "child-view";
+  const activeNav = tab === "policy" || tab === "reports" ? "overview" : tab;
+  const meta = PAGE_META[tab] || PAGE_META.overview;
   const title =
-    !isAdmin && tab === "reports" && selectedChild.name
+    tab === "reports" && selectedChild.name
       ? `Báo cáo · ${selectedChild.name}`
       : meta.title;
 
@@ -134,49 +121,35 @@ export default function App() {
             <span className="brand-name">
               OpenGuard <em>Kids</em>
             </span>
-            <span className="brand-sub">
-              {isAdmin ? "Admin Console" : "Parent Console"}
-            </span>
+            <span className="brand-sub">Parent Console</span>
           </span>
         </div>
 
         <nav className="side-nav">
           <p className="nav-group-label">Bảng điều khiển</p>
-          {isAdmin ? (
+          <button
+            className={`nav-item ${activeNav === "overview" ? "active" : ""}`}
+            onClick={() => setTab("overview")}
+          >
+            <IconGrid />
+            <span>Tổng quan</span>
+          </button>
+          {isParent && (
             <button
-              className={`nav-item ${activeNav === "admin" ? "active" : ""}`}
-              onClick={() => setTab("admin")}
+              className={`nav-item ${activeNav === "requests" ? "active" : ""}`}
+              onClick={() => setTab("requests")}
             >
-              <IconGrid />
-              <span>Quản trị Parent &amp; Bé</span>
+              <IconInbox />
+              <span>Yêu cầu NT3</span>
             </button>
-          ) : (
-            <>
-              <button
-                className={`nav-item ${activeNav === "overview" ? "active" : ""}`}
-                onClick={() => setTab("overview")}
-              >
-                <IconGrid />
-                <span>Tổng quan</span>
-              </button>
-              {isParent && (
-                <button
-                  className={`nav-item ${activeNav === "requests" ? "active" : ""}`}
-                  onClick={() => setTab("requests")}
-                >
-                  <IconInbox />
-                  <span>Yêu cầu NT3</span>
-                </button>
-              )}
-              <button
-                className={`nav-item ${activeNav === "audit" ? "active" : ""}`}
-                onClick={() => setTab("audit")}
-              >
-                <IconActivity />
-                <span>Audit Log</span>
-              </button>
-            </>
           )}
+          <button
+            className={`nav-item ${activeNav === "audit" ? "active" : ""}`}
+            onClick={() => setTab("audit")}
+          >
+            <IconActivity />
+            <span>Audit Log</span>
+          </button>
         </nav>
 
         <div className="side-foot">
@@ -212,8 +185,8 @@ export default function App() {
             <p className="page-sub">{meta.sub}</p>
           </div>
           <div className="topbar-right">
-            <span className={`chip ${isAdmin ? "chip-amber" : isParent ? "chip-accent" : "chip-violet"}`}>
-              {isAdmin ? "Quản trị viên" : isParent ? "Phụ huynh" : "Chế độ trẻ"}
+            <span className={`chip ${isParent ? "chip-accent" : "chip-violet"}`}>
+              {isParent ? "Phụ huynh" : "Chế độ trẻ"}
             </span>
             <span className="avatar avatar-sm" aria-hidden="true">
               {initialsOf(user.email)}
@@ -222,46 +195,40 @@ export default function App() {
         </header>
 
         <main className="content">
-          {isAdmin ? (
-            <AdminPage />
-          ) : (
-            <>
-              {tab === "overview" && (
-                <OverviewPage
-                  user={user}
-                  onOpenPolicy={(deviceId) => {
-                    setSelectedDeviceId(deviceId);
-                    setTab("policy");
-                  }}
-                  onOpenReports={(id, name) => {
-                    setSelectedChild({ id, name });
-                    setTab("reports");
-                  }}
-                  onEnterChildView={async () => {
-                    const me = await api.me();
-                    setUser(me);
-                    setTab("overview");
-                  }}
-                />
-              )}
-              {tab === "policy" && (
-                <PolicyEditorPage
-                  deviceId={selectedDeviceId}
-                  onBack={() => setTab("overview")}
-                />
-              )}
-              {tab === "reports" && (
-                <ReportsPage
-                  childId={selectedChild.id}
-                  childName={selectedChild.name}
-                  user={user}
-                  onBack={() => setTab("overview")}
-                />
-              )}
-              {tab === "requests" && <RequestsPage />}
-              {tab === "audit" && <AuditPage childId={user.child_id || ""} />}
-            </>
+          {tab === "overview" && (
+            <OverviewPage
+              user={user}
+              onOpenPolicy={(deviceId) => {
+                setSelectedDeviceId(deviceId);
+                setTab("policy");
+              }}
+              onOpenReports={(id, name) => {
+                setSelectedChild({ id, name });
+                setTab("reports");
+              }}
+              onEnterChildView={async () => {
+                const me = await api.me();
+                setUser(me);
+                setTab("overview");
+              }}
+            />
           )}
+          {tab === "policy" && (
+            <PolicyEditorPage
+              deviceId={selectedDeviceId}
+              onBack={() => setTab("overview")}
+            />
+          )}
+          {tab === "reports" && (
+            <ReportsPage
+              childId={selectedChild.id}
+              childName={selectedChild.name}
+              user={user}
+              onBack={() => setTab("overview")}
+            />
+          )}
+          {tab === "requests" && <RequestsPage />}
+          {tab === "audit" && <AuditPage childId={user.child_id || ""} />}
         </main>
       </div>
     </div>

@@ -28,8 +28,6 @@ from app.models import (  # noqa: E402
     Policy,
 )
 
-DEMO_ADMIN_EMAIL = "admin@example.com"
-DEMO_ADMIN_PASSWORD = "AdminPassword123!"
 DEMO_PARENT_EMAIL = "phuhuynh.demo@example.com"
 DEMO_LEGACY_PARENT_EMAIL = "phuhuynh.demo@openguard.local"
 DEMO_PARENT_PASSWORD = "DemoPassword123!"
@@ -72,26 +70,11 @@ def _canonical_json(data: dict) -> str:
     return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
-def _ensure_admin_account(db) -> Parent:
-    admin = db.query(Parent).filter(Parent.email == DEMO_ADMIN_EMAIL).first()
-    if admin is None:
-        admin = Parent(
-            email=DEMO_ADMIN_EMAIL,
-            password_hash=hash_password(DEMO_ADMIN_PASSWORD),
-            role="admin",
-        )
-        db.add(admin)
-        db.commit()
-        db.refresh(admin)
-    return admin
-
-
 def seed_demo_data(
     db,
     signer: Callable[[str], str] = sign_policy,
 ) -> dict[str, int | str]:
-    """Tạo 1 admin, 1 parent mẫu, 2 child, 2 device, policy Ed25519 và event mẫu (idempotent)."""
-    admin = _ensure_admin_account(db)
+    """Tạo 1 parent mẫu, 2 child, 2 device, policy Ed25519 và event mẫu (idempotent)."""
     legacy_parent = db.query(Parent).filter(Parent.email == DEMO_LEGACY_PARENT_EMAIL).first()
     if legacy_parent is not None:
         legacy_parent.email = DEMO_PARENT_EMAIL
@@ -104,7 +87,6 @@ def seed_demo_data(
     if existing_parent is not None:
         return {
             "status": "already_seeded",
-            "admin_id": admin.id,
             "parent_id": existing_parent.id,
             "children": db.query(Child).filter(Child.parent_id == existing_parent.id).count(),
             "devices": (
@@ -262,7 +244,6 @@ def seed_demo_data(
     db.commit()
     return {
         "status": "seeded",
-        "admin_id": admin.id,
         "parent_id": parent.id,
         "children": 2,
         "devices": 2,
@@ -272,8 +253,25 @@ def seed_demo_data(
 
 
 def seed_fresh_minimal(db) -> dict:
-    """Seed sạch chỉ 1 Admin + 1 Phụ huynh + 1 Bé An trống (0 thiết bị) để cài Hyper-V từ đầu."""
-    admin = _ensure_admin_account(db)
+    """Xóa sạch toàn bộ dữ liệu cũ và seed đúng 1 Phụ huynh + 1 Bé An trống (0 thiết bị)."""
+    from app.models import EnrollmentCode, RefreshToken
+    from app.models import Session as SessionModel
+
+    for model in (
+        Event,
+        AuditLog,
+        ChildRequest,
+        Policy,
+        RefreshToken,
+        EnrollmentCode,
+        Device,
+        Child,
+        SessionModel,
+        Parent,
+    ):
+        db.query(model).delete()
+    db.commit()
+
     parent = Parent(
         email=DEMO_PARENT_EMAIL,
         password_hash=hash_password(DEMO_PARENT_PASSWORD),
@@ -288,7 +286,6 @@ def seed_fresh_minimal(db) -> dict:
     db.commit()
     return {
         "status": "fresh_minimal_seeded",
-        "admin_id": admin.id,
         "parent_id": parent.id,
         "children": 1,
         "devices": 0,

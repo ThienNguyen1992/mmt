@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.csrf import csrf_protect
-from app.core.deps import get_parent_only
+from app.core.deps import get_current_parent
 from app.core.security import decode_access_token
 from app.core.ws_manager import manager
 from app.database import get_db
@@ -80,7 +80,7 @@ async def send_emergency_command(
     command: dict,
     request: Request,
     db: Session = Depends(get_db),
-    parent: Parent = Depends(get_parent_only),
+    parent: Parent = Depends(get_current_parent),
 ):
     device = (
         db.query(Device)

@@ -43,6 +43,7 @@ def api_me(
     db: Session = Depends(get_db),
     viewer: SessionModel = Depends(get_current_viewer),
 ):
+    print(f"api_me: viewer={viewer}")
     parent = db.query(Parent).filter(Parent.id == viewer.parent_id).first()
     return {
         "parent_id": viewer.parent_id,
@@ -51,6 +52,7 @@ def api_me(
         "child_id": viewer.child_id,
         "csrf_token": get_form_csrf(request),
     }
+
 
 
 @router.get("/children/overview")
@@ -108,10 +110,6 @@ async def api_create_child(
 ):
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập tài khoản phụ huynh")
-    if parent.role != "parent":
-        raise HTTPException(
-            status_code=403, detail="Chỉ tài khoản phụ huynh mới được tạo hồ sơ trẻ"
-        )
     sess_token = request.cookies.get(SESSION_COOKIE_NAME, "")
     csrf_val = request.headers.get("X-CSRF-Token", "")
     if not validate_csrf_value(csrf_val, sess_token):
@@ -152,10 +150,6 @@ def api_get_device_policy(
 ):
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập tài khoản phụ huynh")
-    if parent.role != "parent":
-        raise HTTPException(
-            status_code=403, detail="Chỉ tài khoản phụ huynh mới được xem policy thiết bị"
-        )
     device = (
         db.query(Device)
         .join(Child)

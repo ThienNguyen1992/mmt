@@ -100,12 +100,4 @@ export const api = {
     }),
   listAudit: (child_id = "") =>
     apiRequest(child_id ? `/audit?child_id=${encodeURIComponent(child_id)}` : "/audit"),
-  adminListParents: () => apiRequest("/admin/parents"),
-  adminCreateParent: (email, password) =>
-    apiRequest("/admin/parents", { method: "POST", body: { email, password } }),
-  adminCreateChild: (parent_id, name, age_group) =>
-    apiRequest("/admin/children", {
-      method: "POST",
-      body: { parent_id, name, age_group },
-    }),
 };

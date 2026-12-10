@@ -34,10 +34,6 @@ def list_requests_json(
 ):
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập phụ huynh")
-    if parent.role != "parent":
-        raise HTTPException(
-            status_code=403, detail="Chỉ tài khoản phụ huynh mới được xem yêu cầu của trẻ"
-        )
     rows = (
         db.query(ChildRequest)
         .join(Child, ChildRequest.child_id == Child.id)
@@ -73,10 +69,6 @@ async def respond_child_request(
 ):
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập phụ huynh")
-    if parent.role != "parent":
-        raise HTTPException(
-            status_code=403, detail="Chỉ tài khoản phụ huynh mới được duyệt yêu cầu của trẻ"
-        )
 
     content_type = request.headers.get("content-type", "")
     is_json = "application/json" in content_type

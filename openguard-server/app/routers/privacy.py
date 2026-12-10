@@ -38,10 +38,6 @@ async def delete_all_child_data(
 ):
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập tài khoản phụ huynh")
-    if parent.role != "parent":
-        raise HTTPException(
-            status_code=403, detail="Chỉ tài khoản phụ huynh mới được xóa dữ liệu trẻ"
-        )
 
     content_type = request.headers.get("content-type", "")
     is_json = "application/json" in content_type

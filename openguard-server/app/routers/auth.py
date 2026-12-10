@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.csrf import csrf_protect, generate_csrf_token
+from app.core.dashboard_auth import SESSION_COOKIE_NAME
 from app.core.deps import get_current_parent, get_current_session
 from app.core.rate_limit import limiter
 from app.core.security import generate_session_token, hash_password, verify_password
@@ -24,7 +25,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 def _set_session_cookie(response: Response, session_token: str) -> None:
     response.set_cookie(
-        key="ogk_session",
+        key=SESSION_COOKIE_NAME,
         value=session_token,
         httponly=True,
         secure=settings.cookie_secure,
@@ -48,7 +49,7 @@ def register(request: Request, payload: RegisterRequest, db: Session = Depends(g
     db.add(parent)
     db.commit()
     db.refresh(parent)
-    return RegisterResponse(id=parent.id, email=parent.email, role=parent.role)
+    return RegisterResponse.model_validate(parent)
 
 
 def _as_utc(dt: datetime | None) -> datetime | None:
@@ -160,5 +161,5 @@ def logout(
 ):
     db_session.revoked = True
     db.commit()
-    response.delete_cookie(key="ogk_session", path="/")
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
     return {"message": "Đã đăng xuất"}

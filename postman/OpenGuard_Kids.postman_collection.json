@@ -13,8 +13,7 @@
     { "key": "enroll_code", "value": "" },
     { "key": "device_token", "value": "" },
     { "key": "refresh_token", "value": "" },
-    { "key": "request_id", "value": "" },
-    { "key": "new_parent_id", "value": "" }
+    { "key": "request_id", "value": "" }
   ],
   "item": [
     {
@@ -484,88 +483,6 @@
             "method": "POST",
             "header": [{ "key": "X-CSRF-Token", "value": "{{csrf_token}}" }],
             "url": "{{base_url}}/privacy/{{child_id}}/delete-all"
-          }
-        }
-      ]
-    },
-    {
-      "name": "6. Admin (Chỉ tạo Phụ huynh & Hồ sơ trẻ)",
-      "item": [
-        {
-          "name": "POST /auth/login (Admin Seed)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "if (pm.response.code === 200) {",
-                  "  const data = pm.response.json();",
-                  "  if (data.csrf_token) pm.collectionVariables.set('csrf_token', data.csrf_token);",
-                  "}"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"email\": \"admin@example.com\",\n  \"password\": \"AdminPassword123!\"\n}"
-            },
-            "url": "{{base_url}}/auth/login"
-          }
-        },
-        {
-          "name": "GET /admin/parents",
-          "request": {
-            "method": "GET",
-            "url": "{{base_url}}/admin/parents"
-          }
-        },
-        {
-          "name": "POST /admin/parents (Admin tạo Phụ huynh)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "if (pm.response.code === 201) {",
-                  "  const data = pm.response.json();",
-                  "  if (data.id) pm.collectionVariables.set('new_parent_id', data.id);",
-                  "}"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"email\": \"phuhuynh.admincreated@example.com\",\n  \"password\": \"ParentPass123!\"\n}"
-            },
-            "url": "{{base_url}}/admin/parents"
-          }
-        },
-        {
-          "name": "POST /admin/children (Admin tạo bé cho Phụ huynh)",
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"parent_id\": \"{{new_parent_id}}\",\n  \"name\": \"Bé Bông\",\n  \"age_group\": \"6-11\"\n}"
-            },
-            "url": "{{base_url}}/admin/children"
           }
         }
       ]

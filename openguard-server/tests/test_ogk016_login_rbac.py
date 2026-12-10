@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 
 import app.models  # noqa: F401
 from app.config import settings
-from app.core.deps import get_current_admin, get_current_parent, get_current_viewer
+from app.core.deps import get_current_parent, get_current_viewer
 from app.core.security import hash_password
 from app.database import Base, get_db
 from app.main import app
@@ -33,10 +33,6 @@ def rbac_env():
     def _parent_write(parent: Parent = Depends(get_current_parent)):
         return {"ok": True, "role": parent.role}
 
-    @probe_router.get("/admin-only")
-    def _admin_only(admin: Parent = Depends(get_current_admin)):
-        return {"ok": True, "role": admin.role}
-
     @probe_router.get("/viewer-read")
     def _viewer_read(sess: SessionModel = Depends(get_current_viewer)):
         return {"ok": True, "role": sess.role, "child_id": sess.child_id}
@@ -54,12 +50,7 @@ def rbac_env():
         password_hash=hash_password("StrongPass123!"),
         role="parent",
     )
-    admin = Parent(
-        email="admin@example.com",
-        password_hash=hash_password("StrongPass123!"),
-        role="admin",
-    )
-    db.add_all([parent_a, parent_b, admin])
+    db.add_all([parent_a, parent_b])
     db.flush()
 
     child_a = Child(parent_id=parent_a.id, name="Bé An")
@@ -132,7 +123,7 @@ def test_login_invalid_credentials_returns_401(rbac_env):
     assert res.status_code == 401
 
 
-def test_rbac_three_roles_parent_child_view_admin(rbac_env):
+def test_rbac_two_roles_parent_and_child_view(rbac_env):
     client, _, ids = rbac_env
 
     # Unauthenticated -> 401
@@ -147,7 +138,6 @@ def test_rbac_three_roles_parent_child_view_admin(rbac_env):
     csrf_headers = {"X-CSRF-Token": login_res.json()["csrf_token"]}
     assert client.post("/_test_rbac/parent-write").status_code == 200
     assert client.get("/_test_rbac/viewer-read").status_code == 200
-    assert client.get("/_test_rbac/admin-only").status_code == 403
 
     # Parent cannot switch to another parent's child (IDOR -> 404)
     assert (
@@ -183,18 +173,6 @@ def test_rbac_three_roles_parent_child_view_admin(rbac_env):
     viewer_res = client.get("/_test_rbac/viewer-read")
     assert viewer_res.status_code == 200
     assert viewer_res.json() == {"ok": True, "role": "child-view", "child_id": ids["child_a_id"]}
-
-    # Login as admin -> allowed on all 3
-    assert (
-        client.post(
-            "/auth/login",
-            json={"email": "admin@example.com", "password": "StrongPass123!"},
-        ).status_code
-        == 200
-    )
-    assert client.post("/_test_rbac/parent-write").status_code == 200
-    assert client.get("/_test_rbac/admin-only").status_code == 200
-    assert client.get("/_test_rbac/viewer-read").status_code == 200
 
 
 def test_expired_session_rejected_401(rbac_env):

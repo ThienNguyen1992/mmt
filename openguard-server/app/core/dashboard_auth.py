@@ -30,7 +30,8 @@ def get_optional_session(
         )
         .first()
     )
-    if sess is None:
+    
+    if sess is  None:
         return None
     exp = (
         sess.expires_at if sess.expires_at.tzinfo else sess.expires_at.replace(tzinfo=timezone.utc)
@@ -42,14 +43,15 @@ def get_optional_session(
 
 def get_optional_parent(request: Request, db: DBSession = Depends(get_db)) -> Optional[Parent]:
     sess = get_optional_session(request, db)
-    if not sess or sess.role not in ("parent", "admin"):
+    if not sess or sess.role != "parent":
         return None
     return db.query(Parent).filter(Parent.id == sess.parent_id).first()
 
 
 def get_current_viewer(request: Request, db: DBSession = Depends(get_db)) -> SessionModel:
-    """Allow authenticated parent, admin, or read-only child-view session."""
+    """Allow authenticated parent or read-only child-view session."""
     sess = get_optional_session(request, db)
+
     if not sess:
         raise HTTPException(status_code=401, detail="Chưa đăng nhập")
     return sess

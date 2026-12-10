@@ -9,7 +9,6 @@ import app.models  # noqa: F401 (ensure models registered on Base.metadata)
 from app.core.rate_limit import limiter
 from app.database import Base, engine
 from app.routers import (
-    admin,
     audit,
     auth,
     commands,
@@ -44,7 +43,6 @@ app = FastAPI(title="OpenGuard Kids API", version="1.0.0", lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-app.include_router(admin.router)
 app.include_router(auth.router)
 app.include_router(enroll.router)
 app.include_router(events.router)
