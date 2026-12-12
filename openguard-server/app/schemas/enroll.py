@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class CreateEnrollmentCodeRequest(BaseModel):
@@ -13,7 +13,7 @@ class CreateEnrollmentCodeResponse(BaseModel):
 
 class EnrollDeviceRequest(BaseModel):
     code: str
-    fingerprint: str
+    fingerprint: str = Field(min_length=8, max_length=128)
     device_name: str | None = None
 
 

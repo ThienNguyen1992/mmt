@@ -126,7 +126,7 @@ def test_enroll_device_rejects_missing_or_expired_code(enroll_device_env):
     assert (
         client.post(
             "/enroll/device",
-            json={"code": "ZZZZ9999", "fingerprint": "FP-X"},
+            json={"code": "ZZZZ9999", "fingerprint": "FP-MISSING1"},
         ).status_code
         == 404
     )
@@ -145,3 +145,64 @@ def test_enroll_device_rejects_missing_or_expired_code(enroll_device_env):
         json={"code": code, "fingerprint": "FP-EXPIRED"},
     )
     assert expired_res.status_code == 410
+
+
+def test_reenroll_same_child_and_fingerprint_reuses_existing_device(enroll_device_env):
+    client, session_factory, child_id = enroll_device_env
+
+    code1 = _create_code(client, child_id)
+    res1 = client.post(
+        "/enroll/device",
+        json={"code": code1, "fingerprint": "MACHINE-B-FP", "device_name": "May-B"},
+    )
+    assert res1.status_code == 200
+    d1 = res1.json()
+
+    code2 = _create_code(client, child_id)
+    res2 = client.post(
+        "/enroll/device",
+        json={"code": code2, "fingerprint": "MACHINE-B-FP", "device_name": "May-B-Moi"},
+    )
+    assert res2.status_code == 200
+    d2 = res2.json()
+
+    # Cùng 1 trẻ + cùng fingerprint máy B -> giữ nguyên device_id, không tạo duplicate
+    assert d2["device_id"] == d1["device_id"]
+    assert d2["refresh_token"] != d1["refresh_token"]
+
+    db = session_factory()
+    try:
+        devices = db.query(Device).filter(Device.child_id == child_id).all()
+        assert len(devices) == 1
+        assert devices[0].name == "May-B-Moi"
+
+        tokens = db.query(RefreshToken).filter(RefreshToken.device_id == d1["device_id"]).all()
+        assert len(tokens) == 2
+        old_hash = hash_refresh_token(d1["refresh_token"])
+        new_hash = hash_refresh_token(d2["refresh_token"])
+        old_token = next(t for t in tokens if t.token_hash == old_hash)
+        new_token = next(t for t in tokens if t.token_hash == new_hash)
+        assert old_token.revoked is True
+        assert new_token.revoked is False
+    finally:
+        db.close()
+
+
+def test_enroll_device_rejects_invalid_fingerprint_length(enroll_device_env):
+    client, _session_factory, child_id = enroll_device_env
+    code = _create_code(client, child_id)
+
+    assert (
+        client.post(
+            "/enroll/device",
+            json={"code": code, "fingerprint": "short"},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/enroll/device",
+            json={"code": code, "fingerprint": "x" * 129},
+        ).status_code
+        == 422
+    )

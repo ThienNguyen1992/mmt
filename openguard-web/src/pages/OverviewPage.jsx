@@ -14,6 +14,7 @@ function initialsOf(value) {
 
 export default function OverviewPage({
   user,
+  onAlertsSync,
   onOpenPolicy,
   onOpenReports,
   onEnterChildView,
@@ -35,6 +36,9 @@ export default function OverviewPage({
     try {
       const res = await api.overview();
       setData(res);
+      if (onAlertsSync && Array.isArray(res.alerts)) {
+        onAlertsSync(res.alerts);
+      }
     } catch (e) {
       setErr(e.message);
     }
@@ -42,6 +46,8 @@ export default function OverviewPage({
 
   useEffect(() => {
     load();
+    const timer = setInterval(load, 5000);
+    return () => clearInterval(timer);
   }, []);
 
   async function handleCreateChild(e) {

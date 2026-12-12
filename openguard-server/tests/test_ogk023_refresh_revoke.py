@@ -71,7 +71,7 @@ def _login_and_enroll(client, child_id: str) -> tuple[dict, dict]:
     )
     enroll_res = client.post(
         "/enroll/device",
-        json={"code": code_res.json()["code"], "fingerprint": "FP-023"},
+        json={"code": code_res.json()["code"], "fingerprint": "FP-023-HW"},
     )
     assert enroll_res.status_code == 200
     return enroll_res.json(), csrf_headers

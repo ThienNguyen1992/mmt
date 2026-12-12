@@ -122,15 +122,31 @@ def enroll_device(
     if _as_utc(enrollment.expires_at) < now:
         raise HTTPException(status_code=410, detail="Mã ghép đôi đã hết hạn")
 
-    raw_device_secret = secrets.token_urlsafe(32)
-    device = Device(
-        child_id=enrollment.child_id,
-        device_secret_hash=hash_device_secret(raw_device_secret),
-        name=payload.device_name or "Thiết bị Windows",
+    existing_devices = (
+        db.query(Device)
+        .filter(Device.child_id == enrollment.child_id, Device.is_active == True)  # noqa: E712
+        .all()
     )
-    device.fingerprint = payload.fingerprint
-    db.add(device)
-    db.flush()
+    device = next((d for d in existing_devices if d.fingerprint == payload.fingerprint), None)
+
+    if device is not None:
+        # Tái sử dụng thiết bị cũ cùng máy để tránh duplicate trên Dashboard khi cài lại nhiều lần
+        if payload.device_name:
+            device.name = payload.device_name
+        device.last_seen_at = now
+        db.query(RefreshToken).filter(
+            RefreshToken.device_id == device.id,
+            RefreshToken.revoked == False,  # noqa: E712
+        ).update({"revoked": True})
+    else:
+        device = Device(
+            child_id=enrollment.child_id,
+            device_secret_hash=hash_device_secret(secrets.token_urlsafe(32)),
+            name=payload.device_name or "Thiết bị Windows",
+        )
+        device.fingerprint = payload.fingerprint
+        db.add(device)
+        db.flush()
 
     enrollment.used = True
     enrollment.used_at = now
@@ -226,13 +242,14 @@ def download_agent_bundle(
     server_host: str | None = Query(default=None, max_length=255),
     _parent: Parent = Depends(get_current_parent),
 ):
-    """Đóng gói zip cài đặt độc lập (OGKAgent.exe + certs TLS + setup.bat) cho máy trẻ."""
+    """Đóng gói zip cài đặt Windows Service + Tray UI độc lập cho máy trẻ."""
     target_host = (server_host or "").strip() or (request.url.hostname or "127.0.0.1")
     target_port = int(settings.server_port)
 
     ca_path = settings.resolve_path("./certs/ca.crt")
     srv_cert_path = settings.resolve_path(settings.tls_cert_path)
     agent_exe_path = settings.resolve_path("../openguard-agent/dist/OGKAgent.exe")
+    tray_exe_path = settings.resolve_path("../openguard-agent/dist/OGKAgentTray.exe")
 
     bootstrap_json = json.dumps(
         {"server_host": target_host, "server_port": target_port},
@@ -246,7 +263,10 @@ def download_agent_bundle(
         "  pause\r\n"
         "  exit /b 1\r\n"
         ")\r\n"
-        "echo Dang dung tien trinh OGKAgent cu (neu co)...\r\n"
+        "echo Dang dung service/tien trinh OGKAgent cu (neu co)...\r\n"
+        "taskkill /F /IM OGKAgentTray.exe >nul 2>&1\r\n"
+        "sc stop OGKAgent >nul 2>&1\r\n"
+        "OGKAgent.exe --uninstall >nul 2>&1\r\n"
         "taskkill /F /IM OGKAgent.exe >nul 2>&1\r\n"
         "timeout /t 1 /nobreak >nul\r\n"
         'set /p CODE="Nhap ma ghep doi 8 ky tu tu Web Dashboard: "\r\n'
@@ -256,20 +276,30 @@ def download_agent_bundle(
         "  pause\r\n"
         "  exit /b 1\r\n"
         ")\r\n"
-        "echo Ghep doi thanh cong! Dang dang ky tu chay ngam khi khoi dong Windows...\r\n"
+        "echo Ghep doi thanh cong! Dang siet quyen thu muc va cai Windows Service...\r\n"
+        "OGKAgent.exe --setup-acl\r\n"
+        "OGKAgent.exe --install\r\n"
+        "if errorlevel 1 (\r\n"
+        "  echo Cai dat Windows Service that bai! Hay chay setup.bat bang Run as administrator.\r\n"
+        "  pause\r\n"
+        "  exit /b 1\r\n"
+        ")\r\n"
         'set "BASE_DIR=%~dp0"\r\n'
         'if "%BASE_DIR:~-1%"=="\\" set "BASE_DIR=%BASE_DIR:~0,-1%"\r\n'
-        'schtasks /Create /TN "OpenGuardKids_Runtime" '
-        '/TR "wscript.exe \\"%BASE_DIR%\\run_hidden.vbs\\" --runtime" '
-        "/SC ONLOGON /RL HIGHEST /F >nul 2>&1\r\n"
-        'schtasks /Create /TN "OpenGuardKids_Tray" '
-        '/TR "wscript.exe \\"%BASE_DIR%\\run_hidden.vbs\\" --tray" '
-        "/SC ONLOGON /RL HIGHEST /F >nul 2>&1\r\n"
-        "echo Dang khoi chay ngam AgentRuntime va Tray UI...\r\n"
-        'wscript.exe "%~dp0run_hidden.vbs" --runtime\r\n'
-        "timeout /t 2 /nobreak >nul\r\n"
-        'wscript.exe "%~dp0run_hidden.vbs" --tray\r\n'
-        "echo Da bat chay ngam va tu khoi dong cung Windows! Khong con cua so terminal nao.\r\n"
+        'schtasks /Delete /TN "OpenGuardKids_Runtime" /F >nul 2>&1\r\n'
+        'if exist "OGKAgentTray.exe" (\r\n'
+        '  reg add "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" '
+        '/v OpenGuardKidsTray /t REG_SZ /d "\\"%BASE_DIR%\\OGKAgentTray.exe\\"" /f >nul 2>&1\r\n'
+        '  schtasks /Create /TN "OpenGuardKids_Tray" '
+        '/TR "\\"%BASE_DIR%\\OGKAgentTray.exe\\"" /SC ONLOGON /F >nul 2>&1\r\n'
+        '  start "" "%~dp0OGKAgentTray.exe"\r\n'
+        ") else (\r\n"
+        '  schtasks /Create /TN "OpenGuardKids_Tray" '
+        '/TR "wscript.exe \\"%BASE_DIR%\\run_hidden.vbs\\" --tray" /SC ONLOGON /F >nul 2>&1\r\n'
+        '  wscript.exe "%~dp0run_hidden.vbs" --tray\r\n'
+        ")\r\n"
+        "echo Da cai Windows Service OGKAgent "
+        "(bat lai toi da 3 lan, moi lan 10s) va Tray UI!\r\n"
         "echo Kiem tra icon khien xanh OpenGuard Kids o goc duoi ben phai man hinh.\r\n"
         "pause\r\n"
     )
@@ -285,20 +315,37 @@ def download_agent_bundle(
     start_hidden_bat = (
         "@echo off\r\n"
         'cd /d "%~dp0"\r\n'
-        "taskkill /F /IM OGKAgent.exe >nul 2>&1\r\n"
-        "timeout /t 1 /nobreak >nul\r\n"
-        'wscript.exe "%~dp0run_hidden.vbs" --runtime\r\n'
+        "sc start OGKAgent >nul 2>&1\r\n"
         "timeout /t 2 /nobreak >nul\r\n"
-        'wscript.exe "%~dp0run_hidden.vbs" --tray\r\n'
+        "taskkill /F /IM OGKAgentTray.exe >nul 2>&1\r\n"
+        'if exist "OGKAgentTray.exe" (\r\n'
+        '  start "" "%~dp0OGKAgentTray.exe"\r\n'
+        ") else (\r\n"
+        '  wscript.exe "%~dp0run_hidden.vbs" --tray\r\n'
+        ")\r\n"
+    )
+    uninstall_bat = (
+        "@echo off\r\n"
+        'cd /d "%~dp0"\r\n'
+        "taskkill /F /IM OGKAgentTray.exe >nul 2>&1\r\n"
+        "OGKAgent.exe --uninstall\r\n"
+        'reg delete "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" '
+        "/v OpenGuardKidsTray /f >nul 2>&1\r\n"
+        'schtasks /Delete /TN "OpenGuardKids_Tray" /F >nul 2>&1\r\n'
+        'schtasks /Delete /TN "OpenGuardKids_Runtime" /F >nul 2>&1\r\n'
+        "echo Da go bo Windows Service OGKAgent va Tray UI.\r\n"
+        "pause\r\n"
     )
     readme_txt = (
-        "OpenGuard Kids - Bo cai dat doc lap (khong can cai Python)\n"
+        "OpenGuard Kids - Bo cai dat Windows Service + Tray UI (khong can cai Python)\n"
         f"Server dich: https://{target_host}:{target_port}\n\n"
         "1. Giai nen toan bo file zip nay vao mot thu muc (vd C:\\OpenGuardKids).\n"
         "2. Chuot phai setup.bat -> Run as administrator.\n"
         "3. Nhap ma ghep doi 8 ky tu lay tu Web Dashboard.\n"
-        "   He thong se tu dong xac thuc cert, ghep doi va chay ngam Agent + Tray UI!\n"
-        "4. Neu khoi dong lai VM, chay start_hidden.bat (Run as admin) de bat lai ngam.\n"
+        "   He thong se ghep doi, siet quyen ACL, cai Windows Service OGKAgent "
+        "(bat lai toi da 3 lan, moi lan 10s)\n"
+        "   va bat icon Tray UI!\n"
+        "4. Muon go bo service, chay uninstall.bat (Run as administrator).\n"
     )
 
     buf = io.BytesIO()
@@ -306,10 +353,13 @@ def download_agent_bundle(
         zf.writestr("agent_bootstrap.json", bootstrap_json)
         zf.writestr("setup.bat", setup_bat)
         zf.writestr("start_hidden.bat", start_hidden_bat)
+        zf.writestr("uninstall.bat", uninstall_bat)
         zf.writestr("run_hidden.vbs", run_hidden_vbs)
         zf.writestr("README_INSTALL.txt", readme_txt)
         if agent_exe_path.is_file():
             zf.write(agent_exe_path, arcname="OGKAgent.exe")
+        if tray_exe_path.is_file():
+            zf.write(tray_exe_path, arcname="OGKAgentTray.exe")
         if ca_path.is_file():
             zf.write(ca_path, arcname="certs/ca.crt")
         if srv_cert_path.is_file():

@@ -51,8 +51,75 @@ def test_windows_service_metadata_and_cli_flags(monkeypatch):
     assert windows_service.main(["console"]) == 0
     assert called == ["setup-acl", "install", "uninstall", "console"]
 
+    enroll_calls = []
+    import agent.main as agent_main
+
+    monkeypatch.setattr(
+        agent_main,
+        "run_enroll_mode",
+        lambda **kw: enroll_calls.append(kw) or 0,
+    )
+    assert (
+        windows_service.main(
+            ["--enroll", "--code", "ABCD1234", "--host", "10.0.0.2", "--port", "8443"]
+        )
+        == 0
+    )
+    assert enroll_calls[0]["code"] == "ABCD1234"
+    assert enroll_calls[0]["host"] == "10.0.0.2"
+
     if windows_service.HAS_PYWIN32:
         mock_hcl = MagicMock()
         monkeypatch.setattr(windows_service.win32serviceutil, "HandleCommandLine", mock_hcl)
         assert windows_service.main(["start"]) == 0
         mock_hcl.assert_called_once()
+
+
+def test_windows_service_limits_auto_restarts_to_three(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_config, "DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(agent_config, "IPC_DIR", str(tmp_path / "ipc"))
+
+    # Lần chạy gốc + tối đa 3 lần tự bật lại sau khi bị kill; lần thứ 4 dừng lại
+    assert windows_service._record_service_start(now=1000.0) is True
+    assert windows_service._record_service_start(now=1010.0) is True
+    assert windows_service._record_service_start(now=1020.0) is True
+    assert windows_service._record_service_start(now=1030.0) is True
+    assert windows_service._record_service_start(now=1040.0) is False
+
+    # Sau khi đạt giới hạn hoặc stop sạch, lần start thủ công tiếp theo chạy lại bình thường
+    assert windows_service._record_service_start(now=2000.0) is True
+
+
+def test_notify_server_disconnect_reads_config_and_calls_sync_client(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_config, "DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(agent_config, "IPC_DIR", str(tmp_path / "ipc"))
+    agent_config.save_config(
+        {
+            "device_id": "dev-disc-1",
+            "child_id": "child-1",
+            "enrolled": True,
+            "server_host": "10.0.0.5",
+            "server_port": 8443,
+        }
+    )
+
+    sent = []
+    import agent.core.sync_client as sync_client
+
+    monkeypatch.setattr(
+        sync_client,
+        "send_disconnect_notice",
+        lambda **kw: sent.append(kw) or {"status": "recorded"},
+    )
+
+    assert windows_service._notify_server_disconnect(reason="service_manager_stop") is True
+    assert windows_service._notify_server_disconnect(reason="max_restarts_exceeded") is True
+    assert [item["reason"] for item in sent] == [
+        "service_manager_stop",
+        "max_restarts_exceeded",
+    ]
+    assert sent[0]["server_base_url"] == "https://10.0.0.5:8443"
+    assert sent[0]["timeout"] == 3.0
+
+    windows_service._mark_service_clean_stop()
+    assert windows_service._record_service_start(now=2010.0) is True

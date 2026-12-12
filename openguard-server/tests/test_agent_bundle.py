@@ -35,11 +35,16 @@ def test_download_agent_bundle_requires_auth_and_returns_valid_zip():
         assert "agent_bootstrap.json" in names
         assert "setup.bat" in names
         assert "start_hidden.bat" in names
+        assert "uninstall.bat" in names
         assert "run_hidden.vbs" in names
         assert "OGKAgent.exe" in names
+        assert "OGKAgentTray.exe" in names
         assert "README_INSTALL.txt" in names
         bootstrap = json.loads(zf.read("agent_bootstrap.json").decode("utf-8"))
         assert bootstrap["server_host"] == "172.21.192.1"
         bat_text = zf.read("setup.bat").decode("utf-8")
         assert "OGKAgent.exe --enroll" in bat_text
+        assert "OGKAgent.exe --setup-acl" in bat_text
+        assert "OGKAgent.exe --install" in bat_text
+        assert "OGKAgentTray.exe" in bat_text
         assert "172.21.192.1" in bat_text

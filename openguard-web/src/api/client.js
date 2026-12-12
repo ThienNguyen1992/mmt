@@ -70,6 +70,9 @@ export const api = {
   enableChildView: (child_id) =>
     apiRequest("/auth/child-view", { method: "POST", body: { child_id } }),
   overview: () => apiRequest("/children/overview"),
+  listDeviceAlerts: () => apiRequest("/devices/alerts"),
+  ackDeviceAlert: (alert_id) =>
+    apiRequest(`/devices/alerts/${alert_id}/ack`, { method: "POST" }),
   createChild: (name, age_group) =>
     apiRequest("/children", { method: "POST", body: { name, age_group } }),
   createEnrollCode: (child_id, parent_consent_confirmed = true) =>

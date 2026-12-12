@@ -1,58 +1,167 @@
+import json
+import os
 import sys
 import time
+from typing import TYPE_CHECKING
 
+from agent.core import config as agent_config
 from agent.core.logger import get_logger
 from agent.service.agent_runtime import AgentRuntime
 
 logger = get_logger("windows_service")
+MAX_AUTO_RESTARTS = 3
+RESTART_RESET_WINDOW_SEC = 86400
 
 try:
-    import servicemanager
-    import win32event
-    import win32service
-    import win32serviceutil
+    import servicemanager  # pyright: ignore[reportMissingModuleSource,reportMissingImports]
+    import win32event  # pyright: ignore[reportMissingModuleSource,reportMissingImports]
+    import win32service  # pyright: ignore[reportMissingModuleSource,reportMissingImports]
+    import win32serviceutil  # pyright: ignore[reportMissingModuleSource,reportMissingImports]
 
     HAS_PYWIN32 = True
 except ImportError:
+    servicemanager = None  # type: ignore[assignment]
+    win32event = None  # type: ignore[assignment]
+    win32service = None  # type: ignore[assignment]
+    win32serviceutil = None  # type: ignore[assignment]
     HAS_PYWIN32 = False
 
 
-if HAS_PYWIN32:
+if TYPE_CHECKING:
+    from win32serviceutil import (  # pyright: ignore[reportMissingModuleSource,reportMissingImports]
+        ServiceFramework as _ServiceBase,
+    )
+else:
+    _ServiceBase = win32serviceutil.ServiceFramework if win32serviceutil is not None else object
 
-    class OGKAgentService(win32serviceutil.ServiceFramework):
-        _svc_name_ = "OGKAgent"
-        _svc_display_name_ = "OpenGuard Kids Agent Service"
-        _svc_description_ = (
-            "Dịch vụ đồng hành bảo vệ và quản lý thời gian sử dụng máy tính cho trẻ em."
+
+class OGKAgentService(_ServiceBase):
+    _svc_name_ = "OGKAgent"
+    _svc_display_name_ = "OpenGuard Kids Agent Service"
+    _svc_description_ = (
+        "Dịch vụ đồng hành bảo vệ và quản lý thời gian sử dụng máy tính cho trẻ em."
+    )
+
+    def __init__(self, args):
+        super().__init__(args)
+    #  dừng ở service managers
+        self.hWaitStop = (
+            win32event.CreateEvent(None, 0, 0, None) if win32event is not None else None
         )
+        self.runtime: AgentRuntime | None = None
 
-        def __init__(self, args):
-            super().__init__(args)
-            self.hWaitStop = win32event.CreateEvent(None, 0, 0, None)
-            self.runtime: AgentRuntime | None = None
-
-        def SvcStop(self):  # noqa: N802
-            self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
-            if self.runtime is not None:
-                self.runtime.stop()
+    def SvcStop(self):  # noqa: N802
+        if win32service is None or win32event is None:
+            return
+        self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
+        _mark_service_clean_stop()
+        _notify_server_disconnect(reason="service_manager_stop") # Call api gửi thông báo đẫ tắt cho bên web
+        if self.runtime is not None:
+            self.runtime.stop()  # dừng nội bộ bên trong agent  
+        if self.hWaitStop is not None:
             win32event.SetEvent(self.hWaitStop)
 
-        def SvcDoRun(self):  # noqa: N802
-            servicemanager.LogMsg(
-                servicemanager.EVENTLOG_INFORMATION_TYPE,
-                servicemanager.PYS_SERVICE_STARTED,
-                (self._svc_name_, ""),
+    def SvcDoRun(self):  # noqa: N802
+        if servicemanager is None or win32event is None:
+            return
+        if not _record_service_start():
+            logger.warning(
+                "Đã đạt giới hạn %d lần tự khởi động lại — dừng service OGKAgent.",
+                MAX_AUTO_RESTARTS,
             )
-            self.runtime = AgentRuntime()
-            self.runtime.start()
+            _notify_server_disconnect(reason="max_restarts_exceeded")
+            return
+        servicemanager.LogMsg(
+            servicemanager.EVENTLOG_INFORMATION_TYPE,
+            servicemanager.PYS_SERVICE_STARTED,
+            (self._svc_name_, ""),
+        )
+        self.runtime = AgentRuntime()
+        self.runtime.start()
+        if self.hWaitStop is not None:
             win32event.WaitForSingleObject(self.hWaitStop, win32event.INFINITE)
-            self.runtime.stop()
+        _mark_service_clean_stop()
+        self.runtime.stop()
 
-else:
 
-    class OGKAgentService:  # pragma: no cover - fallback ngoài Windows
-        _svc_name_ = "OGKAgent"
-        _svc_display_name_ = "OpenGuard Kids Agent Service"
+def _recovery_state_path() -> str:
+    return os.path.join(agent_config.DATA_DIR, "service_recovery_state.json")
+
+
+def _record_service_start(now: float | None = None) -> bool:
+    """Cho phép tối đa MAX_AUTO_RESTARTS lần tự bật lại sau khi bị kill; quá giới hạn thì dừng."""
+    ts = time.time() if now is None else float(now)
+    agent_config.ensure_app_data_dir()
+    path = _recovery_state_path()
+    state = {"running": False, "unclean_restarts": 0, "last_ts": ts}
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                state = json.load(f)
+        except Exception:
+            pass
+
+    if state.get("running") and (ts - float(state.get("last_ts", ts))) <= RESTART_RESET_WINDOW_SEC:
+        restarts = int(state.get("unclean_restarts", 0)) + 1
+    else:
+        restarts = 0
+
+    if restarts > MAX_AUTO_RESTARTS:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"running": False, "unclean_restarts": 0, "last_ts": ts}, f)
+        return False
+
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"running": True, "unclean_restarts": restarts, "last_ts": ts}, f)
+    return True
+
+
+#  ghi vô file service_recovery_state.json để lưu trạng thái tắt bình thường của service, ví dụ:
+# {
+#     "running": false,
+#     "unclean_restarts": 0,
+#     "last_ts": 1797000000
+# }
+def _mark_service_clean_stop() -> None:
+
+    #  đảm bảo đã có data dir và IPC_DIR dir
+    
+    agent_config.ensure_app_data_dir()
+    with open(_recovery_state_path(), "w", encoding="utf-8") as f:
+        json.dump({"running": False, "unclean_restarts": 0, "last_ts": time.time()}, f)
+
+
+def _notify_server_disconnect(reason: str, detail: str | None = None) -> bool:
+    """Thông báo nhanh cho Server khi Agent dừng hẳn (SvcStop hoặc quá số lần tự bật lại)."""
+    try:
+        cfg = agent_config.load_config()
+        if not cfg.get("device_id") or not cfg.get("enrolled"):
+            return False
+
+        from agent.core.sync_client import send_disconnect_notice
+
+        server_base_url = (
+            f"https://{cfg.get('server_host', '127.0.0.1')}:"
+            f"{cfg.get('server_port', 8443)}"
+        )
+        ca_path = cfg.get("ca_cert_path", "./certs/ca.crt")
+        pinned_path = cfg.get("pinned_cert_path", "./certs/server.crt")
+        verify_cert = ca_path if ca_path and os.path.exists(ca_path) else None
+        pinned_cert = pinned_path if pinned_path and os.path.exists(pinned_path) else None
+
+        send_disconnect_notice(
+            server_base_url=server_base_url,
+            reason=reason,
+            detail=detail,
+            verify_cert_path=verify_cert,
+            pinned_cert_path=pinned_cert,
+            timeout=3.0,
+        )
+        logger.info("Đã gửi cảnh báo ngắt kết nối (%s) lên Server.", reason)
+        return True
+    except Exception as exc:
+        logger.warning("Không gửi được cảnh báo ngắt kết nối (%s): %s", reason, exc)
+        return False
 
 
 def run_console() -> None:
@@ -86,9 +195,34 @@ def _handle_uninstall() -> None:
     uninstall_service()
 
 
+def _handle_enroll(args: list[str]) -> int:
+    import argparse
+
+    from agent.main import run_enroll_mode
+
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--code", default="")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8443)
+    parser.add_argument("--ca-cert", default="./certs/ca.crt")
+    parser.add_argument("--pinned-cert", default="./certs/server.crt")
+    parser.add_argument("--device-name", default=None)
+    parsed, _ = parser.parse_known_args(args)
+    return run_enroll_mode(
+        code=parsed.code,
+        host=parsed.host,
+        port=parsed.port,
+        ca_cert=parsed.ca_cert,
+        pinned_cert=parsed.pinned_cert,
+        device_name=parsed.device_name,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
 
+    if "--enroll" in args:
+        return _handle_enroll(args)
     if "--setup-acl" in args:
         _handle_setup_acl()
         return 0
@@ -102,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
         run_console()
         return 0
 
-    if not HAS_PYWIN32:
+    if win32serviceutil is None or servicemanager is None:
         logger.error("pywin32 không khả dụng trên hệ điều hành này; dùng chế độ 'console'.")
         return 1
 

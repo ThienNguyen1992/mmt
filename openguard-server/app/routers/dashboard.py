@@ -8,18 +8,20 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from app.core.csrf import validate_csrf_value
+from app.core.csrf import csrf_protect, validate_csrf_value
 from app.core.dashboard_auth import (
     SESSION_COOKIE_NAME,
     get_current_viewer,
     get_form_csrf,
     get_optional_parent,
 )
+from app.core.deps import get_current_parent
 from app.database import get_db
 from app.models.audit import AuditLog
 from app.models.child import Child
 from app.models.child_request import ChildRequest
 from app.models.device import Device
+from app.models.device_alert import DeviceAlert
 from app.models.misc import Session as SessionModel
 from app.models.parent import Parent
 from app.schemas.policy import PolicyContent
@@ -99,7 +101,80 @@ def api_overview(
                 ],
             }
         )
-    return {"children": items, "pending_requests_count": pending_requests_count}
+    return {
+        "children": items,
+        "pending_requests_count": pending_requests_count,
+        "alerts": _fetch_unread_alerts(db, child_ids),
+    }
+
+
+def _fetch_unread_alerts(db: Session, child_ids: list[str]) -> list[dict]:
+    if not child_ids:
+        return []
+    rows = (
+        db.query(DeviceAlert, Device, Child)
+        .join(Device, DeviceAlert.device_id == Device.id)
+        .join(Child, DeviceAlert.child_id == Child.id)
+        .filter(
+            DeviceAlert.child_id.in_(child_ids),
+            DeviceAlert.acknowledged == False,  # noqa: E712
+        )
+        .order_by(DeviceAlert.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    result = []
+    for alert, device, child in rows:
+        ts = (
+            alert.created_at
+            if alert.created_at.tzinfo
+            else alert.created_at.replace(tzinfo=timezone.utc)
+        )
+        result.append(
+            {
+                "id": alert.id,
+                "device_id": alert.device_id,
+                "device_name": device.name,
+                "child_id": alert.child_id,
+                "child_name": child.name,
+                "alert_type": alert.alert_type,
+                "message": alert.message,
+                "created_at": ts.isoformat(),
+            }
+        )
+    return result
+
+
+@router.get("/devices/alerts")
+def api_list_device_alerts(
+    db: Session = Depends(get_db),
+    viewer: SessionModel = Depends(get_current_viewer),
+):
+    query = db.query(Child.id).filter(Child.parent_id == viewer.parent_id)
+    if viewer.role == "child-view" and viewer.child_id:
+        query = query.filter(Child.id == viewer.child_id)
+    child_ids = [row[0] for row in query.all()]
+    return {"alerts": _fetch_unread_alerts(db, child_ids)}
+
+
+@router.post("/devices/alerts/{alert_id}/ack", dependencies=[Depends(csrf_protect)])
+def api_ack_device_alert(
+    alert_id: str,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    alert = (
+        db.query(DeviceAlert)
+        .join(Child, DeviceAlert.child_id == Child.id)
+        .filter(DeviceAlert.id == alert_id, Child.parent_id == parent.id)
+        .first()
+    )
+    if not alert:
+        raise HTTPException(status_code=404, detail="Không tìm thấy cảnh báo")
+    alert.acknowledged = True
+    alert.acknowledged_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"status": "acknowledged", "alert_id": alert.id}
 
 
 @router.post("/children", status_code=201)

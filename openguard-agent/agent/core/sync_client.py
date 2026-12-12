@@ -173,6 +173,37 @@ def send_heartbeat(
     return resp.json()
 
 
+def send_disconnect_notice(
+    server_base_url: str,
+    reason: str = "service_stopped",
+    detail: str | None = None,
+    verify_cert_path: str | None = None,
+    pinned_cert_path: str | None = None,
+    session: requests.Session | None = None,
+    timeout: float = 3.0,
+) -> dict:
+    """Gửi thông báo ngắt kết nối tức thì lên Server khi service dừng hoặc >3 lần tắt."""
+    cfg = load_config()
+    device_id = cfg.get("device_id")
+    if not device_id:
+        raise ValueError("Thiết bị chưa được enroll (thiếu device_id)")
+
+    url = f"{server_base_url.rstrip('/')}/policy/disconnect/{device_id}"
+    payload = {"reason": reason, "detail": detail}
+    resp = call_with_auto_refresh(
+        "post",
+        url,
+        server_base_url,
+        verify_cert_path=verify_cert_path,
+        pinned_cert_path=pinned_cert_path,
+        session=session,
+        json=payload,
+        timeout=timeout,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
 def fetch_and_apply_latest_policy(
     server_base_url: str,
     policy_enforcer: PolicyEnforcer,

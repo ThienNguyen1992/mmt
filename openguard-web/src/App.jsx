@@ -53,6 +53,7 @@ export default function App() {
   const [tab, setTab] = useState("overview");
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
   const [selectedChild, setSelectedChild] = useState({ id: "", name: "" });
+  const [alerts, setAlerts] = useState([]);
 
   useEffect(() => {
     async function checkSession() {
@@ -67,6 +68,39 @@ export default function App() {
     }
     checkSession();
   }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setAlerts([]);
+      return;
+    }
+    let cancelled = false;
+    async function pollAlerts() {
+      try {
+        const res = await api.listDeviceAlerts();
+        if (!cancelled) {
+          setAlerts(res.alerts || []);
+        }
+      } catch {
+        // Bỏ qua lỗi mạng tạm thời khi polling ngầm
+      }
+    }
+    pollAlerts();
+    const timer = setInterval(pollAlerts, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [user]);
+
+  async function handleAckAlert(alertId) {
+    try {
+      await api.ackDeviceAlert(alertId);
+      setAlerts((prev) => prev.filter((a) => a.id !== alertId));
+    } catch {
+      // Giữ nguyên nếu chưa xác nhận thành công
+    }
+  }
 
   async function handleLogout() {
     try {
@@ -195,9 +229,38 @@ export default function App() {
         </header>
 
         <main className="content">
+          {alerts.length > 0 && (
+            <section className="disconnect-alerts" aria-live="polite">
+              {alerts.map((a) => (
+                <div className="alert alert-error disconnect-alert-card" key={a.id}>
+                  <div className="disconnect-alert-body">
+                    <div className="disconnect-alert-head">
+                      <span className="badge badge-deny">CẢNH BÁO NGẮT KẾT NỐI</span>
+                      <strong>
+                        {a.child_name} · {a.device_name}
+                      </strong>
+                      <span className="muted-xs">
+                        {new Date(a.created_at).toLocaleString("vi-VN")}
+                      </span>
+                    </div>
+                    <p className="disconnect-alert-msg">{a.message}</p>
+                  </div>
+                  {isParent && (
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleAckAlert(a.id)}
+                    >
+                      Đã xem
+                    </button>
+                  )}
+                </div>
+              ))}
+            </section>
+          )}
           {tab === "overview" && (
             <OverviewPage
               user={user}
+              onAlertsSync={setAlerts}
               onOpenPolicy={(deviceId) => {
                 setSelectedDeviceId(deviceId);
                 setTab("policy");

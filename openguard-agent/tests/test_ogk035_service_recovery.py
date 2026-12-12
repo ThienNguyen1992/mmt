@@ -6,7 +6,7 @@ import pytest
 from agent.service import install_service, windows_service
 
 
-def test_configure_recovery_actions_runs_sc_failure_5s_10s_30s():
+def test_configure_recovery_actions_runs_sc_failure_10s_three_times():
     calls = []
 
     def fake_runner(cmd, capture_output=True, text=True, check=False):
@@ -21,7 +21,7 @@ def test_configure_recovery_actions_runs_sc_failure_5s_10s_30s():
         "reset=",
         "86400",
         "actions=",
-        "restart/5000/restart/10000/restart/30000",
+        "restart/10000/restart/10000/restart/10000",
     ]
     assert calls[1] == ["sc", "failureflag", "OGKAgent", "1"]
 

@@ -140,3 +140,38 @@ def test_notification_poller_formats_nt4_parent_rule_popup() -> None:
     assert len(items) == 1
     assert "roblox.exe" in received[0][0]
     assert "Phụ huynh" in received[0][1]
+
+
+def test_tray_visual_states_icons_and_diagnostics_formatting() -> None:
+    from agent.tray.popup_ui import format_diagnostics_summary
+    from agent.tray.tray_app import derive_tray_visual_state
+
+    for state in ("healthy", "warning", "offline", "locked"):
+        assert build_tray_icon_image(state=state).size == (64, 64)
+
+    assert derive_tray_visual_state(None)[0] == "offline"
+    assert derive_tray_visual_state({"is_locked": True})[0] == "locked"
+    assert derive_tray_visual_state({"online": False, "quota_remaining_min": 40})[0] == "offline"
+    assert derive_tray_visual_state({"online": True, "quota_remaining_min": 5})[0] == "warning"
+    st, tip = derive_tray_visual_state({"online": True, "quota_remaining_min": 45})
+    assert st == "healthy"
+    assert "45 phút" in tip
+
+    headline, rows = format_diagnostics_summary(
+        {
+            "status": "healthy",
+            "gateway_ip": "192.168.1.1",
+            "gateway_probe": {"reachable": True, "avg_ms": 2},
+            "internet_probe": {"reachable": True, "avg_ms": 14},
+            "server_probe": {
+                "reachable": True,
+                "host": "10.0.0.2",
+                "port": 8443,
+                "latency_ms": 3.2,
+            },
+        }
+    )
+    assert "ổn định" in headline
+    assert len(rows) == 3
+    assert all(ok for _, ok, _ in rows)
+

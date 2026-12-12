@@ -11,7 +11,7 @@ def configure_recovery_actions(
     service_name: str = SERVICE_NAME,
     runner=subprocess.run,
 ) -> None:
-    """Cấu hình SCM tự khởi động lại service (5s / 10s / 30s) khi tiến trình bị kill."""
+    """Cấu hình SCM tự khởi động lại service (mỗi lần sau 10s) khi tiến trình bị kill."""
     cmd_failure = [
         "sc",
         "failure",
@@ -19,7 +19,7 @@ def configure_recovery_actions(
         "reset=",
         "86400",
         "actions=",
-        "restart/5000/restart/10000/restart/30000",
+        "restart/10000/restart/10000/restart/10000",
     ]
     res = runner(cmd_failure, capture_output=True, text=True, check=False)
     if res.returncode != 0:
@@ -30,7 +30,7 @@ def configure_recovery_actions(
     if flag_res.returncode != 0:
         logger.warning("sc failureflag trả về %s: %s", flag_res.returncode, flag_res.stderr)
 
-    logger.info("Đã cấu hình Service Recovery 5s/10s/30s cho %s", service_name)
+    logger.info("Đã cấu hình Service Recovery 10s (tối đa 3 lần) cho %s", service_name)
 
 
 def install_and_start_service(service_name: str = SERVICE_NAME) -> None:

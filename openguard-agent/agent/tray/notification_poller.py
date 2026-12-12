@@ -52,7 +52,12 @@ class NotificationPoller:
                 if self.on_notification:
                     self.on_notification(notif, title, body)
                 else:
-                    show_popup_async(title, body, use_tk=self.use_tk)
+                    show_popup_async(
+                        title,
+                        body,
+                        use_tk=self.use_tk,
+                        notif_type=str(notif.get("type", "")),
+                    )
             return items
         except Exception as exc:
             logger.debug("Poll notifications lỗi: %s", exc)
