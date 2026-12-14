@@ -1,4 +1,4 @@
-"""Append-only Audit Log service supporting parent full view and child read-only access."""
+"""Dịch vụ ghi và truy vấn nhật ký kiểm toán chỉ thêm (append-only AuditLog)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,14 @@ def record_audit_log(
     *,
     commit: bool = False,
 ) -> AuditLog:
+    """Thêm một bản ghi nhật ký kiểm toán vào phiên DB (tùy chọn commit ngay).
+
+    Ví dụ Input:
+        parent_id="p-1", child_id="c-1", actor_role="parent", action="update_policy",
+        ip_address="127.0.0.1", new_value="{...}"
+    Ví dụ Output:
+        AuditLog(id="log-1", action="update_policy", actor_role="parent")
+    """
     entry = AuditLog(
         parent_id=parent_id,
         child_id=child_id,
@@ -44,7 +52,13 @@ def list_audit_logs_for_viewer(
     child_id: str | None = None,
     limit: int = 100,
 ) -> list[AuditLog]:
-    """Return read-only audit records strictly scoped to owner parent or single child-view."""
+    """Trả về danh sách nhật ký kiểm toán giới hạn đúng phạm vi phụ huynh hoặc child-view.
+
+    Ví dụ Input:
+        db=Session(), viewer=SessionModel(role="parent", parent_id="p-1"), limit=50
+    Ví dụ Output:
+        [AuditLog(id="log-2", action="create_child"), AuditLog(id="log-1", ...)]
+    """
     if viewer.role == "child-view":
         if child_id and child_id != viewer.child_id:
             raise HTTPException(status_code=403, detail="Chỉ được xem nhật ký của chính mình")

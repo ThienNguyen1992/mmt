@@ -43,6 +43,8 @@ def test_download_agent_bundle_requires_auth_and_returns_valid_zip():
         bootstrap = json.loads(zf.read("agent_bootstrap.json").decode("utf-8"))
         assert bootstrap["server_host"] == "172.21.192.1"
         bat_text = zf.read("setup.bat").decode("utf-8")
+        assert "net session" in bat_text
+        assert "INSTALL_DIR=%ProgramFiles%\\OpenGuardKids" in bat_text
         assert "OGKAgent.exe --enroll" in bat_text
         assert "OGKAgent.exe --setup-acl" in bat_text
         assert "OGKAgent.exe --install" in bat_text

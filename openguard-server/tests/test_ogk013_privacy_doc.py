@@ -34,3 +34,31 @@ def test_privacy_doc_covers_sensitive_tables_retention_and_decree_13():
         "Xóa toàn bộ dữ liệu của con tôi",
     ):
         assert required_token in text, f"PRIVACY.md thiếu nội dung bắt buộc: {required_token}"
+
+
+def test_privacy_doc_mentions_every_server_table():
+    import app.models  # noqa: F401
+    from app.database import Base
+
+    text = PRIVACY_PATH.read_text(encoding="utf-8")
+    missing = [name for name in Base.metadata.tables if f"`{name}" not in text]
+    assert not missing, f"PRIVACY.md chưa giải thích các bảng: {missing}"
+
+
+def test_privacy_doc_mentions_every_agent_local_table():
+    import re
+
+    agent_store = (
+        Path(__file__).resolve().parents[2]
+        / "openguard-agent"
+        / "agent"
+        / "core"
+        / "local_store.py"
+    )
+    tables = re.findall(
+        r"CREATE TABLE IF NOT EXISTS (\w+)", agent_store.read_text(encoding="utf-8")
+    )
+    assert tables, "không đọc được schema bộ đệm Agent"
+    text = PRIVACY_PATH.read_text(encoding="utf-8")
+    missing = [t for t in tables if f"`{t}`" not in text]
+    assert not missing, f"PRIVACY.md chưa giải thích bảng cục bộ của Agent: {missing}"

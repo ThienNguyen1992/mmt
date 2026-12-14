@@ -1,3 +1,5 @@
+"""Các FastAPI dependency dùng để xác thực phiên Web và thiết bị Agent qua JWT."""
+
 from datetime import datetime, timezone
 
 from fastapi import Depends, Header, HTTPException, Request
@@ -12,11 +14,20 @@ from app.models.parent import Parent
 
 
 def _as_utc(dt: datetime) -> datetime:
+    """Chuẩn hóa đối tượng datetime về múi giờ UTC nếu chưa có tzinfo.
+
+    Ví dụ Input: dt=datetime(2026, 12, 1, 10, 0)
+    Ví dụ Output: datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    """
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
 def get_current_session(request: Request, db: Session = Depends(get_db)) -> SessionModel:
-    """Lấy session hợp lệ từ cookie ogk_session (chưa revoked và chưa hết hạn)."""
+    """Lấy session hợp lệ từ cookie ogk_session (chưa bị thu hồi và chưa hết hạn).
+
+    Ví dụ Input: request=<Request cookies={"ogk_session": "tok_abc"}>, db=<Session>
+    Ví dụ Output: Session(id="...", role="parent", revoked=False)
+    """
     token = request.cookies.get("ogk_session")
     if not token:
         raise HTTPException(status_code=401, detail="Chưa đăng nhập")
@@ -38,19 +49,49 @@ def get_current_parent(
     db_session: SessionModel = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> Parent:
-    """Chỉ cho phép vai trò parent — chặn child-view thao tác ghi/quản trị."""
+    """Chỉ cho phép vai trò parent — chặn child-view thao tác ghi/quản trị.
+
+    Ví dụ Input: db_session=Session(role="parent", parent_id="p-1"), db=<Session>
+    Ví dụ Output: Parent(id="p-1", email="ph@example.com")
+    """
     if db_session.role != "parent":
-        raise HTTPException(status_code=403, detail="Vai trò child-view chỉ có quyền xem")
+        detail = (
+            "Tài khoản quản trị không thao tác trên dữ liệu của trẻ"
+            if db_session.role == "admin"
+            else "Vai trò child-view chỉ có quyền xem"
+        )
+        raise HTTPException(status_code=403, detail=detail)
     parent = db.query(Parent).filter(Parent.id == db_session.parent_id).first()
     if not parent:
         raise HTTPException(status_code=401, detail="Tài khoản không tồn tại")
     return parent
 
 
+def get_current_admin(
+    db_session: SessionModel = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> Parent:
+    """Chỉ cho phép vai trò admin (quản lý tài khoản, không xem dữ liệu hoạt động của trẻ).
+
+    Ví dụ Input: db_session=Session(role="admin", parent_id="a-1"), db=<Session>
+    Ví dụ Output: Parent(id="a-1", email="admin@example.com", role="admin")
+    """
+    if db_session.role != "admin":
+        raise HTTPException(status_code=403, detail="Yêu cầu quyền quản trị (admin)")
+    admin = db.query(Parent).filter(Parent.id == db_session.parent_id).first()
+    if not admin or admin.role != "admin":
+        raise HTTPException(status_code=403, detail="Yêu cầu quyền quản trị (admin)")
+    return admin
+
+
 def get_current_viewer(
     db_session: SessionModel = Depends(get_current_session),
 ) -> SessionModel:
-    """Cho phép parent hoặc child-view (trả về SessionModel để kiểm tra child_id)."""
+    """Cho phép parent hoặc child-view (trả về SessionModel để kiểm tra child_id).
+
+    Ví dụ Input: db_session=Session(role="child-view", child_id="c-1")
+    Ví dụ Output: Session(role="child-view", child_id="c-1")
+    """
     if db_session.role not in ("parent", "child-view"):
         raise HTTPException(status_code=403, detail="Không có quyền truy cập")
     return db_session
@@ -60,7 +101,11 @@ def get_current_device(
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ) -> Device:
-    """Xác thực thiết bị Agent qua Bearer JWT và kiểm tra thiết bị còn active."""
+    """Xác thực thiết bị Agent qua Bearer JWT và kiểm tra thiết bị còn đang hoạt động.
+
+    Ví dụ Input: authorization="Bearer eyJhbGci...", db=<Session>
+    Ví dụ Output: Device(id="dev-1", child_id="c-1", is_active=True)
+    """
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Thiếu access token")
     token = authorization.removeprefix("Bearer ").strip()

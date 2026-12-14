@@ -110,13 +110,25 @@ def test_report_service_aggregates_real_events() -> None:
 
         daily_apps = report_service.get_daily_app_usage(db, child.id, today_10.date())
         assert daily_apps == [
-            {"app": "winword.exe", "duration_sec": 600, "minutes": 10.0},
-            {"app": "chrome.exe", "duration_sec": 300, "minutes": 5.0},
+            {
+                "app": "winword.exe",
+                "display_name": "Microsoft Word",
+                "duration_sec": 600,
+                "minutes": 10.0,
+            },
+            {
+                "app": "chrome.exe",
+                "display_name": "Google Chrome",
+                "duration_sec": 300,
+                "minutes": 5.0,
+            },
         ]
 
         hourly = report_service.get_daily_hourly_usage(db, child.id, today_10.date())
         assert len(hourly) == 24
-        assert hourly[10]["duration_sec"] == 900
+        # app_stop ghi lúc app kết thúc (10:00) nên 10 + 5 phút thuộc khung 9 giờ
+        assert hourly[9]["duration_sec"] == 900
+        assert hourly[10]["duration_sec"] == 0
 
         trend = report_service.get_weekly_trend(db, child.id, num_days=7, end_date=today_10.date())
         assert len(trend) == 7
@@ -134,8 +146,27 @@ def test_report_service_aggregates_real_events() -> None:
             {"subject": "tiktok.com", "count": 1}
         ]
         assert report_service.get_blocked_apps_summary(db, child.id) == [
-            {"subject": "roblox.exe", "count": 1}
+            {"subject": "roblox.exe", "display_name": "Roblox", "count": 1}
         ]
+
+        # 4 ngày × 96 ô (15 phút/ô), múi giờ UTC (tz_offset_min=0) để khớp today_10
+        act = report_service.get_activity_slots(
+            db,
+            child.id,
+            num_days=4,
+            slot_minutes=15,
+            tz_offset_min=0,
+            end_date=today_10.date(),
+        )
+        assert act["slot_minutes"] == 15
+        assert act["slots_per_day"] == 96
+        assert len(act["days"]) == 4
+        # today_10 (10:00 UTC): winword (600s) + chrome (300s) nằm trong 09:45-10:00 (slot 39)
+        today_slots = act["days"][0]["slots"]
+        assert today_slots[39]["used"] is True
+        assert today_slots[39]["minutes"] == 15.0
+        # blocked_domain + blocked_app lúc 10:00 nằm ở slot 40 (10:00-10:15)
+        assert today_slots[40]["blocked"] == 2
     finally:
         db.close()
         Base.metadata.drop_all(bind=engine)

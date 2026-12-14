@@ -1,3 +1,5 @@
+"""Xác thực chữ ký Ed25519 và lưu đệm an toàn chính sách (policy_cache) tại Agent."""
+
 import base64
 import json
 from datetime import datetime, timezone
@@ -6,18 +8,28 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from agent.core.config import load_config
-from agent.core.local_store import _write_lock, get_connection, init_schema
+from agent.core.local_store import _write_lock, ensure_policy_history_table, get_connection
 from agent.core.logger import get_logger
 
 logger = get_logger("policy_enforcer")
 
 
 def canonical_json(content: dict) -> str:
+    """Chuẩn hóa dictionary thành chuỗi JSON định dạng cố định để ký/xác thực chữ ký số.
+
+    Ví dụ Input: content={"b": 2, "a": 1}
+    Ví dụ Output: '{"a":1,"b":2}'
+    """
     return json.dumps(content, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def verify_policy_signature_pem(content_json: str, signature_b64: str, pub_pem_str: str) -> bool:
-    """Xác thực chữ ký Ed25519 chỉ dùng Public Key (Agent không giữ Private Key)."""
+    """Xác thực chữ ký Ed25519 chỉ dùng Public Key (Agent không giữ Private Key).
+
+    Ví dụ Input: content_json='{"quota_weekday_min":120}', signature_b64="...",
+        pub_pem_str="-----BEGIN PUBLIC KEY-----..."
+    Ví dụ Output: True (chữ ký hợp lệ) hoặc False
+    """
     try:
         pub = serialization.load_pem_public_key(pub_pem_str.encode("ascii"))
         if not isinstance(pub, Ed25519PublicKey):
@@ -29,20 +41,31 @@ def verify_policy_signature_pem(content_json: str, signature_b64: str, pub_pem_s
 
 
 class PolicyEnforcer:
+    """Quản lý nạp, xác thực Ed25519 và lưu trữ bộ nhớ đệm policy của thiết bị."""
+
     def __init__(self, device_id: str | None, public_key_pem: str | None = None):
+        """Khởi tạo PolicyEnforcer và nạp sẵn policy hợp lệ từ cache SQLite nếu có.
+
+        Ví dụ Input: device_id="dev-1", public_key_pem="-----BEGIN PUBLIC KEY-----..."
+        Ví dụ Output: None
+        """
         self.device_id = device_id
         self._public_key_pem = public_key_pem
         self.current_policy: dict | None = None
-        init_schema()
         if self.device_id:
             self._load_from_cache()
 
     def _get_pub_key(self) -> str | None:
+        """Lấy chuỗi Public Key Ed25519 dạng PEM từ bộ nhớ hoặc từ `agent_config.json`.
+
+        Ví dụ Output: "-----BEGIN PUBLIC KEY-----..." (hoặc None)
+        """
         if self._public_key_pem:
             return self._public_key_pem
         return load_config().get("policy_public_key_pem")
 
     def _load_from_cache(self) -> None:
+        """Đọc policy từ bảng `policy_cache` và bỏ qua nếu phát hiện bị sửa đổi trái phép."""
         with get_connection() as conn:
             row = conn.execute(
                 "SELECT version, content_json, signature, policy_id "
@@ -69,6 +92,12 @@ class PolicyEnforcer:
         signature: str,
         policy_id: str = "",
     ) -> bool:
+        """Xác thực chữ ký Ed25519 cho policy mới, lưu vào `policy_cache` và áp dụng ngay.
+
+        Ví dụ Input: version=5, content={"quota_weekday_min": 90}, signature="base64...",
+            policy_id="pol-5"
+        Ví dụ Output: True (chữ ký hợp lệ và đã lưu) hoặc False (từ chối policy)
+        """
         pub = self._get_pub_key()
         if not pub:
             logger.error("Chưa có policy_public_key_pem để xác thực policy")
@@ -102,6 +131,28 @@ class PolicyEnforcer:
                     datetime.now(timezone.utc).isoformat(),
                 ),
             )
+            ensure_policy_history_table(conn)
+            latest = conn.execute(
+                "SELECT content_json FROM policy_history WHERE device_id=? "
+                "ORDER BY id DESC LIMIT 1",
+                (self.device_id,),
+            ).fetchone()
+            if latest is None or latest["content_json"] != content_json:
+                conn.execute(
+                    """
+                    INSERT INTO policy_history
+                        (device_id, policy_id, version, content_json, signature, applied_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        self.device_id,
+                        policy_id or str(version),
+                        version,
+                        content_json,
+                        signature,
+                        datetime.now(timezone.utc).isoformat(),
+                    ),
+                )
             conn.commit()
 
         self.current_policy = {
@@ -114,10 +165,22 @@ class PolicyEnforcer:
         return True
 
     def get_current_version(self) -> int:
+        """Trả về số phiên bản (version) của policy đang áp dụng (0 nếu chưa có).
+
+        Ví dụ Output: 5
+        """
         return self.current_policy["version"] if self.current_policy else 0
 
     def get_current_policy_id(self) -> str:
+        """Trả về mã `policy_id` đang áp dụng (hoặc `"0"` nếu chưa có policy).
+
+        Ví dụ Output: "pol-5"
+        """
         return self.current_policy.get("policy_id", "0") if self.current_policy else "0"
 
     def get_content(self) -> dict | None:
+        """Trả về dictionary nội dung của policy hiện tại hoặc None nếu chưa có.
+
+        Ví dụ Output: {"quota_weekday_min": 90, "weekly_schedule": "..."}
+        """
         return self.current_policy["content"] if self.current_policy else None

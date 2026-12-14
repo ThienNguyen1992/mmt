@@ -1,4 +1,4 @@
-"""Transparent VPN/Proxy bypass detection monitor and Windows Firewall drop logger (OGK-105)."""
+"""Giám sát phát hiện VPN/Proxy vượt rào minh bạch và đọc log chặn của Windows Firewall."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from agent.core.logger import get_logger
 
 logger = get_logger("firewall.vpn_proxy_detect")
 
+# Đường dẫn mặc định tới tệp nhật ký gói tin bị chặn của Windows Defender Firewall.
 DEFAULT_PFIREWALL_LOG_PATH = os.path.join(
     os.environ.get("SystemRoot", r"C:\Windows"),
     "System32",
@@ -24,6 +25,7 @@ DEFAULT_PFIREWALL_LOG_PATH = os.path.join(
     "pfirewall.log",
 )
 
+# Từ khóa nhận diện các card mạng ảo VPN thường dùng để né lọc DNS/Firewall.
 VPN_ADAPTER_KEYWORDS: tuple[str, ...] = (
     "wintun",
     "wireguard",
@@ -35,6 +37,7 @@ VPN_ADAPTER_KEYWORDS: tuple[str, ...] = (
     "protonvpn",
 )
 
+# Danh sách tên tiến trình ứng dụng VPN/Proxy phổ biến cần cảnh báo minh bạch.
 PROXY_PROCESS_NAMES: tuple[str, ...] = (
     "openvpn.exe",
     "wireguard.exe",
@@ -50,7 +53,7 @@ PROXY_PROCESS_NAMES: tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class BypassFinding:
-    """Detected VPN adapter or proxy process finding (transparent alert, no rootkit)."""
+    """Thông tin phát hiện card VPN hoặc tiến trình proxy (cảnh báo minh bạch, không rootkit)."""
 
     kind: str
     name: str
@@ -58,7 +61,11 @@ class BypassFinding:
 
 
 def parse_vpn_adapters_output(output: str) -> list[BypassFinding]:
-    """Parse ``netsh interface show interface`` output for active VPN adapters."""
+    """Phân tích đầu ra lệnh ``netsh interface show interface`` để tìm card VPN đang kết nối.
+
+    Ví dụ Input: output="Enabled  Connected  Dedicated  WireGuard Tunnel"
+    Ví dụ Output: [BypassFinding(kind="vpn_adapter", name="WireGuard Tunnel", ...)]
+    """
     findings: list[BypassFinding] = []
     seen: set[str] = set()
     for line in output.splitlines():
@@ -89,7 +96,11 @@ def parse_vpn_adapters_output(output: str) -> list[BypassFinding]:
 def scan_vpn_adapters(
     runner: Callable[[list[str]], tuple[int, str, str]] = default_netsh_runner,
 ) -> list[BypassFinding]:
-    """Inspect active network interfaces for VPN virtual adapters (Wintun/WireGuard/etc)."""
+    """Quét các giao diện mạng đang hoạt động để phát hiện card ảo VPN (Wintun/WireGuard/...).
+
+    Ví dụ Input: runner=default_netsh_runner
+    Ví dụ Output: [BypassFinding(kind="vpn_adapter", name="Tailscale", details="matched:tailscale")]
+    """
     rc, out, _err = runner(["interface", "show", "interface"])
     if rc != 0:
         return []
@@ -97,7 +108,11 @@ def scan_vpn_adapters(
 
 
 def parse_proxy_process_names(process_names: list[str]) -> list[BypassFinding]:
-    """Filter running process image names against known VPN/Proxy clients."""
+    """Lọc danh sách tên tiến trình đang chạy với danh sách VPN/Proxy đã biết.
+
+    Ví dụ Input: process_names=["chrome.exe", "xray.exe"]
+    Ví dụ Output: [BypassFinding(kind="proxy_process", name="xray.exe", details="running")]
+    """
     findings: list[BypassFinding] = []
     seen: set[str] = set()
     known = set(PROXY_PROCESS_NAMES)
@@ -110,7 +125,11 @@ def parse_proxy_process_names(process_names: list[str]) -> list[BypassFinding]:
 
 
 def scan_proxy_processes() -> list[BypassFinding]:
-    """Inspect running Windows processes using ``tasklist /FO CSV /NH``."""
+    """Kiểm tra các tiến trình Windows đang chạy bằng lệnh ``tasklist /FO CSV /NH``.
+
+    Ví dụ Input: Không có tham số.
+    Ví dụ Output: [BypassFinding(kind="proxy_process", name="clash.exe", details="running")]
+    """
     try:
         proc = subprocess.run(
             ["tasklist", "/FO", "CSV", "/NH"],
@@ -135,12 +154,16 @@ def scan_proxy_processes() -> list[BypassFinding]:
 def scan_bypass_attempts(
     runner: Callable[[list[str]], tuple[int, str, str]] = default_netsh_runner,
 ) -> list[BypassFinding]:
-    """Scan both VPN network adapters and proxy processes."""
+    """Quét đồng thời cả card mạng VPN và tiến trình proxy đang chạy.
+
+    Ví dụ Input: runner=default_netsh_runner
+    Ví dụ Output: [BypassFinding(kind="vpn_adapter", ...), BypassFinding(kind="proxy_process", ...)]
+    """
     return scan_vpn_adapters(runner=runner) + scan_proxy_processes()
 
 
 class VpnProxyMonitor:
-    """Periodically polls VPN adapters & proxy processes, notifying only on new detections."""
+    """Luồng nền định kỳ quét VPN/Proxy và chỉ gọi callback khi có phát hiện mới."""
 
     def __init__(
         self,
@@ -148,6 +171,11 @@ class VpnProxyMonitor:
         interval_sec: float = 15.0,
         scanner: Callable[[], list[BypassFinding]] = scan_bypass_attempts,
     ) -> None:
+        """Khởi tạo bộ giám sát VPN/Proxy với callback xử lý, chu kỳ quét và hàm quét.
+
+        Ví dụ Input: on_detect=cb, interval_sec=15.0
+        Ví dụ Output: VpnProxyMonitor(interval_sec=15.0, ...)
+        """
         self.on_detect = on_detect
         self.interval_sec = float(interval_sec)
         self._scanner = scanner
@@ -156,6 +184,11 @@ class VpnProxyMonitor:
         self._last_keys: set[tuple[str, str]] = set()
 
     def scan_once(self) -> list[BypassFinding]:
+        """Thực hiện một lượt quét và chỉ báo những phát hiện mới chưa thấy ở lần trước.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: [BypassFinding(kind="proxy_process", name="tor.exe", details="running")]
+        """
         findings = self._scanner()
         current_keys = {(f.kind, f.name) for f in findings}
         new_findings = [f for f in findings if (f.kind, f.name) not in self._last_keys]
@@ -165,11 +198,21 @@ class VpnProxyMonitor:
         return new_findings
 
     def start(self) -> None:
+        """Khởi chạy luồng nền định kỳ giám sát VPN và Proxy.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: None
+        """
         self._stop_event.clear()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="VpnProxyMonitor")
         self._thread.start()
 
     def _loop(self) -> None:
+        """Vòng lặp định kỳ gọi ``scan_once`` cho đến khi nhận tín hiệu dừng.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: None
+        """
         while not self._stop_event.is_set():
             try:
                 self.scan_once()
@@ -178,6 +221,11 @@ class VpnProxyMonitor:
             self._stop_event.wait(self.interval_sec)
 
     def stop(self) -> None:
+        """Dừng luồng nền giám sát VPN/Proxy và chờ luồng kết thúc.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: None
+        """
         self._stop_event.set()
         if self._thread is not None:
             self._thread.join(timeout=3.0)
@@ -188,7 +236,12 @@ def enable_firewall_drop_logging(
     log_path: str = DEFAULT_PFIREWALL_LOG_PATH,
     max_size_kb: int = 4096,
 ) -> bool:
-    """Enable Windows Firewall droppedconnections logging into ``pfirewall.log``."""
+    """Bật ghi nhật ký các kết nối bị chặn của Windows Firewall vào ``pfirewall.log``.
+
+    Ví dụ Input: log_path="C:\\Windows\\System32\\LogFiles\\Firewall\\pfirewall.log",
+                 max_size_kb=4096
+    Ví dụ Output: True
+    """
     cmds = [
         ["advfirewall", "set", "allprofiles", "logging", "droppedconnections", "enable"],
         ["advfirewall", "set", "allprofiles", "logging", "filename", log_path],
@@ -205,7 +258,11 @@ def enable_firewall_drop_logging(
 def disable_firewall_drop_logging(
     runner: Callable[[list[str]], tuple[int, str, str]] = default_netsh_runner,
 ) -> bool:
-    """Disable Windows Firewall droppedconnections logging."""
+    """Tắt ghi nhật ký các kết nối bị chặn trên Windows Firewall.
+
+    Ví dụ Input: runner=default_netsh_runner
+    Ví dụ Output: True
+    """
     rc, _out, _err = runner(
         ["advfirewall", "set", "allprofiles", "logging", "droppedconnections", "disable"]
     )
@@ -216,7 +273,11 @@ def parse_pfirewall_drop_lines(
     text: str,
     dst_ports: tuple[int, ...] = (53, 853, 443),
 ) -> list[dict[str, str | int]]:
-    """Parse DROP entries from ``pfirewall.log`` matching DNS/DoT/DoH destination ports."""
+    """Phân tích các dòng DROP trong ``pfirewall.log`` khớp cổng đích DNS/DoT/DoH.
+
+    Ví dụ Input: text="2026-01-01 10:00:00 DROP UDP 192.168.1.5 8.8.8.8 51234 53 60 -"
+    Ví dụ Output: [{"timestamp": "2026-01-01 10:00:00", "action": "DROP", "dst_port": 53, ...}]
+    """
     target_ports = {int(p) for p in dst_ports}
     records: list[dict[str, str | int]] = []
     for raw in text.splitlines():
@@ -224,7 +285,7 @@ def parse_pfirewall_drop_lines(
         if not line or line.startswith("#"):
             continue
         parts = line.split()
-        # Standard W3C pfirewall.log fields:
+        # Các cột chuẩn định dạng W3C pfirewall.log:
         # date(0) time(1) action(2) protocol(3) src-ip(4) dst-ip(5) src-port(6) dst-port(7) ...
         if len(parts) < 8 or parts[2].upper() != "DROP":
             continue
@@ -251,7 +312,11 @@ def read_recent_dropped_dns_logs(
     log_path: str = DEFAULT_PFIREWALL_LOG_PATH,
     limit: int = 50,
 ) -> list[dict[str, str | int]]:
-    """Read up to ``limit`` most recent DNS/DoT/DoH DROP records from ``pfirewall.log``."""
+    """Đọc tối đa ``limit`` bản ghi DROP DNS/DoT/DoH gần nhất từ tệp ``pfirewall.log``.
+
+    Ví dụ Input: log_path="C:\\Windows\\System32\\LogFiles\\Firewall\\pfirewall.log", limit=50
+    Ví dụ Output: [{"timestamp": "...", "action": "DROP", "dst_ip": "8.8.8.8", "dst_port": 53}]
+    """
     if not os.path.exists(log_path):
         return []
     try:

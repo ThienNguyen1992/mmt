@@ -1,3 +1,5 @@
+"""Lắng nghe lệnh khẩn từ Server qua WebSocket thời gian thực, hỗ trợ TLS 1.2+ và ghim cert."""
+
 import json
 import ssl
 import threading
@@ -38,6 +40,11 @@ class CommandListener(threading.Thread):
         ping_interval: int = 25,
         ping_timeout: int = 10,
     ):
+        """Khởi tạo luồng lắng nghe WebSocket với callback xử lý lệnh và thông số backoff.
+
+        Ví dụ Input: ws_url="wss://127.0.0.1:8443/ws/agent/dev-1", on_lock_now=handle_lock
+        Ví dụ Output: None
+        """
         super().__init__(daemon=True, name="OGK-CommandListener")
         self.ws_url = ws_url
         self.token_provider = token_provider or (lambda: load_config().get("access_token", ""))
@@ -63,6 +70,10 @@ class CommandListener(threading.Thread):
         self._backoff = initial_backoff_sec
 
     def _build_sslopt(self) -> dict | None:
+        """Tạo cấu hình `sslopt` cho kết nối `wss://` với TLS 1.2+ và xác thực chứng chỉ.
+
+        Ví dụ Output: {"context": <SSLContext>, "cert_reqs": ssl.CERT_REQUIRED} (hoặc None)
+        """
         if not self.ws_url.startswith("wss://"):
             return None
         ctx = create_pinned_ssl_context(self.ca_cert_path)
@@ -75,6 +86,11 @@ class CommandListener(threading.Thread):
         return sslopt
 
     def _verify_pinned_peer_cert(self, ws) -> bool:
+        """Kiểm tra SHA-256 fingerprint của chứng chỉ peer WebSocket để chống tấn công MITM.
+
+        Ví dụ Input: ws=<WebSocketApp>
+        Ví dụ Output: True (khớp fingerprint hoặc không cấu hình pin) hoặc False
+        """
         if not self.expected_fingerprint:
             return True
         sock = getattr(ws, "sock", None)
@@ -96,7 +112,11 @@ class CommandListener(threading.Thread):
         return True
 
     def dispatch_command(self, raw_message: str) -> bool:
-        """Giải mã JSON và gọi callback tương ứng với loại lệnh khẩn."""
+        """Giải mã JSON từ WebSocket và gọi callback tương ứng với loại lệnh khẩn.
+
+        Ví dụ Input: raw_message='{"type": "add_minutes", "minutes": 15}'
+        Ví dụ Output: True (lệnh hợp lệ và đã xử lý) hoặc False
+        """
         try:
             cmd = json.loads(raw_message)
         except json.JSONDecodeError:
@@ -131,7 +151,10 @@ class CommandListener(threading.Thread):
         return False
 
     def next_reconnect_delay(self) -> float:
-        """Tính thời gian chờ reconnect kèm jitter [0, 0.2 * backoff]."""
+        """Tính thời gian chờ kết nối lại theo exponential backoff kèm jitter [0, 0.2 * backoff].
+
+        Ví dụ Output: 2.34 (giây)
+        """
         delay = compute_backoff_with_jitter(
             attempt=1,
             base_sec=self._backoff,
@@ -142,7 +165,11 @@ class CommandListener(threading.Thread):
         return delay
 
     def handle_disconnect(self, close_status_code: int | None) -> float:
-        """Xử lý sau khi WebSocket đóng: 4401 tự refresh JWT ngay, lỗi khác dùng backoff+jitter."""
+        """Xử lý sau khi WebSocket đóng: mã 4401 tự refresh JWT ngay, lỗi khác chờ backoff.
+
+        Ví dụ Input: close_status_code=4401
+        Ví dụ Output: 0.1 (giây trước khi kết nối lại ngay bằng token mới)
+        """
         if close_status_code == 4401 and self.refresh_token_fn is not None:
             try:
                 self.refresh_token_fn()
@@ -153,11 +180,20 @@ class CommandListener(threading.Thread):
         return self.next_reconnect_delay()
 
     def connect_once(self) -> int | None:
+        """Mở một phiên kết nối WebSocket tới Server và chạy vòng lặp nhận tin nhắn tới khi đóng.
+
+        Ví dụ Output: 1000 (mã đóng WebSocket hoặc None nếu chưa nhận được close frame)
+        """
         self._last_close_code = None
         token = self.token_provider()
         headers = [f"Authorization: Bearer {token}"]
 
         def _on_open(ws):
+            """Xác thực cert ghim khi vừa mở WebSocket và đặt lại thời gian backoff ban đầu.
+
+            Ví dụ Input: ws=<WebSocketApp>
+            Ví dụ Output: None
+            """
             if not self._verify_pinned_peer_cert(ws):
                 ws.close()
                 return
@@ -165,12 +201,27 @@ class CommandListener(threading.Thread):
             logger.info("Kết nối WebSocket CommandListener thành công")
 
         def _on_message(_ws, message: str):
+            """Nhận chuỗi thông điệp từ Server và chuyển cho `dispatch_command` xử lý.
+
+            Ví dụ Input: _ws=<WebSocketApp>, message='{"type": "lock_now"}'
+            Ví dụ Output: None
+            """
             self.dispatch_command(message)
 
         def _on_error(_ws, error):
+            """Ghi nhật ký cảnh báo khi kết nối WebSocket gặp lỗi.
+
+            Ví dụ Input: _ws=<WebSocketApp>, error=OSError("Connection refused")
+            Ví dụ Output: None
+            """
             logger.warning("WebSocket lỗi: %s", error)
 
         def _on_close(_ws, close_status_code, _close_msg):
+            """Lưu mã trạng thái đóng kết nối để quyết định chiến lược kết nối lại.
+
+            Ví dụ Input: _ws=<WebSocketApp>, close_status_code=4401, _close_msg="Unauthorized"
+            Ví dụ Output: None
+            """
             self._last_close_code = close_status_code
 
         ws_app = websocket.WebSocketApp(
@@ -190,6 +241,7 @@ class CommandListener(threading.Thread):
         return self._last_close_code
 
     def run(self) -> None:
+        """Vòng lặp chính giữ kết nối WebSocket liên tục với backoff cho tới khi gọi `stop()`."""
         while not self.stop_event.is_set():
             close_code = self.connect_once()
             if self.stop_event.is_set():
@@ -198,6 +250,7 @@ class CommandListener(threading.Thread):
             self.stop_event.wait(timeout=wait_sec)
 
     def stop(self) -> None:
+        """Báo hiệu dừng luồng CommandListener và đóng phiên WebSocket hiện tại nếu có."""
         self.stop_event.set()
         if self._current_ws is not None:
             try:

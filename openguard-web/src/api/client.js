@@ -69,6 +69,13 @@ export const api = {
   logout: () => apiRequest("/auth/logout", { method: "POST" }),
   enableChildView: (child_id) =>
     apiRequest("/auth/child-view", { method: "POST", body: { child_id } }),
+  adminListParents: () => apiRequest("/admin/parents"),
+  adminCreateParent: (email, password) =>
+    apiRequest("/admin/parents", { method: "POST", body: { email, password } }),
+  adminUnlockParent: (parent_id) =>
+    apiRequest(`/admin/parents/${parent_id}/unlock`, { method: "POST" }),
+  adminCreateChild: (parent_id, name, age_group) =>
+    apiRequest("/admin/children", { method: "POST", body: { parent_id, name, age_group } }),
   overview: () => apiRequest("/children/overview"),
   listDeviceAlerts: () => apiRequest("/devices/alerts"),
   ackDeviceAlert: (alert_id) =>
@@ -86,13 +93,23 @@ export const api = {
       body: { type, ...extra },
     }),
   getDevicePolicy: (device_id) => apiRequest(`/devices/${device_id}/policy`),
+  getPolicyHistory: (device_id, page = 1, page_size = 10) =>
+    apiRequest(`/policy/${device_id}/history?page=${page}&page_size=${page_size}`),
   updateDevicePolicy: (device_id, content) =>
     apiRequest(`/policy/${device_id}`, { method: "POST", body: { content } }),
-  getDailyReport: (child_id) => apiRequest(`/reports/${child_id}/daily`),
-  getWeeklyReport: (child_id) => apiRequest(`/reports/${child_id}/weekly`),
+  getDailyReport: (child_id) =>
+    apiRequest(`/reports/${child_id}/daily?tz_offset_min=${-new Date().getTimezoneOffset()}`),
+  getWeeklyReport: (child_id) =>
+    apiRequest(`/reports/${child_id}/weekly?tz_offset_min=${-new Date().getTimezoneOffset()}`),
   getTopApps: (child_id) => apiRequest(`/reports/${child_id}/top-apps`),
   getTopDomains: (child_id) => apiRequest(`/reports/${child_id}/top-domains`),
   getBlockedReport: (child_id) => apiRequest(`/reports/${child_id}/blocked`),
+  getActivitySlots: (child_id, days = 4, slotMin = 15) => {
+    const tzOffsetMin = -new Date().getTimezoneOffset();
+    return apiRequest(
+      `/reports/${child_id}/activity-slots?days=${days}&slot_min=${slotMin}&tz_offset_min=${tzOffsetMin}`
+    );
+  },
   wipeChildData: (child_id) =>
     apiRequest(`/privacy/${child_id}/delete-all`, { method: "POST" }),
   listRequests: () => apiRequest("/requests/api"),

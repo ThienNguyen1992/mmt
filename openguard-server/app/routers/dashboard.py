@@ -1,4 +1,4 @@
-"""JSON API router supporting the React frontend (/auth/me, /children, /devices/policy)."""
+"""Router JSON API phục vụ giao diện React Dashboard (/auth/me, /children, /devices)."""
 
 from __future__ import annotations
 
@@ -27,12 +27,20 @@ from app.models.parent import Parent
 from app.schemas.policy import PolicyContent
 from app.services.policy_service import get_latest_policy
 
+# Ngưỡng thời gian (giây) kể từ lần heartbeat cuối để coi thiết bị đang trực tuyến.
 ONLINE_THRESHOLD_SEC = 120
 
 router = APIRouter(tags=["dashboard"])
 
 
 def _is_device_online(last_seen_at: datetime | None, now: datetime) -> bool:
+    """Kiểm tra thiết bị có đang online dựa vào dấu thời gian heartbeat gần nhất.
+
+    Ví dụ Input:
+        last_seen_at=datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc), now=...+30s
+    Ví dụ Output:
+        True
+    """
     if last_seen_at is None:
         return False
     seen = last_seen_at if last_seen_at.tzinfo else last_seen_at.replace(tzinfo=timezone.utc)
@@ -45,6 +53,13 @@ def api_me(
     db: Session = Depends(get_db),
     viewer: SessionModel = Depends(get_current_viewer),
 ):
+    """Trả về thông tin người dùng hiện tại (phụ huynh hoặc child-view) và CSRF token.
+
+    Ví dụ Input:
+        viewer=SessionModel(parent_id="p-1", role="parent", child_id=None)
+    Ví dụ Output:
+        {"parent_id": "p-1", "email": "p@example.com", "role": "parent", "csrf_token": "..."}
+    """
     print(f"api_me: viewer={viewer}")
     parent = db.query(Parent).filter(Parent.id == viewer.parent_id).first()
     return {
@@ -56,12 +71,18 @@ def api_me(
     }
 
 
-
 @router.get("/children/overview")
 def api_overview(
     db: Session = Depends(get_db),
     viewer: SessionModel = Depends(get_current_viewer),
 ):
+    """Trả về tổng quan danh sách trẻ, trạng thái thiết bị, yêu cầu chờ và cảnh báo.
+
+    Ví dụ Input:
+        viewer=SessionModel(parent_id="p-1", role="parent")
+    Ví dụ Output:
+        {"children": [...], "pending_requests_count": 1, "alerts": [...]}
+    """
     owner = db.query(Parent).filter(Parent.id == viewer.parent_id).first()
     if owner is None or owner.role != "parent":
         raise HTTPException(
@@ -109,6 +130,13 @@ def api_overview(
 
 
 def _fetch_unread_alerts(db: Session, child_ids: list[str]) -> list[dict]:
+    """Truy vấn tối đa 20 cảnh báo thiết bị chưa xác nhận thuộc danh sách trẻ chỉ định.
+
+    Ví dụ Input:
+        db=Session(), child_ids=["child-1", "child-2"]
+    Ví dụ Output:
+        [{"id": "a-1", "device_id": "dev-1", "alert_type": "service_manager_stop", ...}]
+    """
     if not child_ids:
         return []
     rows = (
@@ -150,6 +178,13 @@ def api_list_device_alerts(
     db: Session = Depends(get_db),
     viewer: SessionModel = Depends(get_current_viewer),
 ):
+    """Lấy danh sách các cảnh báo ngắt kết nối chưa xác nhận trong phạm vi phiên xem.
+
+    Ví dụ Input:
+        viewer=SessionModel(parent_id="p-1", role="parent")
+    Ví dụ Output:
+        {"alerts": [{"id": "a-1", "device_name": "PC-BeAn", ...}]}
+    """
     query = db.query(Child.id).filter(Child.parent_id == viewer.parent_id)
     if viewer.role == "child-view" and viewer.child_id:
         query = query.filter(Child.id == viewer.child_id)
@@ -163,6 +198,13 @@ def api_ack_device_alert(
     db: Session = Depends(get_db),
     parent: Parent = Depends(get_current_parent),
 ):
+    """Đánh dấu một cảnh báo thiết bị là đã đọc/xác nhận bởi phụ huynh.
+
+    Ví dụ Input:
+        alert_id="alert-1", parent=Parent(id="p-1")
+    Ví dụ Output:
+        {"status": "acknowledged", "alert_id": "alert-1"}
+    """
     alert = (
         db.query(DeviceAlert)
         .join(Child, DeviceAlert.child_id == Child.id)
@@ -183,6 +225,13 @@ async def api_create_child(
     db: Session = Depends(get_db),
     parent: Parent | None = Depends(get_optional_parent),
 ):
+    """Tạo hồ sơ trẻ mới cho phụ huynh đang đăng nhập và ghi nhận AuditLog.
+
+    Ví dụ Input:
+        body={"name": "Bé An", "age_group": "6-11"}, parent=Parent(id="p-1")
+    Ví dụ Output:
+        {"id": "child-1", "name": "Bé An", "age_group": "6-11"}
+    """
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập tài khoản phụ huynh")
     sess_token = request.cookies.get(SESSION_COOKIE_NAME, "")
@@ -223,6 +272,13 @@ def api_get_device_policy(
     db: Session = Depends(get_db),
     parent: Parent | None = Depends(get_optional_parent),
 ):
+    """Trả về chính sách (policy) mới nhất của một thiết bị cho giao diện Dashboard.
+
+    Ví dụ Input:
+        device_id="dev-1", parent=Parent(id="p-1")
+    Ví dụ Output:
+        {"device_id": "dev-1", "version": 2, "signature": "...", "content": {...}}
+    """
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập tài khoản phụ huynh")
     device = (

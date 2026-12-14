@@ -1,32 +1,47 @@
-"""Manual RFC 1035 DNS packet parser & builder using Python's ``struct`` module."""
+"""Trình phân tích và đóng gói bản tin DNS theo chuẩn RFC 1035 bằng module ``struct``."""
 
 from __future__ import annotations
 
 import struct
 from dataclasses import dataclass, field
 
+# Mã loại bản ghi DNS cho địa chỉ IPv4 (A).
 QTYPE_A = 1
+# Mã loại bản ghi DNS cho tên miền bí danh (CNAME).
 QTYPE_CNAME = 5
+# Mã loại bản ghi DNS cho địa chỉ IPv6 (AAAA).
 QTYPE_AAAA = 28
+# Mã loại bản ghi DNS cho dịch vụ HTTPS/SVCB (HTTP/3).
 QTYPE_HTTPS = 65
+# Lớp truy vấn Internet chuẩn (IN).
 QCLASS_IN = 1
 
+# Cờ đánh dấu gói tin là phản hồi DNS (QR=1).
 FLAG_QR_RESPONSE = 0x8000
+# Cờ báo gói tin bị cắt ngắn do vượt kích thước UDP (TC=1).
 FLAG_TC = 0x0200
+# Cờ yêu cầu phân giải đệ quy từ client (RD=1).
 FLAG_RD = 0x0100
+# Cờ báo máy chủ hỗ trợ phân giải đệ quy (RA=1).
 FLAG_RA = 0x0080
+# Mã phản hồi thành công (NOERROR).
 RCODE_NOERROR = 0
+# Mã lỗi máy chủ DNS phía trên (SERVFAIL).
 RCODE_SERVFAIL = 2
+# Mã báo tên miền không tồn tại (NXDOMAIN).
 RCODE_NXDOMAIN = 3
+# Giới hạn số lần nhảy con trỏ nén tên miền để tránh vòng lặp vô hạn (RFC 1035).
 MAX_COMPRESSION_JUMPS = 16
 
 
 class DNSParseError(Exception):
-    """Raised on malformed, truncated, or pointer-loop DNS wire packets."""
+    """Ngoại lệ phát sinh khi gói tin DNS sai định dạng, bị cắt cụt hoặc lặp con trỏ nén."""
 
 
 @dataclass
 class DNSQuestion:
+    """Đại diện cho một mục câu hỏi (Question) trong gói tin DNS."""
+
     qname: str
     qtype: int
     qclass: int
@@ -34,6 +49,8 @@ class DNSQuestion:
 
 @dataclass
 class ResourceRecord:
+    """Đại diện cho một bản ghi tài nguyên (Resource Record) trong phần Answer DNS."""
+
     name: str
     rtype: int
     rclass: int
@@ -43,6 +60,8 @@ class ResourceRecord:
 
 @dataclass
 class DNSMessage:
+    """Cấu trúc dữ liệu đại diện cho một thông điệp DNS đã được phân tích."""
+
     txn_id: int
     flags: int
     qname: str
@@ -54,35 +73,74 @@ class DNSMessage:
 
     @property
     def transaction_id(self) -> int:
+        """Trả về mã giao dịch DNS (Transaction ID) 16-bit của gói tin.
+
+        Ví dụ Input: msg = DNSMessage(txn_id=0x1234, flags=0x0100, qname="a.com", qtype=1, qclass=1)
+        Ví dụ Output: 4660
+        """
         return self.txn_id
 
     @property
     def is_response(self) -> bool:
+        """Kiểm tra gói tin có phải là phản hồi DNS hay không dựa vào cờ QR.
+
+        Ví dụ Input: msg (flags=0x8180)
+        Ví dụ Output: True
+        """
         return bool(self.flags & FLAG_QR_RESPONSE)
 
     @property
     def opcode(self) -> int:
+        """Trích xuất mã thao tác (Opcode) 4-bit từ trường flags của header DNS.
+
+        Ví dụ Input: msg (flags=0x0100)
+        Ví dụ Output: 0
+        """
         return (self.flags >> 11) & 0x0F
 
     @property
     def recursion_desired(self) -> bool:
+        """Kiểm tra client có bật cờ yêu cầu đệ quy (RD) hay không.
+
+        Ví dụ Input: msg (flags=0x0100)
+        Ví dụ Output: True
+        """
         return bool(self.flags & FLAG_RD)
 
     @property
     def rcode(self) -> int:
+        """Lấy mã trạng thái phản hồi (RCODE) 4-bit từ trường flags.
+
+        Ví dụ Input: msg (flags=0x8183)
+        Ví dụ Output: 3
+        """
         return self.flags & 0x0F
 
     @property
     def is_truncated(self) -> bool:
+        """Kiểm tra gói tin phản hồi có bị đánh dấu cắt ngắn (TC) hay không.
+
+        Ví dụ Input: msg (flags=0x8380)
+        Ví dụ Output: True
+        """
         return bool(self.flags & FLAG_TC)
 
     def min_ttl(self, default: int = 60) -> int:
+        """Tìm giá trị TTL dương nhỏ nhất trong các bản ghi trả lời để làm hạn cache.
+
+        Ví dụ Input: default=60 (với answers có TTL 120 và 300)
+        Ví dụ Output: 120
+        """
         ttls = [a.ttl for a in self.answers if a.ttl > 0]
         return min(ttls) if ttls else default
 
 
 def encode_domain_name(name: str) -> bytes:
-    """Encode a domain name into length-prefixed DNS wire labels terminated by 0x00."""
+    """Mã hóa tên miền dạng chuỗi thành chuỗi nhãn DNS kèm độ dài kết thúc bằng ``0x00``.
+
+    Ví dụ Input: name="example.com"
+    Ví dụ Output: b"\\x07example\\x03com\\x00"
+    """
     cleaned = name.rstrip(".")
     if not cleaned:
         return b"\x00"
@@ -98,7 +156,11 @@ def encode_domain_name(name: str) -> bytes:
 
 
 def decode_domain_name(data: bytes, offset: int) -> tuple[str, int]:
-    """Decode an RFC 1035 §4.1.4 name with compression pointer loop protection."""
+    """Giải mã tên miền tại vị trí ``offset`` theo RFC 1035 có chống lặp con trỏ nén.
+
+    Ví dụ Input: data=b"...\\x07example\\x03com\\x00...", offset=12
+    Ví dụ Output: ("example.com", 25)
+    """
     labels: list[str] = []
     original_offset: int | None = None
     jumped = False
@@ -139,6 +201,11 @@ def decode_domain_name(data: bytes, offset: int) -> tuple[str, int]:
 
 
 def parse_query(data: bytes) -> DNSMessage:
+    """Phân tích phần header và câu hỏi đầu tiên của gói tin truy vấn DNS thô.
+
+    Ví dụ Input: data=build_query("google.com", qtype=1, txn_id=0x1234)
+    Ví dụ Output: DNSMessage(txn_id=0x1234, flags=0x0100, qname="google.com", qtype=1, qclass=1)
+    """
     if len(data) < 12:
         raise DNSParseError("Gói tin DNS ngắn hơn 12 byte")
     txn_id, flags, qdcount, *_ = struct.unpack("!HHHHHH", data[:12])
@@ -160,10 +227,15 @@ def parse_query(data: bytes) -> DNSMessage:
 
 
 def parse_full_message(data: bytes) -> DNSMessage:
+    """Phân tích toàn bộ gói tin phản hồi DNS bao gồm cả danh sách bản ghi Answer.
+
+    Ví dụ Input: data=b"...(gói phản hồi DNS A cho example.com)..."
+    Ví dụ Output: DNSMessage(..., answers=[ResourceRecord(name="example.com", rtype=1, ...)])
+    """
     msg = parse_query(data)
     _, _, qdcount, ancount, _, _ = struct.unpack("!HHHHHH", data[:12])
     offset = 12 + len(msg.raw_question)
-    # Skip additional questions if any
+    # Bỏ qua các câu hỏi bổ sung nếu có
     for _ in range(max(0, qdcount - 1)):
         _, offset = decode_domain_name(data, offset)
         if offset + 4 > len(data):
@@ -187,32 +259,61 @@ def parse_full_message(data: bytes) -> DNSMessage:
 
 
 def _build_header(txn_id: int, flags: int, qdcount: int, ancount: int) -> bytes:
+    """Đóng gói 12 byte DNS header theo thứ tự byte mạng (big-endian).
+
+    Ví dụ Input: txn_id=0x1234, flags=0x8180, qdcount=1, ancount=1
+    Ví dụ Output: b"\\x124\\x81\\x80\\x00\\x01\\x00\\x01\\x00\\x00\\x00\\x00"
+    """
     return struct.pack("!HHHHHH", txn_id, flags, qdcount, ancount, 0, 0)
 
 
 def build_query(qname: str, qtype: int = QTYPE_A, txn_id: int = 0x1234, rd: bool = True) -> bytes:
+    """Tạo gói tin truy vấn DNS chuẩn RFC 1035 cho tên miền và loại bản ghi chỉ định.
+
+    Ví dụ Input: qname="example.com", qtype=1, txn_id=0x1234, rd=True
+    Ví dụ Output: b"\\x124\\x01\\x00\\x00\\x01...\\x07example\\x03com\\x00\\x00\\x01\\x00\\x01"
+    """
     flags = FLAG_RD if rd else 0
     question = encode_domain_name(qname) + struct.pack("!HH", qtype, QCLASS_IN)
     return _build_header(txn_id, flags, 1, 0) + question
 
 
 def build_nxdomain_response(query: DNSMessage) -> bytes:
+    """Tạo gói phản hồi DNS báo tên miền không tồn tại (NXDOMAIN) để sinkhole chặn trang.
+
+    Ví dụ Input: query=DNSMessage(txn_id=0x1234, flags=0x0100, qname="bad.com", ...)
+    Ví dụ Output: b"\\x124\\x81\\x83\\x00\\x01\\x00\\x00..."
+    """
     flags = FLAG_QR_RESPONSE | FLAG_RA | (query.flags & FLAG_RD) | RCODE_NXDOMAIN
     return _build_header(query.txn_id, flags, 1, 0) + query.raw_question
 
 
 def build_servfail_response(query: DNSMessage) -> bytes:
+    """Tạo gói phản hồi DNS báo lỗi máy chủ (SERVFAIL) khi upstream không phản hồi.
+
+    Ví dụ Input: query=DNSMessage(txn_id=0x1234, flags=0x0100, qname="example.com", ...)
+    Ví dụ Output: b"\\x124\\x81\\x82\\x00\\x01\\x00\\x00..."
+    """
     flags = FLAG_QR_RESPONSE | FLAG_RA | (query.flags & FLAG_RD) | RCODE_SERVFAIL
     return _build_header(query.txn_id, flags, 1, 0) + query.raw_question
 
 
 def build_nodata_response(query: DNSMessage) -> bytes:
-    """Return NOERROR with 0 Answers (blocks IPv6 AAAA / HTTP3 HTTPS bypass)."""
+    """Trả về NOERROR với 0 bản ghi Answer nhằm chặn đường vòng IPv6 AAAA hoặc HTTP/3 HTTPS.
+
+    Ví dụ Input: query=DNSMessage(txn_id=0x1234, flags=0x0100, qname="www.google.com", qtype=28)
+    Ví dụ Output: b"\\x124\\x81\\x80\\x00\\x01\\x00\\x00..."
+    """
     flags = FLAG_QR_RESPONSE | FLAG_RA | (query.flags & FLAG_RD) | RCODE_NOERROR
     return _build_header(query.txn_id, flags, 1, 0) + query.raw_question
 
 
 def _pack_ipv4(ip: str) -> bytes:
+    """Chuyển chuỗi địa chỉ IPv4 thành 4 byte nhị phân big-endian.
+
+    Ví dụ Input: ip="216.239.38.120"
+    Ví dụ Output: b"\\xd8\\xef&x"
+    """
     parts = [int(x) for x in ip.split(".")]
     if len(parts) != 4 or any(p < 0 or p > 255 for p in parts):
         raise DNSParseError(f"Địa chỉ IPv4 không hợp lệ: {ip!r}")
@@ -220,6 +321,11 @@ def _pack_ipv4(ip: str) -> bytes:
 
 
 def build_a_response(query: DNSMessage, ip_list: list[str], ttl: int = 300) -> bytes:
+    """Tạo gói phản hồi DNS bản ghi A (IPv4) cho truy vấn tương ứng.
+
+    Ví dụ Input: query=..., ip_list=["1.2.3.4"], ttl=300
+    Ví dụ Output: b"\\x124\\x81\\x80\\x00\\x01\\x00\\x01..."
+    """
     flags = FLAG_QR_RESPONSE | FLAG_RA | (query.flags & FLAG_RD) | RCODE_NOERROR
     header = _build_header(query.txn_id, flags, 1, len(ip_list))
     name_ptr = struct.pack("!H", 0xC00C)
@@ -233,6 +339,11 @@ def build_a_response(query: DNSMessage, ip_list: list[str], ttl: int = 300) -> b
 def build_cname_a_response(
     query: DNSMessage, cname_target: str, ip_list: list[str], ttl: int = 300
 ) -> bytes:
+    """Tạo gói phản hồi DNS gồm 1 bản ghi CNAME và các bản ghi A (dùng cho SafeSearch).
+
+    Ví dụ Input: query=..., cname_target="forcesafesearch.google.com", ip_list=["216.239.38.120"]
+    Ví dụ Output: b"\\x124\\x81\\x80\\x00\\x01\\x00\\x02..."
+    """
     flags = FLAG_QR_RESPONSE | FLAG_RA | (query.flags & FLAG_RD) | RCODE_NOERROR
     header = _build_header(query.txn_id, flags, 1, 1 + len(ip_list))
     name_ptr = struct.pack("!H", 0xC00C)
@@ -248,4 +359,9 @@ def build_cname_a_response(
 
 
 def set_transaction_id(raw_response: bytes, new_txn_id: int) -> bytes:
+    """Ghi đè 2 byte Transaction ID đầu tiên của gói phản hồi DNS lấy từ cache/DoH.
+
+    Ví dụ Input: raw_response=b"\\x00\\x01\\x81\\x80...", new_txn_id=0xABCD
+    Ví dụ Output: b"\\xab\\xcd\\x81\\x80..."
+    """
     return struct.pack("!H", new_txn_id) + raw_response[2:]

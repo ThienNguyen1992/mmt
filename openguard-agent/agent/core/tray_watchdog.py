@@ -1,4 +1,4 @@
-"""NT1/F5 anti-abuse TrayWatchdog: disables silent enforcement if Tray UI dies > 60s."""
+"""Cơ chế chống lạm dụng NT1/F5 (TrayWatchdog): dừng giám sát ngầm nếu Tray UI tắt quá hạn."""
 
 from __future__ import annotations
 
@@ -11,13 +11,16 @@ from agent.core.logger import get_logger
 
 logger = get_logger("tray_watchdog")
 
+# Thời gian ân hạn ban đầu (giây) chờ Tray UI khởi động sau khi Service bật
 GRACE_PERIOD_SEC = 30.0
+# Thời gian tối đa (giây) không có heartbeat từ Tray trước khi ngừng cưỡng chế
 HEARTBEAT_TIMEOUT_SEC = 30.0
+# Chu kỳ kiểm tra tín hiệu sống của Tray UI (giây)
 CHECK_INTERVAL_SEC = 5.0
 
 
 class TrayWatchdog:
-    """Monitors User-Session Tray heartbeats and stops enforcement if Tray is killed."""
+    """Theo dõi heartbeat của Tray UI trong User Session và dừng cưỡng chế nếu Tray bị tắt."""
 
     def __init__(
         self,
@@ -28,6 +31,11 @@ class TrayWatchdog:
         time_fn: Callable[[], float] | None = None,
         heartbeat_ts_fn: Callable[[], float] | None = None,
     ) -> None:
+        """Khởi tạo TrayWatchdog với thời gian ân hạn, ngưỡng timeout và chu kỳ kiểm tra.
+
+        Ví dụ Input: runtime=agent_runtime, grace_period_sec=30.0, timeout_sec=30.0
+        Ví dụ Output: None
+        """
         self.runtime = runtime
         self.grace_period_sec = float(grace_period_sec)
         self.timeout_sec = float(timeout_sec)
@@ -41,7 +49,10 @@ class TrayWatchdog:
         self._thread: threading.Thread | None = None
 
     def check_once(self) -> bool:
-        """Check whether Tray UI heartbeat timed out; returns True if enforcement halted."""
+        """Kiểm tra heartbeat của Tray UI có quá hạn không; trả True nếu đã dừng cưỡng chế.
+
+        Ví dụ Output: False (Tray vẫn sống) hoặc True (đã kích hoạt dừng cưỡng chế)
+        """
         now = float(self._time_fn())
         if (now - self._started_at) < self.grace_period_sec:
             return False
@@ -62,6 +73,7 @@ class TrayWatchdog:
         return False
 
     def start(self) -> None:
+        """Khởi động luồng nền giám sát tín hiệu heartbeat từ Tray UI."""
         if self._thread is not None and self._thread.is_alive():
             return
         self._started_at = float(self._time_fn())
@@ -71,11 +83,13 @@ class TrayWatchdog:
         self._thread.start()
 
     def stop(self) -> None:
+        """Dừng luồng giám sát TrayWatchdog."""
         self._stop_event.set()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
 
     def _run_loop(self) -> None:
+        """Vòng lặp nền gọi `check_once()` mỗi `check_interval_sec` giây cho tới khi dừng."""
         while not self._stop_event.wait(self.check_interval_sec):
             try:
                 self.check_once()

@@ -1,4 +1,4 @@
-"""Unified CLI entrypoint for OGKAgent.exe (--enroll, --runtime, --tray)."""
+"""Điểm vào CLI thống nhất cho OGKAgent.exe (--enroll, --runtime, --tray)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,11 @@ logger = get_logger()
 
 
 def _resolve_cert_paths(ca_cert: str, pinned_cert: str) -> tuple[str, str]:
+    """Chuẩn hóa đường dẫn chứng chỉ CA và server cert thành đường dẫn tuyệt đối.
+
+    Ví dụ Input: ca_cert="./certs/ca.crt", pinned_cert="./certs/server.crt"
+    Ví dụ Output: ("C:/.../certs/ca.crt", "C:/.../certs/server.crt")
+    """
     base = Path.cwd()
     ca = Path(ca_cert) if Path(ca_cert).is_absolute() else (base / ca_cert).resolve()
     pinned = (
@@ -29,6 +34,12 @@ def run_enroll_mode(
     pinned_cert: str,
     device_name: str | None,
 ) -> int:
+    """Chạy chế độ ghép đôi thiết bị với máy chủ bằng mã pairing 8 ký tự.
+
+    Ví dụ Input: code="AB12CD34", host="127.0.0.1", port=8443,
+        ca_cert="./certs/ca.crt", pinned_cert="./certs/server.crt", device_name="May-Be-An"
+    Ví dụ Output: 0 (nếu enroll thành công) hoặc 1 (nếu thiếu mã ghép đôi)
+    """
     from agent.core.sync_client import enroll
 
     pairing_code = code.strip()
@@ -59,11 +70,19 @@ def run_enroll_mode(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Phân tích tham số dòng lệnh và điều phối chế độ enroll, tray hoặc runtime.
+
+    Ví dụ Input: argv=["--runtime", "--no-dns"]
+    Ví dụ Output: 0 (mã thoát tiến trình khi kết thúc bình thường)
+    """
     parser = argparse.ArgumentParser(description="OpenGuard Kids Unified Agent (OGKAgent.exe)")
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument("--enroll", action="store_true", help="Ghep doi thiet bi moi")
     mode_group.add_argument("--runtime", action="store_true", help="Chay AgentRuntime")
     mode_group.add_argument("--tray", action="store_true", help="Chay Tray UI trong User Session")
+    mode_group.add_argument("--setup-acl", action="store_true", help="Siet quyen ACL thu muc")
+    mode_group.add_argument("--install", action="store_true", help="Cai dat Windows Service")
+    mode_group.add_argument("--uninstall", action="store_true", help="Go bo Windows Service")
 
     parser.add_argument("--code", default="", help="Ma ghep doi 8 ky tu")
     parser.add_argument("--host", default="127.0.0.1", help="IP/Hostname Server")
@@ -85,6 +104,24 @@ def main(argv: list[str] | None = None) -> int:
             device_name=args.device_name,
         )
 
+    if args.setup_acl:
+        from agent.core.acl_hardening import harden_agent_directories
+
+        harden_agent_directories()
+        return 0
+
+    if args.install:
+        from agent.service.install_service import install_and_start_service
+
+        install_and_start_service()
+        return 0
+
+    if args.uninstall:
+        from agent.service.install_service import uninstall_service
+
+        uninstall_service()
+        return 0
+
     if args.tray:
         from agent.tray.tray_app import main as tray_main
 
@@ -96,6 +133,13 @@ def main(argv: list[str] | None = None) -> int:
 
         runtime_main(["--no-dns"] if args.no_dns else [])
         return 0
+
+    from agent.core.session_lock_monitor import is_session_zero
+
+    if is_session_zero():
+        from agent.service.windows_service import main as service_main
+
+        return service_main([])
 
     cfg = load_config()
     logger.info("OGK-Agent skeleton khởi động (enrolled=%s)", cfg.get("enrolled"))

@@ -7,10 +7,15 @@ from typing import Literal
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+"""Cấu hình trung tâm cho OpenGuard Server, đọc và kiểm tra biến môi trường từ tệp .env."""
+
+# Đường dẫn thư mục gốc của openguard-server để chuẩn hóa các đường dẫn tương đối
 SERVER_BASE_DIR = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
+    """Lớp chứa toàn bộ cấu hình vận hành và bảo mật của máy chủ OpenGuard."""
+
     model_config = SettingsConfigDict(
         env_file=str(SERVER_BASE_DIR / ".env"),
         env_file_encoding="utf-8",
@@ -99,6 +104,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_security_settings(self) -> "Settings":
+        """Kiểm tra tính hợp lệ của các khóa bảo mật và cấu hình bắt buộc theo môi trường.
+
+        Ví dụ Input: Settings(app_env="dev", secret_key="dev-only-override-in-env-32bytes-min")
+        Ví dụ Output: Đối tượng Settings hợp lệ (hoặc ValueError nếu thiếu khóa ở lab/prod)
+        """
         if self.aes_gcm_key_b64:
             if self.aes_gcm_key_b64.startswith("CHANGE_ME"):
                 raise ValueError("AES_GCM_KEY_B64 vẫn đang là giá trị placeholder CHANGE_ME")
@@ -126,16 +136,32 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
+        """Tách chuỗi cấu hình CORS thành danh sách các origin hợp lệ đã bỏ khoảng trắng.
+
+        Ví dụ Input: cors_origins="https://localhost:8443, https://127.0.0.1:8443"
+        Ví dụ Output: ["https://localhost:8443", "https://127.0.0.1:8443"]
+        """
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     def resolve_path(self, raw_path: str) -> Path:
+        """Chuyển đổi đường dẫn tương đối theo SERVER_BASE_DIR thành đường dẫn tuyệt đối.
+
+        Ví dụ Input: raw_path="./certs/server.crt"
+        Ví dụ Output: Path(".../openguard-server/certs/server.crt")
+        """
         p = Path(raw_path)
         return p if p.is_absolute() else (SERVER_BASE_DIR / p).resolve()
 
 
 @lru_cache
 def get_settings() -> Settings:
+    """Khởi tạo và lưu cache singleton đối tượng Settings cho toàn ứng dụng.
+
+    Ví dụ Input: Không có tham số (đọc từ biến môi trường và .env)
+    Ví dụ Output: Settings(app_env="dev", server_port=8443, ...)
+    """
     return Settings()
 
 
+# Thể hiện cấu hình dùng chung trong toàn bộ mã nguồn server
 settings = get_settings()

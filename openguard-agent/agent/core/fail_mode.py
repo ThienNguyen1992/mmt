@@ -15,6 +15,7 @@ from datetime import datetime
 
 from agent.core.offline_tracker import OfflineTracker
 
+# Danh sách tên miền khẩn cấp luôn được miễn chặn theo nguyên tắc NT6 (Tổng đài 111, giáo dục)
 EMERGENCY_ALLOWLIST = (
     "tongdai111.vn",
     "moet.gov.vn",
@@ -22,6 +23,7 @@ EMERGENCY_ALLOWLIST = (
     "edu.vn",
 )
 
+# Các danh mục web ngoài giáo dục bị chặn khi kích hoạt Fail-Closed sau 3 ngày offline
 NON_EDUCATION_CATEGORIES = [
     "entertainment",
     "social_media",
@@ -32,7 +34,11 @@ NON_EDUCATION_CATEGORIES = [
 
 
 def is_emergency_domain(domain: str) -> bool:
-    """Kiểm tra tên miền thuộc danh sách miễn chặn khẩn cấp NT6 (khớp exact hoặc subdomain)."""
+    """Kiểm tra tên miền thuộc danh sách miễn chặn khẩn cấp NT6 (khớp chính xác hoặc subdomain).
+
+    Ví dụ Input: domain="portal.edu.vn"
+    Ví dụ Output: True
+    """
     cleaned = domain.strip().lower().rstrip(".")
     if not cleaned:
         return False
@@ -43,7 +49,14 @@ def is_emergency_domain(domain: str) -> bool:
 
 
 class FailModeEvaluator:
+    """Bộ đánh giá chính sách Fail-Closed có giới hạn khi thiết bị mất kết nối dài ngày."""
+
     def __init__(self, offline_tracker: OfflineTracker, grace_days: int = 3):
+        """Khởi tạo bộ đánh giá với tracker theo dõi offline và số ngày ân hạn mặc định.
+
+        Ví dụ Input: offline_tracker=OfflineTracker(), grace_days=3
+        Ví dụ Output: None
+        """
         self.offline_tracker = offline_tracker
         self.grace_days = grace_days
 
@@ -52,6 +65,11 @@ class FailModeEvaluator:
         policy_content: dict | None,
         now: datetime | None = None,
     ) -> dict:
+        """Tính chính sách hiệu lực theo số ngày offline: giữ nguyên hoặc siết 50% + giáo dục.
+
+        Ví dụ Input: policy_content={"quota_weekday_min": 90}, now=datetime(2026, 12, 12, 10, 0)
+        Ví dụ Output: {"quota_weekday_min": 45, "fail_mode_active": True, ...}
+        """
         base = copy.deepcopy(policy_content) if policy_content else {}
         offline_days = self.offline_tracker.get_offline_duration_days(now=now)
 

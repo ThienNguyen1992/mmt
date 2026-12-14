@@ -1,9 +1,12 @@
+"""Trình cài đặt, cấu hình khôi phục SCM và gỡ bỏ Windows Service OGKAgent."""
+
 import subprocess
 import sys
 
 from agent.core.logger import get_logger
 
 logger = get_logger("install_service")
+# Tên định danh Windows Service của OpenGuard Kids Agent trong SCM.
 SERVICE_NAME = "OGKAgent"
 
 
@@ -11,7 +14,11 @@ def configure_recovery_actions(
     service_name: str = SERVICE_NAME,
     runner=subprocess.run,
 ) -> None:
-    """Cấu hình SCM tự khởi động lại service (mỗi lần sau 10s) khi tiến trình bị kill."""
+    """Cấu hình SCM tự khởi động lại service (mỗi lần sau 10s) khi tiến trình bị kill.
+
+    Ví dụ Input: service_name="OGKAgent", runner=subprocess.run
+    Ví dụ Output: None (hoặc ném RuntimeError nếu lệnh ``sc failure`` thất bại)
+    """
     cmd_failure = [
         "sc",
         "failure",
@@ -34,7 +41,11 @@ def configure_recovery_actions(
 
 
 def install_and_start_service(service_name: str = SERVICE_NAME) -> None:
-    """Cài đặt OGKAgent dưới LocalSystem, gắn SCM recovery và khởi chạy."""
+    """Cài đặt OGKAgent dưới tài khoản LocalSystem, gắn SCM recovery và khởi chạy ngay.
+
+    Ví dụ Input: service_name="OGKAgent"
+    Ví dụ Output: None
+    """
     import win32serviceutil
 
     from agent.service.windows_service import OGKAgentService
@@ -51,7 +62,11 @@ def install_and_start_service(service_name: str = SERVICE_NAME) -> None:
 
 
 def uninstall_service(service_name: str = SERVICE_NAME) -> None:
-    """Dừng và gỡ cài đặt service bằng quyền Admin bình thường."""
+    """Dừng và gỡ cài đặt Windows Service OGKAgent bằng quyền Admin bình thường.
+
+    Ví dụ Input: service_name="OGKAgent"
+    Ví dụ Output: None
+    """
     import win32serviceutil
 
     from agent.service.windows_service import OGKAgentService

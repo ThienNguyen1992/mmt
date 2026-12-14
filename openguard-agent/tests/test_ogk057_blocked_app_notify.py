@@ -89,8 +89,8 @@ def test_enforce_once_notifies_child_once_and_records_blocked_app_event(
     assert len(notifs) == 1
     assert notifs[0]["type"] == "blocked_app"
     assert notifs[0]["app_name"] == "steam.exe"
-    assert notifs[0]["rule_owner"] == "Phụ huynh"
-    assert "hạn chế" in notifs[0]["reason"]
+    assert notifs[0]["rule_owner"] == "Parent"
+    assert "restricted" in notifs[0]["reason"]
 
     events = [e for e in event_queue.get_pending_batch(50) if e["type"] == "blocked_app"]
     assert len(events) == 1
@@ -126,4 +126,4 @@ def test_exhausted_group_budget_blocks_allowed_game_with_clear_reason(
 
     notifs = notifier.pop_pending_notifications()
     assert len(notifs) == 1
-    assert "hết thời gian" in notifs[0]["reason"]
+    assert "Daily time budget" in notifs[0]["reason"]

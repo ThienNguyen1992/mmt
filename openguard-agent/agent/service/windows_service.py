@@ -1,3 +1,5 @@
+"""Điểm khởi chạy Windows Service OGKAgent, giới hạn tự khởi động lại và chế độ console."""
+
 import json
 import os
 import sys
@@ -9,7 +11,9 @@ from agent.core.logger import get_logger
 from agent.service.agent_runtime import AgentRuntime
 
 logger = get_logger("windows_service")
+# Số lần tối đa cho phép Windows SCM tự khởi động lại service khi bị kill bất thường.
 MAX_AUTO_RESTARTS = 3
+# Cửa sổ thời gian (giây, tương đương 24 giờ) để đặt lại bộ đếm tự khởi động lại.
 RESTART_RESET_WINDOW_SEC = 86400
 
 try:
@@ -18,12 +22,14 @@ try:
     import win32service  # pyright: ignore[reportMissingModuleSource,reportMissingImports]
     import win32serviceutil  # pyright: ignore[reportMissingModuleSource,reportMissingImports]
 
+    # Cờ cho biết thư viện pywin32 khả dụng để chạy Windows Service thực thụ.
     HAS_PYWIN32 = True
 except ImportError:
     servicemanager = None  # type: ignore[assignment]
     win32event = None  # type: ignore[assignment]
     win32service = None  # type: ignore[assignment]
     win32serviceutil = None  # type: ignore[assignment]
+    # Cờ đánh dấu pywin32 không khả dụng (ví dụ môi trường dev không cài pywin32).
     HAS_PYWIN32 = False
 
 
@@ -36,32 +42,48 @@ else:
 
 
 class OGKAgentService(_ServiceBase):
+    """Lớp Windows Service chính thức điều khiển vòng đời AgentRuntime qua SCM."""
+
     _svc_name_ = "OGKAgent"
     _svc_display_name_ = "OpenGuard Kids Agent Service"
-    _svc_description_ = (
-        "Dịch vụ đồng hành bảo vệ và quản lý thời gian sử dụng máy tính cho trẻ em."
-    )
+    _svc_description_ = "Dịch vụ đồng hành bảo vệ và quản lý thời gian sử dụng máy tính cho trẻ em."
 
     def __init__(self, args):
+        """Khởi tạo thực thể Windows Service và tạo đối tượng sự kiện chờ dừng hWaitStop.
+
+        Ví dụ Input: args=["OGKAgent"]
+        Ví dụ Output: OGKAgentService(...)
+        """
         super().__init__(args)
-    #  dừng ở service managers
+        # Sự kiện Win32 dùng để chờ lệnh dừng từ Service Control Manager.
         self.hWaitStop = (
             win32event.CreateEvent(None, 0, 0, None) if win32event is not None else None
         )
         self.runtime: AgentRuntime | None = None
 
     def SvcStop(self):  # noqa: N802
+        """Xử lý tín hiệu dừng từ Windows Service Manager, báo Server và dừng AgentRuntime.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: None
+        """
         if win32service is None or win32event is None:
             return
         self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
         _mark_service_clean_stop()
-        _notify_server_disconnect(reason="service_manager_stop") # Call api gửi thông báo đẫ tắt cho bên web
+        # Gửi thông báo đã tắt dịch vụ về máy chủ web để phụ huynh nắm trạng thái.
+        _notify_server_disconnect(reason="service_manager_stop")
         if self.runtime is not None:
-            self.runtime.stop()  # dừng nội bộ bên trong agent  
+            self.runtime.stop()  # Dừng các worker nội bộ bên trong agent
         if self.hWaitStop is not None:
             win32event.SetEvent(self.hWaitStop)
 
     def SvcDoRun(self):  # noqa: N802
+        """Khởi chạy vòng đời chính của service sau khi kiểm tra ngưỡng tự khởi động lại.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: None
+        """
         if servicemanager is None or win32event is None:
             return
         if not _record_service_start():
@@ -85,11 +107,20 @@ class OGKAgentService(_ServiceBase):
 
 
 def _recovery_state_path() -> str:
+    """Trả về đường dẫn tệp JSON lưu bộ đếm số lần service khởi động lại bất thường.
+
+    Ví dụ Input: Không có tham số.
+    Ví dụ Output: "C:\\ProgramData\\OpenGuardKids\\service_recovery_state.json"
+    """
     return os.path.join(agent_config.DATA_DIR, "service_recovery_state.json")
 
 
 def _record_service_start(now: float | None = None) -> bool:
-    """Cho phép tối đa MAX_AUTO_RESTARTS lần tự bật lại sau khi bị kill; quá giới hạn thì dừng."""
+    """Cho phép tối đa MAX_AUTO_RESTARTS lần tự bật lại sau khi bị kill; quá giới hạn thì dừng.
+
+    Ví dụ Input: now=1797000000.0
+    Ví dụ Output: True (nếu chưa vượt quá MAX_AUTO_RESTARTS)
+    """
     ts = time.time() if now is None else float(now)
     agent_config.ensure_app_data_dir()
     path = _recovery_state_path()
@@ -116,23 +147,24 @@ def _record_service_start(now: float | None = None) -> bool:
     return True
 
 
-#  ghi vô file service_recovery_state.json để lưu trạng thái tắt bình thường của service, ví dụ:
-# {
-#     "running": false,
-#     "unclean_restarts": 0,
-#     "last_ts": 1797000000
-# }
 def _mark_service_clean_stop() -> None:
+    """Ghi trạng thái tắt sạch vào ``service_recovery_state.json`` để đặt lại bộ đếm restart.
 
-    #  đảm bảo đã có data dir và IPC_DIR dir
-    
+    Ví dụ Input: Không có tham số.
+    Ví dụ Output: None (ghi ``{"running": false, "unclean_restarts": 0, ...}``)
+    """
+    # Đảm bảo đã có thư mục dữ liệu DATA_DIR và IPC_DIR trước khi ghi tệp.
     agent_config.ensure_app_data_dir()
     with open(_recovery_state_path(), "w", encoding="utf-8") as f:
         json.dump({"running": False, "unclean_restarts": 0, "last_ts": time.time()}, f)
 
 
 def _notify_server_disconnect(reason: str, detail: str | None = None) -> bool:
-    """Thông báo nhanh cho Server khi Agent dừng hẳn (SvcStop hoặc quá số lần tự bật lại)."""
+    """Thông báo nhanh cho Server khi Agent dừng hẳn (SvcStop hoặc quá số lần tự bật lại).
+
+    Ví dụ Input: reason="service_manager_stop", detail=None
+    Ví dụ Output: True (nếu gửi thành công lên Server)
+    """
     try:
         cfg = agent_config.load_config()
         if not cfg.get("device_id") or not cfg.get("enrolled"):
@@ -141,8 +173,7 @@ def _notify_server_disconnect(reason: str, detail: str | None = None) -> bool:
         from agent.core.sync_client import send_disconnect_notice
 
         server_base_url = (
-            f"https://{cfg.get('server_host', '127.0.0.1')}:"
-            f"{cfg.get('server_port', 8443)}"
+            f"https://{cfg.get('server_host', '127.0.0.1')}:" f"{cfg.get('server_port', 8443)}"
         )
         ca_path = cfg.get("ca_cert_path", "./certs/ca.crt")
         pinned_path = cfg.get("pinned_cert_path", "./certs/server.crt")
@@ -165,6 +196,11 @@ def _notify_server_disconnect(reason: str, detail: str | None = None) -> bool:
 
 
 def run_console() -> None:
+    """Chạy AgentRuntime trực tiếp ở chế độ console tương tác cho đến khi nhấn Ctrl+C.
+
+    Ví dụ Input: Không có tham số.
+    Ví dụ Output: None
+    """
     runtime = AgentRuntime()
     runtime.start()
     logger.info("OGKAgent đang chạy ở chế độ console. Nhấn Ctrl+C để dừng.")
@@ -178,24 +214,44 @@ def run_console() -> None:
 
 
 def _handle_setup_acl() -> None:
+    """Thiết lập quyền truy cập ACL bảo vệ các thư mục dữ liệu của Agent.
+
+    Ví dụ Input: Không có tham số.
+    Ví dụ Output: None
+    """
     from agent.core.acl_hardening import harden_agent_directories
 
     harden_agent_directories()
 
 
 def _handle_install() -> None:
+    """Cài đặt và khởi chạy Windows Service OGKAgent thông qua ``install_service``.
+
+    Ví dụ Input: Không có tham số.
+    Ví dụ Output: None
+    """
     from agent.service.install_service import install_and_start_service
 
     install_and_start_service()
 
 
 def _handle_uninstall() -> None:
+    """Dừng và gỡ cài đặt Windows Service OGKAgent khỏi hệ thống.
+
+    Ví dụ Input: Không có tham số.
+    Ví dụ Output: None
+    """
     from agent.service.install_service import uninstall_service
 
     uninstall_service()
 
 
 def _handle_enroll(args: list[str]) -> int:
+    """Phân tích tham số dòng lệnh ``--enroll`` và thực hiện ghép nối thiết bị với Server.
+
+    Ví dụ Input: args=["--enroll", "--code", "123456", "--host", "192.168.1.10"]
+    Ví dụ Output: 0 (mã thoát thành công)
+    """
     import argparse
 
     from agent.main import run_enroll_mode
@@ -219,6 +275,11 @@ def _handle_enroll(args: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Điểm vào CLI/SCM của tiến trình OGKAgent (hỗ trợ install, enroll, console, service).
+
+    Ví dụ Input: argv=["console"]
+    Ví dụ Output: 0
+    """
     args = list(sys.argv[1:] if argv is None else argv)
 
     if "--enroll" in args:

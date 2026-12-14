@@ -1,0 +1,119 @@
+104 INFO: PyInstaller: 6.22.3, contrib hooks: 2026.10
+104 INFO: Python: 3.14.7
+125 INFO: Platform: Windows-10-10.0.19045-SP0
+126 INFO: Python environment: C:\Users\ad\Documents\working\university\MMT\openguard-kids\openguard-agent\.venv
+128 INFO: Module search paths (PYTHONPATH):
+['C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent',
+ 'C:\\Users\\ad\\AppData\\Local\\Python\\pythoncore-3.14-64\\python314.zip',
+ 'C:\\Users\\ad\\AppData\\Local\\Python\\pythoncore-3.14-64\\DLLs',
+ 'C:\\Users\\ad\\AppData\\Local\\Python\\pythoncore-3.14-64\\Lib',
+ 'C:\\Users\\ad\\AppData\\Local\\Python\\pythoncore-3.14-64',
+ 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv',
+ 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages',
+ 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\win32',
+ 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\win32\\lib',
+ 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\pythonwin',
+ 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent',
+ 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-shared']
+337 INFO: Appending 'datas' from .spec
+337 INFO: checking Analysis
+344 INFO: Building because C:\Users\ad\Documents\working\university\MMT\openguard-kids\openguard-agent\agent\main.py changed
+344 INFO: Looking for Python shared library...
+344 INFO: Using Python shared library: C:\Users\ad\AppData\Local\Python\pythoncore-3.14-64\python314.dll
+344 INFO: Running Analysis Analysis-00.toc
+344 INFO: Target bytecode optimization level: 0
+344 INFO: Initializing module dependency graph...
+345 INFO: Initializing module graph hook caches...
+355 INFO: Analyzing modules for base_library.zip ...
+1505 INFO: Processing standard module hook 'hook-encodings.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+1853 INFO: Processing standard module hook 'hook-pickle.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+2036 INFO: Processing standard module hook 'hook-math.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+2142 INFO: Processing standard module hook 'hook-difflib.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+2152 INFO: Processing standard module hook 'hook-heapq.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+4214 INFO: Caching module dependency graph...
+4238 INFO: Analyzing C:\Users\ad\Documents\working\university\MMT\openguard-kids\openguard-agent\agent\main.py
+4640 INFO: Processing standard module hook 'hook-platform.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+4679 INFO: Processing standard module hook 'hook-sysconfig.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+4683 INFO: Processing standard module hook 'hook-_ctypes.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+4694 INFO: Processing standard module hook 'hook-urllib3.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\stdhooks'
+4811 INFO: Processing pre-safe-import-module hook 'hook-backports.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+4812 INFO: SetuptoolsInfo: initializing cached setuptools info...
+5163 INFO: Setuptools: 'backports' appears to be a full setuptools-vendored copy - creating alias to 'setuptools._vendor.backports'!
+5168 INFO: Processing standard module hook 'hook-setuptools.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+5179 INFO: Processing pre-safe-import-module hook 'hook-distutils.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+5203 INFO: Processing pre-safe-import-module hook 'hook-jaraco.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+5203 INFO: Setuptools: 'jaraco' appears to be a full setuptools-vendored copy - creating alias to 'setuptools._vendor.jaraco'!
+5211 INFO: Processing pre-safe-import-module hook 'hook-more_itertools.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+5211 INFO: Setuptools: 'more_itertools' appears to be a setuptools-vendored copy - creating alias to 'setuptools._vendor.more_itertools'!
+5329 INFO: Processing standard module hook 'hook-_osx_support.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+5332 INFO: Processing pre-safe-import-module hook 'hook-typing_extensions.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+5342 INFO: Processing pre-safe-import-module hook 'hook-packaging.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+5603 INFO: Processing standard module hook 'hook-setuptools._vendor.jaraco.text.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+5604 INFO: Processing pre-safe-import-module hook 'hook-importlib_resources.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+6149 INFO: Processing pre-safe-import-module hook 'hook-tomli.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+6149 INFO: Setuptools: 'tomli' appears to be a setuptools-vendored copy - creating alias to 'setuptools._vendor.tomli'!
+6764 INFO: Processing pre-safe-import-module hook 'hook-wheel.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+6764 INFO: Setuptools: 'wheel' appears to be a setuptools-vendored copy - creating alias to 'setuptools._vendor.wheel'!
+7150 INFO: Processing standard module hook 'hook-certifi.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\stdhooks'
+7190 INFO: Processing standard module hook 'hook-charset_normalizer.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\stdhooks'
+7344 INFO: Processing standard module hook 'hook-cryptography.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\stdhooks'
+8129 INFO: hook-cryptography: cryptography does not seem to be using dynamically linked OpenSSL.
+8511 INFO: Processing standard module hook 'hook-psutil.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\stdhooks'
+8569 INFO: Processing standard module hook 'hook-sqlite3.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+9064 INFO: Processing standard module hook 'hook-multiprocessing.util.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+9142 INFO: Processing standard module hook 'hook-xml.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+9688 INFO: Processing standard module hook 'hook-pywintypes.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\stdhooks'
+9792 INFO: Processing standard module hook 'hook-webbrowser.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+9794 INFO: Processing standard module hook 'hook-PIL.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+9897 INFO: Processing standard module hook 'hook-PIL.Image.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+10188 INFO: Processing standard module hook 'hook-xml.etree.cElementTree.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+10356 INFO: Processing standard module hook 'hook-PIL.ImageFilter.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+10653 INFO: Processing pre-find-module-path hook 'hook-tkinter.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_find_module_path'
+10654 INFO: TclTkInfo: initializing cached Tcl/Tk info...
+10943 INFO: Processing standard module hook 'hook-_tkinter.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+10951 INFO: Processing standard module hook 'hook-pystray.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\stdhooks'
+11193 INFO: Processing pre-safe-import-module hook 'hook-six.moves.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+11255 INFO: Processing pre-safe-import-module hook 'hook-gi.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+C:\Users\ad\Documents\working\university\MMT\openguard-kids\openguard-agent\.venv\Lib\site-packages\pystray\_util\gtk.py:53: SyntaxWarning: 'return' in a 'finally' block
+  return False
+11298 INFO: Analyzing hidden import 'PIL._tkinter_finder'
+11299 INFO: Analyzing hidden import 'tkinter.simpledialog'
+11312 INFO: Processing module hooks (post-graph stage)...
+11580 INFO: Processing standard module hook 'hook-PIL.SpiderImagePlugin.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+12102 INFO: Processing standard module hook 'hook-_tkinter.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+12106 INFO: Performing binary vs. data reclassification (17 entries)
+12108 INFO: Looking for ctypes DLLs
+12144 INFO: Analyzing run-time hooks ...
+12147 INFO: Including run-time hook 'pyi_rth_inspect.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+12149 INFO: Including run-time hook 'pyi_rth__tkinter.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+12150 INFO: Including run-time hook 'pyi_rth_pywintypes.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\rthooks'
+12151 INFO: Including run-time hook 'pyi_rth_pkgutil.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+12153 INFO: Including run-time hook 'pyi_rth_multiprocessing.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+12154 INFO: Including run-time hook 'pyi_rth_cryptography_openssl.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\rthooks'
+12155 INFO: Including run-time hook 'pyi_rth_setuptools.py' from 'C:\\Users\\ad\\Documents\\working\\university\\MMT\\openguard-kids\\openguard-agent\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+12164 INFO: Creating base_library.zip...
+12179 INFO: Looking for dynamic libraries
+12577 INFO: Extra DLL search directories (AddDllDirectory): []
+12577 INFO: Extra DLL search directories (PATH): []
+12967 INFO: Warnings written to C:\Users\ad\Documents\working\university\MMT\openguard-kids\openguard-agent\build\OGKAgent\warn-OGKAgent.txt
+13013 INFO: Graph cross-reference written to C:\Users\ad\Documents\working\university\MMT\openguard-kids\openguard-agent\build\OGKAgent\xref-OGKAgent.html
+13036 INFO: checking PYZ
+13040 INFO: Building because toc changed
+13040 INFO: Building PYZ (ZlibArchive) C:\Users\ad\Documents\working\university\MMT\openguard-kids\openguard-agent\build\OGKAgent\PYZ-00.pyz
+13375 INFO: Building PYZ (ZlibArchive) C:\Users\ad\Documents\working\university\MMT\openguard-kids\openguard-agent\build\OGKAgent\PYZ-00.pyz completed successfully.
+13388 INFO: checking PKG
+13388 INFO: Building because toc changed
+13388 INFO: Building PKG (CArchive) OGKAgent.pkg
+15300 INFO: Building PKG (CArchive) OGKAgent.pkg completed successfully.
+15301 INFO: Bootloader C:\Users\ad\Documents\working\university\MMT\openguard-kids\openguard-agent\.venv\Lib\site-packages\PyInstaller\bootloader\Windows-64bit-intel\run.exe
+15301 INFO: checking EXE
+15302 INFO: Building because toc changed
+15302 INFO: Building EXE from EXE-00.toc
+15304 INFO: Copying bootloader EXE to C:\Users\ad\Documents\working\university\MMT\openguard-kids\openguard-agent\dist\OGKAgent.exe
+15308 INFO: Copying icon to EXE
+15310 INFO: Copying 0 resources to EXE
+15310 INFO: Embedding manifest in EXE
+15312 INFO: Appending PKG archive to EXE
+15324 INFO: Fixing EXE headers
+15423 INFO: Building EXE from EXE-00.toc completed successfully.
+15425 INFO: Build complete! The results are available in: C:\Users\ad\Documents\working\university\MMT\openguard-kids\openguard-agent\dist

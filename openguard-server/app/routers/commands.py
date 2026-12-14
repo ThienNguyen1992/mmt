@@ -1,3 +1,5 @@
+"""Router WebSocket và API gửi lệnh khẩn cấp từ phụ huynh tới thiết bị Agent (/commands)."""
+
 import json
 from datetime import datetime, timezone
 
@@ -18,10 +20,18 @@ from app.models.parent import Parent
 
 router = APIRouter(prefix="/commands", tags=["commands"])
 
+# Tập hợp các loại lệnh khẩn cấp hợp lệ được phép đẩy xuống thiết bị Agent.
 ALLOWED_EMERGENCY_COMMANDS = {"lock_now", "unlock", "add_minutes", "wipe_local_cache"}
 
 
 def _authenticate_ws(websocket: WebSocket, db: Session) -> Device | None:
+    """Xác thực JWT access token của Agent qua header Authorization hoặc query param.
+
+    Ví dụ Input:
+        websocket=WebSocket(headers={"authorization": "Bearer eyJ..."}), db=Session()
+    Ví dụ Output:
+        Device(id="dev-1", is_active=True) hoặc None nếu token không hợp lệ
+    """
     auth_header = websocket.headers.get("authorization", "")
     token = auth_header.removeprefix("Bearer ").strip() if auth_header.startswith("Bearer ") else ""
     if not token:
@@ -43,6 +53,13 @@ def _authenticate_ws(websocket: WebSocket, db: Session) -> Device | None:
 
 @router.websocket("/ws/{device_id}")
 async def websocket_endpoint(websocket: WebSocket, device_id: str):
+    """Mở kênh WebSocket duy trì kết nối thời gian thực và trả lời ping/pong cho Agent.
+
+    Ví dụ Input:
+        websocket=WebSocket(), device_id="dev-1"
+    Ví dụ Output:
+        None (giữ kết nối WebSocket đến khi Agent ngắt hoặc đóng mã 4401 nếu lỗi xác thực)
+    """
     db_provider = websocket.app.dependency_overrides.get(get_db, get_db)
     db_gen = db_provider()
     db = next(db_gen)
@@ -59,6 +76,7 @@ async def websocket_endpoint(websocket: WebSocket, device_id: str):
         return
 
     await manager.connect(device_id, websocket)
+    await manager.flush_pending(device_id)
     try:
         while True:
             raw = await websocket.receive_text()
@@ -69,9 +87,9 @@ async def websocket_endpoint(websocket: WebSocket, device_id: str):
             if isinstance(msg, dict) and msg.get("type") == "ping":
                 await websocket.send_text(json.dumps({"type": "pong"}))
     except WebSocketDisconnect:
-        await manager.disconnect(device_id)
+        await manager.disconnect(device_id, websocket)
     except Exception:
-        await manager.disconnect(device_id)
+        await manager.disconnect(device_id, websocket)
 
 
 @router.post("/send/{device_id}", dependencies=[Depends(csrf_protect)])
@@ -82,6 +100,14 @@ async def send_emergency_command(
     db: Session = Depends(get_db),
     parent: Parent = Depends(get_current_parent),
 ):
+    """Phụ huynh gửi lệnh khẩn cấp xuống thiết bị qua WebSocket và ghi AuditLog.
+
+    Ví dụ Input:
+        device_id="dev-1", command={"type": "lock_now"}, parent=Parent(id="p-1")
+    Ví dụ Output:
+        {"delivered": True, "command": {"type": "lock_now", "issued_at": "2026-..."}}
+        (delivered=False nghĩa là lệnh đã được xếp hàng chờ thiết bị kết nối lại)
+    """
     device = (
         db.query(Device)
         .join(Child)
@@ -98,7 +124,8 @@ async def send_emergency_command(
     if payload.get("type") == "unlock" and "minutes" not in payload:
         payload["minutes"] = settings.unlock_default_extra_minutes
     payload["issued_at"] = datetime.now(timezone.utc).isoformat()
-    sent = await manager.send_command(device_id, payload)
+    # Thiết bị offline -> xếp hàng, giao qua WebSocket khi kết nối lại hoặc qua Heartbeat
+    sent = await manager.enqueue_or_send_command(device_id, payload)
 
     ip = request.client.host if request.client else "unknown"
     db.add(

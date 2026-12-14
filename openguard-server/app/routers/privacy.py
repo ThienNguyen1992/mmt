@@ -1,4 +1,4 @@
-"""Privacy deletion & NT5 JSON transparency export endpoints."""
+"""Router quyền riêng tư: xóa toàn bộ dữ liệu trẻ và xuất báo cáo minh bạch JSON (NT5)."""
 
 from __future__ import annotations
 
@@ -16,9 +16,11 @@ from app.core.dashboard_auth import (
 )
 from app.core.ws_manager import manager
 from app.database import get_db
+from app.models.app_name import AppDisplayName
 from app.models.child import Child
 from app.models.child_request import ChildRequest
 from app.models.device import Device
+from app.models.device_alert import DeviceAlert
 from app.models.event import Event
 from app.models.misc import Session as SessionModel
 from app.models.parent import Parent
@@ -36,6 +38,13 @@ async def delete_all_child_data(
     db: Session = Depends(get_db),
     parent: Parent | None = Depends(get_optional_parent),
 ):
+    """Xóa toàn bộ Event và ChildRequest của trẻ, gửi lệnh xóa cache và ghi AuditLog.
+
+    Ví dụ Input:
+        child_id="child-1", parent=Parent(id="p-1")
+    Ví dụ Output:
+        {"child_id": "child-1", "deleted_events": 42, "deleted_requests": 3, ...}
+    """
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập tài khoản phụ huynh")
 
@@ -61,6 +70,10 @@ async def delete_all_child_data(
     deleted_events = (
         db.query(Event).filter(Event.child_id == child.id).delete(synchronize_session=False)
     )
+    db.query(AppDisplayName).filter(AppDisplayName.child_id == child.id).delete(
+        synchronize_session=False
+    )
+    db.query(DeviceAlert).filter(DeviceAlert.child_id == child.id).delete(synchronize_session=False)
     deleted_requests = (
         db.query(ChildRequest)
         .filter(ChildRequest.child_id == child.id)
@@ -101,6 +114,13 @@ def export_transparency_json(
     db: Session = Depends(get_db),
     viewer: SessionModel = Depends(get_current_viewer),
 ):
+    """Xuất toàn bộ thống kê sử dụng và nhật ký kiểm toán của trẻ dưới dạng JSON (NT5).
+
+    Ví dụ Input:
+        child_id="child-1", viewer=SessionModel(role="child-view", child_id="child-1")
+    Ví dụ Output:
+        JSONResponse({"child": {...}, "daily_apps": [...], "audit_logs": [...]})
+    """
     child = authorize_child_report_access(child_id, viewer, db)
     logs = list_audit_logs_for_viewer(db, viewer, child_id=child.id, limit=200)
 

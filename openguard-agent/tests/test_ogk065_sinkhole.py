@@ -45,9 +45,9 @@ def test_sinkhole_returns_nxdomain_and_debounces_15s_per_domain(isolated_env: Pa
     assert len(notifs) == 1
     assert notifs[0]["type"] == "domain_blocked"
     assert notifs[0]["domain"] == "tiktok.com"
-    assert notifs[0]["rule_owner"] == "Phụ huynh"
+    assert notifs[0]["rule_owner"] == "Parent"
     assert notifs[0]["report_mistake_allowed"] is True
-    assert "Luật do Phụ huynh cài đặt" in notifs[0]["message"]
+    assert "Rule set by Parent" in notifs[0]["message"]
 
     # After >= 15s, next attempt pushes a fresh notification
     now += 11.0

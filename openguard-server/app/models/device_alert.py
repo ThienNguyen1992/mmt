@@ -1,3 +1,5 @@
+"""ORM model cảnh báo bất thường từ thiết bị Agent (tắt dịch vụ, mất kết nối)."""
+
 from sqlalchemy import Boolean, Column, DateTime, ForeignKey, String
 
 from app.database import Base
@@ -16,8 +18,8 @@ class DeviceAlert(Base):
     child_id = Column(
         String, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    alert_type = Column(String(64), nullable=False, index=True)
-    message = Column(String(500), nullable=False)
-    acknowledged = Column(Boolean, default=False, nullable=False, index=True)
+    alert_type = Column(String(64), nullable=False, index=True)  # loại sự cố cảnh báo
+    message = Column(String(500), nullable=False)  # nội dung mô tả cảnh báo hiển thị web
+    acknowledged = Column(Boolean, default=False, nullable=False, index=True)  # phụ huynh đã đọc
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
-    acknowledged_at = Column(DateTime(timezone=True), nullable=True)
+    acknowledged_at = Column(DateTime(timezone=True), nullable=True)  # thời điểm xác nhận đã đọc

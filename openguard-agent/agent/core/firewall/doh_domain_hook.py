@@ -1,4 +1,4 @@
-"""DNS Proxy domain-level DoH bootstrap blocker hook (OGK-104)."""
+"""Hook chặn các tên miền khởi tạo DNS-over-HTTPS (DoH) ngay ở tầng tên miền DNS Proxy."""
 
 from __future__ import annotations
 
@@ -7,7 +7,11 @@ from agent.core.dns_proxy.domain_matcher import normalize_domain
 
 
 def is_doh_bootstrap_domain(qname: str) -> bool:
-    """Return True if ``qname`` matches or is a subdomain of a known DoH endpoint."""
+    """Trả về True nếu ``qname`` trùng hoặc là tên miền con của máy chủ DoH công cộng đã biết.
+
+    Ví dụ Input: qname="dns.google"
+    Ví dụ Output: True
+    """
     normalized = normalize_domain(qname)
     if not normalized:
         return False
@@ -15,7 +19,11 @@ def is_doh_bootstrap_domain(qname: str) -> bool:
 
 
 def inject_doh_domain_blocks(domain_rules: dict | None) -> dict:
-    """Return a copy of ``domain_rules`` with DoH category and bootstrap domains blocked."""
+    """Trả về bản sao của ``domain_rules`` đã bổ sung nhóm ``doh`` và các tên miền bootstrap DoH.
+
+    Ví dụ Input: domain_rules={"blocked_categories": ["inappropriate"]}
+    Ví dụ Output: {"blocked_categories": ["inappropriate", "doh"], "custom_blocked_domains": [...]}
+    """
     rules = dict(domain_rules or {})
     cats = list(rules.get("blocked_categories") or [])
     if "doh" not in {str(c).strip().lower() for c in cats}:

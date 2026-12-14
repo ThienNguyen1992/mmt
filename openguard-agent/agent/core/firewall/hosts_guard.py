@@ -1,4 +1,4 @@
-"""Windows hosts file tamper detection and override scanner (OGK-104)."""
+"""Giám sát thay đổi và phát hiện ghi đè tên miền trong tệp Windows hosts (OGK-104)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import hashlib
 import os
 from dataclasses import dataclass
 
+# Đường dẫn mặc định tới tệp hosts của hệ điều hành Windows.
 DEFAULT_HOSTS_PATH = os.path.join(
     os.environ.get("SystemRoot", r"C:\Windows"),
     "System32",
@@ -13,12 +14,13 @@ DEFAULT_HOSTS_PATH = os.path.join(
     "etc",
     "hosts",
 )
+# Tập tên máy nội bộ hợp lệ được phép xuất hiện trong tệp hosts mà không bị coi là ghi đè.
 _ALLOWED_LOCAL_NAMES = frozenset({"localhost", "localhost.localdomain"})
 
 
 @dataclass(frozen=True)
 class HostsSuspiciousEntry:
-    """Represents a non-localhost static hostname override in Windows hosts."""
+    """Đại diện cho một bản ghi ánh xạ tên miền tĩnh ngoài localhost trong tệp hosts."""
 
     ip: str
     domain: str
@@ -26,7 +28,11 @@ class HostsSuspiciousEntry:
 
 
 def compute_hosts_hash(path: str = DEFAULT_HOSTS_PATH) -> str | None:
-    """Compute SHA-256 hex digest of ``hosts`` file, or None if missing."""
+    """Tính mã băm SHA-256 dạng hex của tệp ``hosts``, trả về None nếu không tồn tại.
+
+    Ví dụ Input: path="C:\\Windows\\System32\\drivers\\etc\\hosts"
+    Ví dụ Output: "e3b0c44298fc1c149afbf4c8996fb924..." (hoặc None)
+    """
     if not os.path.exists(path):
         return None
     with open(path, "rb") as f:
@@ -34,7 +40,11 @@ def compute_hosts_hash(path: str = DEFAULT_HOSTS_PATH) -> str | None:
 
 
 def scan_hosts_overrides(path: str = DEFAULT_HOSTS_PATH) -> list[HostsSuspiciousEntry]:
-    """Detect static domain overrides outside localhost inside the hosts file."""
+    """Quét tệp ``hosts`` để phát hiện các dòng ánh xạ tên miền tĩnh khác ``localhost``.
+
+    Ví dụ Input: path="C:\\Windows\\System32\\drivers\\etc\\hosts"
+    Ví dụ Output: [HostsSuspiciousEntry(ip="1.2.3.4", domain="dns.google", line_no=22)]
+    """
     if not os.path.exists(path):
         return []
     findings: list[HostsSuspiciousEntry] = []
@@ -55,13 +65,24 @@ def scan_hosts_overrides(path: str = DEFAULT_HOSTS_PATH) -> list[HostsSuspicious
 
 
 class HostsGuard:
-    """Tracks hosts file SHA-256 baseline and non-localhost overrides."""
+    """Theo dõi mã băm SHA-256 gốc của tệp hosts và phát hiện các bản ghi ghi đè."""
 
     def __init__(self, path: str = DEFAULT_HOSTS_PATH) -> None:
+        """Khởi tạo bộ giám sát tệp hosts và lưu mã băm gốc (baseline) ban đầu.
+
+        Ví dụ Input: path="C:\\Windows\\System32\\drivers\\etc\\hosts"
+        Ví dụ Output: HostsGuard(path="...", baseline_hash="...")
+        """
         self.path = path
         self.baseline_hash: str | None = compute_hosts_hash(path)
 
     def check_integrity(self) -> dict:
+        """Kiểm tra tính toàn vẹn tệp hosts dựa trên thay đổi hash và các mục ghi đè tĩnh.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: {"tampered": False, "hash_changed": False, "current_hash": "...",
+                       "overrides": []}
+        """
         current_hash = compute_hosts_hash(self.path)
         overrides = scan_hosts_overrides(self.path)
         hash_changed = (

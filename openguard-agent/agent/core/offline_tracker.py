@@ -1,12 +1,16 @@
+"""Theo dõi trạng thái mất kết nối máy chủ liên tiếp và thời lượng offline (phục vụ FailMode)."""
+
 import threading
 from datetime import datetime, timezone
 
-from agent.core.local_store import get_state, get_state_int, init_schema, set_state
+from agent.core.local_store import get_state, get_state_int, set_state
 from agent.core.logger import get_logger
 
 logger = get_logger("offline_tracker")
 
+# Khóa lưu trong agent_state đánh dấu thời điểm bắt đầu mất kết nối máy chủ (ISO-8601)
 STATE_KEY_OFFLINE_SINCE = "offline_since_iso"
+# Khóa lưu trong agent_state đếm số lần lỗi kết nối liên tiếp hiện tại
 STATE_KEY_FAIL_COUNT = "offline_failure_count"
 
 
@@ -14,11 +18,20 @@ class OfflineTracker:
     """Theo dõi mất kết nối liên tiếp & thời điểm offline_since_iso trong ogk_agent.db."""
 
     def __init__(self, failure_threshold: int = 3):
+        """Khởi tạo bộ theo dõi offline với ngưỡng số lần lỗi liên tiếp trước khi kích hoạt.
+
+        Ví dụ Input: failure_threshold=3
+        Ví dụ Output: None
+        """
         self.failure_threshold = failure_threshold
         self._lock = threading.Lock()
-        init_schema()
 
     def record_failure(self, now: datetime | None = None) -> bool:
+        """Ghi nhận một lần mất kết nối và chuyển sang offline mode nếu đạt ngưỡng lỗi.
+
+        Ví dụ Input: now=datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
+        Ví dụ Output: True (nếu đã vào trạng thái offline) hoặc False
+        """
         current = now or datetime.now(timezone.utc)
         with self._lock:
             fails = get_state_int(STATE_KEY_FAIL_COUNT, 0) + 1
@@ -34,6 +47,7 @@ class OfflineTracker:
             return self.is_offline()
 
     def record_success(self) -> None:
+        """Đặt lại bộ đếm lỗi và xóa mốc offline khi kết nối tới Server được khôi phục."""
         with self._lock:
             was_offline = self.is_offline()
             set_state(STATE_KEY_FAIL_COUNT, "0")
@@ -42,13 +56,26 @@ class OfflineTracker:
                 logger.info("Kết nối Server khôi phục — thoát OFFLINE MODE")
 
     def get_offline_since_iso(self) -> str | None:
+        """Lấy chuỗi thời điểm bắt đầu mất kết nối dạng ISO-8601 từ `agent_state`.
+
+        Ví dụ Output: "2026-12-12T10:00:00+00:00" (hoặc None nếu đang online)
+        """
         raw = get_state(STATE_KEY_OFFLINE_SINCE)
         return raw if raw else None
 
     def is_offline(self) -> bool:
+        """Kiểm tra thiết bị hiện có đang ở trạng thái mất kết nối máy chủ hay không.
+
+        Ví dụ Output: True (đang offline) hoặc False (đang online)
+        """
         return self.get_offline_since_iso() is not None
 
     def get_offline_duration_days(self, now: datetime | None = None) -> float:
+        """Tính tổng số ngày thiết bị đã mất kết nối liên tục tính tới thời điểm `now`.
+
+        Ví dụ Input: now=datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
+        Ví dụ Output: 3.0
+        """
         since_iso = self.get_offline_since_iso()
         if not since_iso:
             return 0.0

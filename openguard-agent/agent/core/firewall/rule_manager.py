@@ -1,4 +1,4 @@
-"""Idempotent Windows Defender Firewall (netsh advfirewall) rule manager (OGK-102)."""
+"""Trình quản lý rule Windows Defender Firewall (netsh advfirewall) có tính lũy đẳng (OGK-102)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from agent.core.logger import get_logger
 
 logger = get_logger("firewall.rule_manager")
 
+# Tiền tố chuẩn gắn cho mọi rule Windows Firewall do OpenGuard Kids tạo ra.
 RULE_PREFIX = "OpenGuardKids_"
+# Biểu thức chính quy tách tên rule từ kết quả lệnh ``netsh show rule`` (Anh/Việt).
 _RULE_NAME_LINE_RE = re.compile(
     r"^\s*(?:Rule Name|Tên quy tắc)\s*:\s*(.+?)\s*$",
     re.IGNORECASE,
@@ -20,7 +22,7 @@ _RULE_NAME_LINE_RE = re.compile(
 
 @dataclass(frozen=True)
 class FirewallRuleSpec:
-    """Declarative specification for a Windows Firewall advfirewall rule."""
+    """Đặc tả khai báo cho một rule trong Windows Firewall (advfirewall)."""
 
     name: str
     direction: str = "out"
@@ -36,13 +38,22 @@ class FirewallRuleSpec:
 
     @property
     def full_name(self) -> str:
+        """Trả về tên đầy đủ của rule kèm tiền tố ``OpenGuardKids_``.
+
+        Ví dụ Input: FirewallRuleSpec(name="BlockDNS_UDP53_Outbound")
+        Ví dụ Output: "OpenGuardKids_BlockDNS_UDP53_Outbound"
+        """
         if self.name.startswith(RULE_PREFIX):
             return self.name
         return f"{RULE_PREFIX}{self.name}"
 
 
 def default_netsh_runner(args: list[str]) -> tuple[int, str, str]:
-    """Execute ``netsh`` with given arguments and return ``(returncode, stdout, stderr)``."""
+    """Thực thi lệnh ``netsh`` với danh sách tham số và trả về ``(returncode, stdout, stderr)``.
+
+    Ví dụ Input: args=["advfirewall", "firewall", "show", "rule", "name=OpenGuardKids_Test"]
+    Ví dụ Output: (0, "Rule Name: OpenGuardKids_Test\\n...", "")
+    """
     proc = subprocess.run(
         ["netsh", *args],
         capture_output=True,
@@ -56,7 +67,11 @@ def default_netsh_runner(args: list[str]) -> tuple[int, str, str]:
 
 
 def build_add_rule_args(spec: FirewallRuleSpec) -> list[str]:
-    """Build ``netsh advfirewall firewall add rule ...`` argument list."""
+    """Tạo danh sách tham số cho lệnh ``netsh advfirewall firewall add rule ...``.
+
+    Ví dụ Input: spec=FirewallRuleSpec(name="Block53", protocol="UDP", remote_port="53")
+    Ví dụ Output: ["advfirewall", "firewall", "add", "rule", "name=OpenGuardKids_Block53", ...]
+    """
     args = [
         "advfirewall",
         "firewall",
@@ -85,12 +100,20 @@ def build_add_rule_args(spec: FirewallRuleSpec) -> list[str]:
 
 
 def build_delete_rule_args(full_name: str) -> list[str]:
-    """Build ``netsh advfirewall firewall delete rule ...`` argument list."""
+    """Tạo danh sách tham số cho lệnh ``netsh advfirewall firewall delete rule ...``.
+
+    Ví dụ Input: full_name="OpenGuardKids_BlockDNS_UDP53_Outbound"
+    Ví dụ Output: ["advfirewall", "firewall", "delete", "rule", "name=OpenGuardKids_..."]
+    """
     return ["advfirewall", "firewall", "delete", "rule", f"name={full_name}"]
 
 
 def parse_ogk_rule_names(netsh_show_output: str, prefix: str = RULE_PREFIX) -> list[str]:
-    """Extract unique ``OpenGuardKids_*`` rule names from ``netsh show rule name=all`` output."""
+    """Trích xuất danh sách tên rule duy nhất bắt đầu bằng ``prefix`` từ đầu ra ``netsh``.
+
+    Ví dụ Input: netsh_show_output="Rule Name: OpenGuardKids_A\\nRule Name: OtherRule"
+    Ví dụ Output: ["OpenGuardKids_A"]
+    """
     found: list[str] = []
     seen: set[str] = set()
     for line in netsh_show_output.splitlines():
@@ -105,24 +128,38 @@ def parse_ogk_rule_names(netsh_show_output: str, prefix: str = RULE_PREFIX) -> l
 
 
 class FirewallRuleManager:
-    """Manages Windows Firewall rules with ``OpenGuardKids_`` prefix and transactional rollback."""
+    """Quản lý rule Windows Firewall ``OpenGuardKids_`` và hỗ trợ rollback giao dịch."""
 
     def __init__(
         self,
         runner: Callable[[list[str]], tuple[int, str, str]] = default_netsh_runner,
         prefix: str = RULE_PREFIX,
     ) -> None:
+        """Khởi tạo trình quản lý Firewall với hàm chạy lệnh ``netsh`` và tiền tố tên rule.
+
+        Ví dụ Input: runner=default_netsh_runner, prefix="OpenGuardKids_"
+        Ví dụ Output: FirewallRuleManager(prefix="OpenGuardKids_")
+        """
         self._runner = runner
         self.prefix = prefix
         self._applied_names: list[str] = []
 
     def _normalize_name(self, name: str) -> str:
+        """Đảm bảo tên rule luôn bắt đầu bằng ``self.prefix``.
+
+        Ví dụ Input: name="BlockDoT"
+        Ví dụ Output: "OpenGuardKids_BlockDoT"
+        """
         if name.startswith(self.prefix):
             return name
         return f"{self.prefix}{name}"
 
     def rule_exists(self, name: str) -> bool:
-        """Return True if a rule with ``name`` exists in Windows Firewall."""
+        """Trả về True nếu rule ``name`` đang tồn tại trong Windows Firewall.
+
+        Ví dụ Input: name="BlockDNS_UDP53_Outbound"
+        Ví dụ Output: True
+        """
         full_name = self._normalize_name(name)
         rc, _out, _err = self._runner(
             ["advfirewall", "firewall", "show", "rule", f"name={full_name}"]
@@ -130,7 +167,11 @@ class FirewallRuleManager:
         return rc == 0
 
     def delete_rule(self, name: str) -> bool:
-        """Delete a single firewall rule by name (returns True if deleted or absent)."""
+        """Xóa một rule Firewall theo tên (trả về True nếu xóa thành công).
+
+        Ví dụ Input: name="BlockDNS_UDP53_Outbound"
+        Ví dụ Output: True
+        """
         full_name = self._normalize_name(name)
         rc, _out, err = self._runner(build_delete_rule_args(full_name))
         if full_name in self._applied_names:
@@ -141,7 +182,11 @@ class FirewallRuleManager:
         return True
 
     def add_rule(self, spec: FirewallRuleSpec) -> bool:
-        """Idempotently add or replace one firewall rule."""
+        """Thêm mới hoặc thay thế lũy đẳng (idempotent) một rule trên Windows Firewall.
+
+        Ví dụ Input: spec=FirewallRuleSpec(name="Block53", protocol="UDP", remote_port="53")
+        Ví dụ Output: True
+        """
         full_name = spec.full_name
         if self.rule_exists(full_name):
             self._runner(build_delete_rule_args(full_name))
@@ -155,7 +200,11 @@ class FirewallRuleManager:
         return True
 
     def delete_all_ogk_rules(self) -> int:
-        """Remove every ``OpenGuardKids_*`` rule present in Windows Firewall."""
+        """Xóa toàn bộ các rule ``OpenGuardKids_*`` đang có trong Windows Firewall.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: 5 (số lượng rule đã xóa)
+        """
         rc, out, _err = self._runner(["advfirewall", "firewall", "show", "rule", "name=all"])
         targets = parse_ogk_rule_names(out, prefix=self.prefix) if rc == 0 else []
         for name in list(self._applied_names):
@@ -170,7 +219,11 @@ class FirewallRuleManager:
         return deleted
 
     def apply(self, specs: list[FirewallRuleSpec]) -> bool:
-        """Apply rules transactionally; roll back newly added rules if any step fails."""
+        """Áp dụng lô rule theo kiểu giao dịch; tự rollback các rule vừa thêm nếu có lỗi.
+
+        Ví dụ Input: specs=[FirewallRuleSpec(name="R1"), FirewallRuleSpec(name="R2")]
+        Ví dụ Output: True
+        """
         added_this_batch: list[str] = []
         for spec in specs:
             if not self.add_rule(spec):
@@ -186,5 +239,9 @@ class FirewallRuleManager:
         return True
 
     def teardown(self) -> int:
-        """Clean up all OpenGuardKids firewall rules on agent stop or uninstall."""
+        """Dọn dẹp toàn bộ rule Firewall của OpenGuardKids khi dừng hoặc gỡ Agent.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: 5 (số rule đã gỡ bỏ)
+        """
         return self.delete_all_ogk_rules()

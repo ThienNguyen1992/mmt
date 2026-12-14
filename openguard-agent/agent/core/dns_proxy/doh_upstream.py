@@ -1,4 +1,4 @@
-"""RFC 8484 DNS-over-HTTPS (DoH) upstream client solving Firewall Block>Allow (OGK-103)."""
+"""Client DNS-over-HTTPS (DoH) chuẩn RFC 8484 giải quyết xung đột Firewall Block>Allow (OGK-103)."""
 
 from __future__ import annotations
 
@@ -10,12 +10,14 @@ from shared.network_constants import DOH_UPSTREAM_HOST
 from agent.core.logger import get_logger
 
 logger = get_logger("dns.doh_upstream")
+# URL mặc định của máy chủ DoH tin cậy để gửi truy vấn DNS qua HTTPS POST.
 DEFAULT_DOH_URL = f"https://{DOH_UPSTREAM_HOST}/dns-query"
+# Giá trị header HTTP Host gửi kèm yêu cầu DoH khi kết nối trực tiếp tới IP.
 DEFAULT_DOH_HOST_HEADER = "dns.adguard-dns.com"
 
 
 class DoHUpstreamClient:
-    """Send RFC 1035 wire queries inside HTTPS POST (TLS 1.2+, TCP/443) per RFC 8484."""
+    """Gửi truy vấn DNS thô theo RFC 1035 qua HTTPS POST (TLS 1.2+, TCP/443) chuẩn RFC 8484."""
 
     def __init__(
         self,
@@ -24,6 +26,11 @@ class DoHUpstreamClient:
         timeout: float = 3.0,
         ca_cert_path: str | None = None,
     ) -> None:
+        """Khởi tạo DoH client với URL đích, Host header, timeout và cấu hình TLS 1.2+.
+
+        Ví dụ Input: endpoint_url="https://94.140.14.14/dns-query", timeout=3.0
+        Ví dụ Output: DoHUpstreamClient(endpoint_url="https://94.140.14.14/dns-query", ...)
+        """
         self.endpoint_url = endpoint_url
         self.host_header = host_header
         self.timeout = float(timeout)
@@ -35,7 +42,11 @@ class DoHUpstreamClient:
         self._ctx.minimum_version = ssl.TLSVersion.TLSv1_2
 
     def resolve(self, query_bytes: bytes) -> bytes | None:
-        """POST raw DNS query wire bytes over TLS 1.2+ and return raw DNS response bytes."""
+        """Gửi POST gói tin DNS thô qua TLS 1.2+ và trả về gói tin DNS phản hồi thô.
+
+        Ví dụ Input: query_bytes=b"\\x124\\x01\\x00..."
+        Ví dụ Output: b"\\x124\\x81\\x80..." (hoặc None nếu lỗi kết nối/HTTP)
+        """
         req = urllib.request.Request(
             self.endpoint_url,
             data=query_bytes,

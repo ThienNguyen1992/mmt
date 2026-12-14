@@ -1,3 +1,5 @@
+"""ORM model cho phiên đăng nhập Web Dashboard (Session) và Refresh Token của thiết bị."""
+
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, String
@@ -8,6 +10,8 @@ from app.models.parent import gen_uuid, utc_now
 
 
 class Session(Base):
+    """Bảng sessions quản lý cookie phiên đăng nhập cho phụ huynh và chế độ child-view."""
+
     __tablename__ = "sessions"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=gen_uuid)
@@ -29,6 +33,8 @@ class Session(Base):
 
 
 class RefreshToken(Base):
+    """Bảng refresh_tokens lưu mã băm Refresh Token để cấp lại Access Token cho Agent."""
+
     __tablename__ = "refresh_tokens"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=gen_uuid)

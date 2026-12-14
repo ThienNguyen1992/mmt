@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { api } from "../api/client";
+import { useI18n } from "../i18n.jsx";
 import { IconShield } from "../icons";
 
 export default function LoginPage({ onSuccess }) {
+  const { t } = useI18n();
   const [mode, setMode] = useState("login");
   const [email, setEmail] = useState("phuhuynh.demo@example.com");
   const [password, setPassword] = useState("DemoPassword123!");
@@ -18,7 +20,7 @@ export default function LoginPage({ onSuccess }) {
     try {
       if (mode === "register") {
         await api.register(email, password);
-        setInfo("Đăng ký thành công! Đang tự động đăng nhập...");
+        setInfo(t("regSuccess"));
       }
       const user = await api.login(email, password);
       onSuccess(user);
@@ -27,7 +29,7 @@ export default function LoginPage({ onSuccess }) {
       setError(
         typeof detail === "string" && detail.trim()
           ? detail
-          : "Thao tác thất bại, vui lòng thử lại."
+          : t("actionFailed")
       );
     } finally {
       setLoading(false);
@@ -37,25 +39,25 @@ export default function LoginPage({ onSuccess }) {
   return (
     <div className="auth-shell">
       <div className="auth-card">
-        <div className="auth-brand">
-          <span className="brand-mark">
-            <IconShield size={20} />
-          </span>
-          <span className="brand-text">
-            <span className="brand-name">
-              OpenGuard <em>Kids</em>
+        <div className="auth-top-row">
+          <div className="auth-brand">
+            <span className="brand-mark">
+              <IconShield size={20} />
             </span>
-            <span className="brand-sub">Parent Console</span>
-          </span>
+            <span className="brand-text">
+              <span className="brand-name">
+                OpenGuard <em>Kids</em>
+              </span>
+              <span className="brand-sub">{t("parentConsole")}</span>
+            </span>
+          </div>
         </div>
 
         <h1 className="auth-title">
-          {mode === "login" ? "Đăng nhập phụ huynh" : "Tạo tài khoản phụ huynh"}
+          {mode === "login" ? t("parentSignIn") : t("createParentAccount")}
         </h1>
         <p className="auth-sub">
-          {mode === "login"
-            ? "Quản lý thiết bị, thời gian sử dụng và duyệt yêu cầu của trẻ trong một bảng điều khiển duy nhất."
-            : "Tạo tài khoản để bắt đầu đồng hành cùng trẻ sử dụng máy tính an toàn."}
+          {mode === "login" ? t("loginSub") : t("registerSub")}
         </p>
 
         {error && <div className="alert alert-error">{error}</div>}
@@ -63,7 +65,7 @@ export default function LoginPage({ onSuccess }) {
 
         <form onSubmit={handleSubmit} className="auth-form">
           <label>
-            Email
+            {t("email")}
             <input
               className="input"
               type="email"
@@ -73,11 +75,9 @@ export default function LoginPage({ onSuccess }) {
             />
           </label>
           <label>
-            Mật khẩu
+            {t("password")}
             {mode === "register" && (
-              <span className="muted-xs">
-                Tối thiểu 10 ký tự, gồm chữ hoa, chữ thường và số
-              </span>
+              <span className="muted-xs">{t("passwordHint")}</span>
             )}
             <input
               className="input"
@@ -90,10 +90,10 @@ export default function LoginPage({ onSuccess }) {
           <div className="auth-actions">
             <button className="btn btn-block" type="submit" disabled={loading}>
               {loading
-                ? "Đang xử lý..."
+                ? t("processing")
                 : mode === "login"
-                  ? "Đăng nhập"
-                  : "Tạo tài khoản"}
+                  ? t("signIn")
+                  : t("createAccount")}
             </button>
             <button
               type="button"
@@ -112,16 +112,12 @@ export default function LoginPage({ onSuccess }) {
                 setInfo("");
               }}
             >
-              {mode === "login"
-                ? "Chưa có tài khoản? Đăng ký"
-                : "Quay lại đăng nhập"}
+              {mode === "login" ? t("noAccountSignup") : t("backToSignIn")}
             </button>
           </div>
         </form>
 
-        <p className="auth-note">
-          Dữ liệu của trẻ được bảo vệ theo Nghị định 13/2023/NĐ-CP.
-        </p>
+        <p className="auth-note">{t("privacyFooter")}</p>
       </div>
     </div>
   );

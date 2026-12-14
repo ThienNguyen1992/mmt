@@ -34,6 +34,28 @@
 | `sessions.*` | Quản lý phiên đăng nhập Web Dashboard (hạn 12h, thu hồi khi logout) | 12 giờ / khi logout | Hệ thống xác thực | Cookie `HttpOnly`, `Secure`, `SameSite=Lax` |
 | `refresh_tokens.*` | Cấp lại access token JWT 15 phút cho Agent mà không lưu mật khẩu | 30 ngày / khi revoke | Hệ thống xác thực | Lưu băm **SHA-256** (`token_hash`) |
 | `enrollment_codes.*` (`code`, `consent_confirmed`, `consent_ip`) | Điểm ghi nhận sự đồng ý của cha mẹ khi ghép đôi thiết bị (Nghị định 13/2023) | Hết hạn sau 10 phút | Phụ huynh sở hữu | Mã 8 ký tự dùng 1 lần duy nhất |
+| `device_alerts.*` (`alert_type`, `message`, `acknowledged`, `created_at`, `acknowledged_at`) | Cảnh báo phụ huynh khi Agent bị tắt hoặc mất kết nối (chống vô hiệu hóa lén) | 90 ngày (tự xóa) / khi xóa dữ liệu / khi gỡ thiết bị | Phụ huynh sở hữu | Ràng buộc sở hữu theo `device_id` + `child_id` |
+| `app_display_names.*` (`process_name`, `display_name`, `updated_at`) | Hiển thị tên ứng dụng dễ hiểu (vd "Apex Legends" thay vì `r5apex.exe`) trên báo cáo. Chỉ là **tên phần mềm** đọc từ thuộc tính file `.exe`, không phải dữ liệu hoạt động | Khi xóa dữ liệu / khi gỡ thiết bị | Phụ huynh sở hữu, Trẻ (`child-view`) | Validator cấm đường dẫn, URL, thẻ HTML; tối đa 500 tên/thiết bị; không ghi đè bảng tên chuẩn |
+
+### 1.3. Bộ đệm cục bộ trên máy trẻ (`C:\ProgramData\OpenGuardKids\data\ogk_agent.db`)
+
+ACL thư mục `data`: chỉ `SYSTEM` và `Administrators` được truy cập; tài khoản của trẻ không đọc, không ghi được. Tray chỉ xem số liệu qua IPC `127.0.0.1` có token của Service.
+
+| Bảng | Mục đích | Thời hạn lưu | Ai xem được | Bảo vệ kỹ thuật |
+|---|---|---|---|---|
+| `policy_cache` | Bản sao policy gần nhất để áp luật khi mất mạng | Đến khi có policy mới | Agent | Kiểm chữ ký **Ed25519** trước khi dùng |
+| `policy_history` | Lịch sử các bản policy Agent đã nhận (version, nội dung, chữ ký, thời điểm) để trẻ xem lại luật đã đổi | 500 bản gần nhất / khi xóa dữ liệu | Trẻ xem qua Tray ("Nhật ký đổi luật"), Agent | Chỉ lưu policy đã ký **Ed25519**; trang của trẻ ẩn IP và JSON thô |
+| `pending_events` | Hàng đợi sự kiện (đúng 7 trường như `events`) chờ đồng bộ khi có mạng | Xóa 7 ngày sau khi đồng bộ / khi xóa dữ liệu | Agent; Trẻ xem tổng hợp qua Tray ("Hôm nay em đã dùng gì") | `idempotency_key` chống đếm trùng |
+| `agent_state` | Số giây đã dùng hôm nay, trạng thái khóa, đồng hồ chống chỉnh giờ | Reset mỗi ngày / khi xóa dữ liệu | Agent; Trẻ xem thời gian còn lại qua Tray | Chỉ số đếm, không chứa nội dung |
+| `app_names` | Tên phần mềm đọc từ file `.exe`, chờ gửi lên `app_display_names` | Khi xóa dữ liệu | Agent | Chỉ gửi tên sạch (≤ 120 ký tự, không URL/HTML) |
+| `notifications` | Thông báo chờ Tray hiển thị cho trẻ (sắp hết giờ, lý do chặn) | Xóa ngay khi Tray đã hiển thị | Trẻ (qua Tray) | Không chứa dữ liệu cá nhân |
+
+### 1.4. Dữ liệu chỉ nằm trong RAM (không lưu)
+
+| Dữ liệu | Mục đích | Thời hạn | Ai xem được |
+|---|---|---|---|
+| Tên tiến trình đang mở, số giây không thao tác, màn hình có khóa không (Tray → Service qua `127.0.0.1`) | Service chạy ở Session 0 không tự thấy phiên của trẻ; cần để đếm giờ thực và ghi `app_start`/`app_stop` | Ghi đè mỗi 1–5 giây, bỏ qua nếu cũ hơn 30 giây | Agent |
+| Tài khoản Windows đang đăng nhập có thuộc nhóm Administrators không (chỉ `true`/`false`, không gửi tên tài khoản) | Đề bài yêu cầu tài khoản của trẻ không phải admin; nếu là admin thì Server tạo cảnh báo `child_account_is_admin` cho phụ huynh | Giữ trong RAM; gửi lên Server dưới dạng mã cờ trong heartbeat | Agent; Phụ huynh (cảnh báo trên web) |
 
 ---
 
@@ -49,7 +71,7 @@
 
 ## 3. Quyền kiểm soát dữ liệu & Phạm vi sử dụng hợp pháp
 
-- **Tự động xóa sau 90 ngày (Retention):** Tác vụ nền trên Server (`retention_service`) định kỳ xóa các bản ghi `events` và `audit_logs` quá 90 ngày.
-- **Xóa ngay lập tức theo yêu cầu:** Nút *"Xóa toàn bộ dữ liệu của con tôi"* (`POST /privacy/{child_id}/delete-all`) xóa đồng thời dữ liệu sử dụng trên Server DB và gửi lệnh `wipe_local_cache` để xóa sạch bộ đệm cục bộ (`ogk_agent.db`) trên máy trẻ.
+- **Tự động xóa sau 90 ngày (Retention):** Tác vụ nền trên Server (`retention_service`) định kỳ xóa các bản ghi `events`, `audit_logs`, `child_requests` và `device_alerts` quá 90 ngày.
+- **Xóa ngay lập tức theo yêu cầu:** Nút *"Xóa toàn bộ dữ liệu của con tôi"* (`POST /privacy/{child_id}/delete-all`) xóa đồng thời dữ liệu sử dụng trên Server DB (`events`, `child_requests`, `device_alerts`, `app_display_names`) và gửi lệnh `wipe_local_cache` để xóa sạch bộ đệm cục bộ (`ogk_agent.db`) trên máy trẻ.
 - **Quyền xem hai chiều (NT5):** Trẻ em có thể xem cùng bộ thống kê hoạt động của mình qua màn hình *"Hôm nay em đã dùng gì"* (`child-view`) và xem nhật ký thay đổi luật (`audit_logs`) ở chế độ chỉ đọc.
 - **Phạm vi sử dụng hợp pháp (Nghị định 13/2023/NĐ-CP):** OpenGuard Kids chỉ được phép cài đặt và vận hành trên máy tính cá nhân trong gia đình có sự đồng ý, thiết lập trực tiếp của cha mẹ hoặc người giám hộ hợp pháp (`consent_confirmed=True`). Tuyệt đối nghiêm cấm sử dụng để theo dõi người khác khi chưa có sự đồng ý hoặc thử nghiệm trên thiết bị không thuộc quyền quản lý hợp pháp.

@@ -1,4 +1,4 @@
-"""Session and role authentication helpers for Jinja2 HTML dashboard routes."""
+"""Hàm hỗ trợ xác thực phiên và phân quyền cho các route giao diện HTML Jinja2."""
 
 from __future__ import annotations
 
@@ -13,12 +13,18 @@ from app.database import get_db
 from app.models.misc import Session as SessionModel
 from app.models.parent import Parent
 
+# Tên cookie lưu mã phiên đăng nhập web của phụ huynh và chế độ xem của trẻ
 SESSION_COOKIE_NAME = "ogk_session"
 
 
 def get_optional_session(
     request: Request, db: DBSession = Depends(get_db)
 ) -> Optional[SessionModel]:
+    """Lấy phiên đăng nhập hợp lệ từ cookie nếu có, trả về None nếu chưa đăng nhập/hết hạn.
+
+    Ví dụ Input: request=<Request cookies={"ogk_session": "tok_abc"}>, db=<DBSession>
+    Ví dụ Output: Session(id="...", role="parent") hoặc None
+    """
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
         return None
@@ -30,8 +36,7 @@ def get_optional_session(
         )
         .first()
     )
-    
-    if sess is  None:
+    if sess is None:
         return None
     exp = (
         sess.expires_at if sess.expires_at.tzinfo else sess.expires_at.replace(tzinfo=timezone.utc)
@@ -42,20 +47,38 @@ def get_optional_session(
 
 
 def get_optional_parent(request: Request, db: DBSession = Depends(get_db)) -> Optional[Parent]:
+    """Trả về bản ghi Parent nếu phiên hiện tại thuộc vai trò phụ huynh, ngược lại là None.
+
+    Ví dụ Input: request=<Request>, db=<DBSession>
+    Ví dụ Output: Parent(id="...", email="ph@example.com") hoặc None
+    """
     sess = get_optional_session(request, db)
+    if sess is not None and sess.role == "admin":
+        # Admin đã đăng nhập nhưng không có quyền nghiệp vụ phụ huynh -> 403 thay vì 401
+        raise HTTPException(
+            status_code=403, detail="Tài khoản quản trị không thao tác trên dữ liệu của trẻ"
+        )
     if not sess or sess.role != "parent":
         return None
     return db.query(Parent).filter(Parent.id == sess.parent_id).first()
 
 
 def get_current_viewer(request: Request, db: DBSession = Depends(get_db)) -> SessionModel:
-    """Allow authenticated parent or read-only child-view session."""
-    sess = get_optional_session(request, db)
+    """Cho phép phụ huynh hoặc phiên child-view chỉ đọc truy cập dashboard, lỗi 401 nếu thiếu.
 
+    Ví dụ Input: request=<Request>, db=<DBSession>
+    Ví dụ Output: Session(id="...", role="child-view")
+    """
+    sess = get_optional_session(request, db)
     if not sess:
         raise HTTPException(status_code=401, detail="Chưa đăng nhập")
     return sess
 
 
 def get_form_csrf(request: Request) -> str:
+    """Tạo CSRF token gắn với cookie phiên hiện tại để nhúng vào form HTML.
+
+    Ví dụ Input: request=<Request cookies={"ogk_session": "tok_abc"}>
+    Ví dụ Output: "InRva19hYmMi.Z2...sig..."
+    """
     return generate_csrf_token(request.cookies.get(SESSION_COOKIE_NAME, ""))

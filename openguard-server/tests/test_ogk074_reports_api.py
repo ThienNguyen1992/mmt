@@ -80,5 +80,10 @@ def test_reports_idor_and_child_view_isolation(reports_api_env) -> None:
     # Switch to child-view for Be An
     client.post("/auth/child-view", json={"child_id": an_id}, headers={"X-CSRF-Token": csrf_a})
     assert client.get(f"/reports/{an_id}/daily").status_code == 200
+    act_res = client.get(f"/reports/{an_id}/activity-slots?days=4&slot_min=15")
+    assert act_res.status_code == 200
+    assert act_res.json()["slots_per_day"] == 96
+    assert len(act_res.json()["days"]) == 4
     # child-view for Be An reading Be Binh -> 403
     assert client.get(f"/reports/{binh_id}/daily").status_code == 403
+    assert client.get(f"/reports/{binh_id}/activity-slots").status_code == 403

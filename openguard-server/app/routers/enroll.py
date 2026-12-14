@@ -1,5 +1,9 @@
+"""Router ghép đôi thiết bị Agent, làm mới/thu hồi token và tải gói cài đặt (/enroll)."""
+
 import io
+import ipaddress
 import json
+import re
 import secrets
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -39,7 +43,34 @@ router = APIRouter(prefix="/enroll", tags=["enroll"])
 
 
 def _as_utc(dt: datetime) -> datetime:
+    """Chuẩn hóa đối tượng datetime về múi giờ UTC nếu chưa có tzinfo.
+
+    Ví dụ Input:
+        dt=datetime(2026, 1, 1, 10, 30)
+    Ví dụ Output:
+        datetime(2026, 1, 1, 10, 30, tzinfo=timezone.utc)
+    """
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+# Hostname theo RFC 1123: các nhãn chữ/số/gạch ngang, ngăn cách bằng dấu chấm
+_HOSTNAME_RE = re.compile(
+    r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
+
+
+def _is_safe_host(host: str) -> bool:
+    """Chỉ chấp nhận IPv4/IPv6 hoặc hostname hợp lệ, chặn ký tự đặc biệt của cmd.exe.
+
+    Ví dụ Input: host="192.168.1.10" -> True; host="x&calc" -> False
+    Ví dụ Output: True
+    """
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return bool(_HOSTNAME_RE.match(host))
 
 
 @router.post(
@@ -54,6 +85,13 @@ def create_enrollment_code(
     db: Session = Depends(get_db),
     parent: Parent = Depends(get_current_parent),
 ):
+    """Sinh mã ghép đôi 8 ký tự dùng một lần cho thiết bị trẻ sau khi phụ huynh đồng ý.
+
+    Ví dụ Input:
+        payload=CreateEnrollmentCodeRequest(child_id="child-1", consent_confirmed=True)
+    Ví dụ Output:
+        CreateEnrollmentCodeResponse(code="AB12CD34", expires_at="2026-...")
+    """
     if not payload.consent_confirmed:
         raise HTTPException(
             status_code=422,
@@ -66,6 +104,23 @@ def create_enrollment_code(
     if not child:
         raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ trẻ thuộc tài khoản này")
 
+    now = datetime.now(timezone.utc)
+    existing = (
+        db.query(EnrollmentCode)
+        .filter(
+            EnrollmentCode.parent_id == parent.id,
+            EnrollmentCode.child_id == child.id,
+            EnrollmentCode.used == False,  # noqa: E712
+        )
+        .order_by(EnrollmentCode.created_at.desc())
+        .first()
+    )
+    if existing and _as_utc(existing.expires_at) > now:
+        return CreateEnrollmentCodeResponse(
+            code=existing.code,
+            expires_at=_as_utc(existing.expires_at).isoformat(),
+        )
+
     while True:
         code = generate_enrollment_code()
         exists = (
@@ -76,7 +131,6 @@ def create_enrollment_code(
         if not exists:
             break
 
-    now = datetime.now(timezone.utc)
     expires_at = now + timedelta(minutes=settings.enrollment_code_expire_minutes)
     ip = request.client.host if request.client else "unknown"
     db.add(
@@ -110,6 +164,13 @@ def enroll_device(
     payload: EnrollDeviceRequest,
     db: Session = Depends(get_db),
 ):
+    """Xác thực mã ghép đôi, tạo/tái sử dụng thiết bị và cấp cặp JWT + refresh token.
+
+    Ví dụ Input:
+        payload=EnrollDeviceRequest(code="AB12CD34", fingerprint="HW-FP-01", device_name="PC")
+    Ví dụ Output:
+        EnrollDeviceResponse(device_id="dev-1", child_id="child-1", access_token="...", ...)
+    """
     enrollment = (
         db.query(EnrollmentCode).filter(EnrollmentCode.code == payload.code.strip().upper()).first()
     )
@@ -179,6 +240,13 @@ def refresh_access_token(
     payload: RefreshTokenRequest,
     db: Session = Depends(get_db),
 ):
+    """Cấp mới JWT access token cho Agent từ refresh token còn hiệu lực.
+
+    Ví dụ Input:
+        payload=RefreshTokenRequest(refresh_token="rt_raw_token")
+    Ví dụ Output:
+        RefreshTokenResponse(access_token="eyJ...")
+    """
     token_hash = hash_refresh_token(payload.refresh_token)
     db_refresh = (
         db.query(RefreshToken)
@@ -209,6 +277,13 @@ def revoke_device(
     db: Session = Depends(get_db),
     parent: Parent = Depends(get_current_parent),
 ):
+    """Vô hiệu hóa thiết bị và thu hồi toàn bộ refresh token liên quan.
+
+    Ví dụ Input:
+        device_id="dev-1", parent=Parent(id="p-1")
+    Ví dụ Output:
+        {"message": "Đã gỡ thiết bị và thu hồi toàn bộ token"}
+    """
     device = (
         db.query(Device)
         .join(Child)
@@ -242,8 +317,21 @@ def download_agent_bundle(
     server_host: str | None = Query(default=None, max_length=255),
     _parent: Parent = Depends(get_current_parent),
 ):
-    """Đóng gói zip cài đặt Windows Service + Tray UI độc lập cho máy trẻ."""
+    """Đóng gói zip cài đặt Windows Service + Tray UI độc lập cho máy trẻ.
+
+    Ví dụ Input:
+        server_host="192.168.1.10"
+    Ví dụ Output:
+        Response(media_type="application/zip", content=b"PK...")
+    """
+    # Xác định địa chỉ server đích để nhúng vào bootstrap và script cài đặt.
+    # Giá trị này được ghép vào setup.bat chạy quyền Administrator nên chỉ nhận IP/hostname.
     target_host = (server_host or "").strip() or (request.url.hostname or "127.0.0.1")
+    if not _is_safe_host(target_host):
+        raise HTTPException(
+            status_code=422,
+            detail="server_host phải là địa chỉ IP hoặc tên miền hợp lệ (vd 192.168.1.10)",
+        )
     target_port = int(settings.server_port)
 
     ca_path = settings.resolve_path("./certs/ca.crt")
@@ -255,52 +343,91 @@ def download_agent_bundle(
         {"server_host": target_host, "server_port": target_port},
         indent=2,
     )
-    setup_bat = (
-        "@echo off\r\n"
-        'cd /d "%~dp0"\r\n'
-        'if not exist "OGKAgent.exe" (\r\n'
-        "  echo Khong tim thay OGKAgent.exe trong thu muc giai nen.\r\n"
+    admin_guard_bat = (
+        "net session >nul 2>&1\r\n"
+        "if errorlevel 1 (\r\n"
+        "  echo [ERROR] Administrator privileges are required!\r\n"
+        '  echo Please close this window, right-click the file -^> "Run as administrator".\r\n'
         "  pause\r\n"
         "  exit /b 1\r\n"
         ")\r\n"
-        "echo Dang dung service/tien trinh OGKAgent cu (neu co)...\r\n"
+    )
+    setup_bat = (
+        "@echo off\r\n"
+        f"{admin_guard_bat}"
+        'set "SRC_DIR=%~dp0"\r\n'
+        'if "%SRC_DIR:~-1%"=="\\" set "SRC_DIR=%SRC_DIR:~0,-1%"\r\n'
+        'set "INSTALL_DIR=%ProgramFiles%\\OpenGuardKids"\r\n'
+        'cd /d "%SRC_DIR%"\r\n'
+        'if not exist "OGKAgent.exe" (\r\n'
+        "  echo OGKAgent.exe was not found in the extracted folder.\r\n"
+        "  pause\r\n"
+        "  exit /b 1\r\n"
+        ")\r\n"
+        "echo ============================================================\r\n"
+        "echo   OpenGuard Kids - Setup Wizard\r\n"
+        "echo ============================================================\r\n"
+        "echo [1/6] [##--------] 15%% - Stopping existing service/process (if any)...\r\n"
         "taskkill /F /IM OGKAgentTray.exe >nul 2>&1\r\n"
         "sc stop OGKAgent >nul 2>&1\r\n"
+        'if exist "%INSTALL_DIR%\\OGKAgent.exe" (\r\n'
+        '  "%INSTALL_DIR%\\OGKAgent.exe" --uninstall >nul 2>&1\r\n'
+        ")\r\n"
         "OGKAgent.exe --uninstall >nul 2>&1\r\n"
         "taskkill /F /IM OGKAgent.exe >nul 2>&1\r\n"
         "timeout /t 1 /nobreak >nul\r\n"
-        'set /p CODE="Nhap ma ghep doi 8 ky tu tu Web Dashboard: "\r\n'
+        'echo [2/6] [####------] 35%% - Copying installer files to "%INSTALL_DIR%"...\r\n'
+        'if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"\r\n'
+        'if not exist "%INSTALL_DIR%\\certs" mkdir "%INSTALL_DIR%\\certs"\r\n'
+        'copy /Y "%SRC_DIR%\\OGKAgent.exe" "%INSTALL_DIR%\\OGKAgent.exe" >nul\r\n'
+        "if errorlevel 1 (\r\n"
+        '  echo Failed to copy OGKAgent.exe to "%INSTALL_DIR%".\r\n'
+        "  pause\r\n"
+        "  exit /b 1\r\n"
+        ")\r\n"
+        'if exist "%SRC_DIR%\\OGKAgentTray.exe" (\r\n'
+        '  copy /Y "%SRC_DIR%\\OGKAgentTray.exe" "%INSTALL_DIR%\\OGKAgentTray.exe" >nul\r\n'
+        ")\r\n"
+        'copy /Y "%SRC_DIR%\\agent_bootstrap.json" "%INSTALL_DIR%\\agent_bootstrap.json" >nul\r\n'
+        'copy /Y "%SRC_DIR%\\run_hidden.vbs" "%INSTALL_DIR%\\run_hidden.vbs" >nul\r\n'
+        'copy /Y "%SRC_DIR%\\start_hidden.bat" "%INSTALL_DIR%\\start_hidden.bat" >nul\r\n'
+        'copy /Y "%SRC_DIR%\\uninstall.bat" "%INSTALL_DIR%\\uninstall.bat" >nul\r\n'
+        'if exist "%SRC_DIR%\\certs\\*" (\r\n'
+        '  copy /Y "%SRC_DIR%\\certs\\*" "%INSTALL_DIR%\\certs\\" >nul\r\n'
+        ")\r\n"
+        'cd /d "%INSTALL_DIR%"\r\n'
+        "echo [3/6] [#####-----] 50%% - Pairing device with Server...\r\n"
+        'set /p CODE="Enter 8-character pairing code from Web Dashboard: "\r\n'
         f"OGKAgent.exe --enroll --code %CODE% --host {target_host} --port {target_port}\r\n"
         "if errorlevel 1 (\r\n"
-        "  echo Ghep doi that bai! Kiem tra lai ma hoac ket noi Server.\r\n"
+        "  echo Pairing failed! Please verify the code and server connection.\r\n"
         "  pause\r\n"
         "  exit /b 1\r\n"
         ")\r\n"
-        "echo Ghep doi thanh cong! Dang siet quyen thu muc va cai Windows Service...\r\n"
+        "echo [4/6] [#######---] 70%% - Hardening folder permissions (ACL)...\r\n"
         "OGKAgent.exe --setup-acl\r\n"
+        "echo [5/6] [########--] 85%% - Installing Windows Service OGKAgent...\r\n"
         "OGKAgent.exe --install\r\n"
         "if errorlevel 1 (\r\n"
-        "  echo Cai dat Windows Service that bai! Hay chay setup.bat bang Run as administrator.\r\n"
+        "  echo Windows Service installation failed! Run setup.bat as Administrator.\r\n"
         "  pause\r\n"
         "  exit /b 1\r\n"
         ")\r\n"
-        'set "BASE_DIR=%~dp0"\r\n'
-        'if "%BASE_DIR:~-1%"=="\\" set "BASE_DIR=%BASE_DIR:~0,-1%"\r\n'
+        "echo [6/6] [##########] 100%% - Configuring Windows startup and Tray UI...\r\n"
         'schtasks /Delete /TN "OpenGuardKids_Runtime" /F >nul 2>&1\r\n'
-        'if exist "OGKAgentTray.exe" (\r\n'
+        'if exist "%INSTALL_DIR%\\OGKAgentTray.exe" (\r\n'
         '  reg add "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" '
-        '/v OpenGuardKidsTray /t REG_SZ /d "\\"%BASE_DIR%\\OGKAgentTray.exe\\"" /f >nul 2>&1\r\n'
+        '/v OpenGuardKidsTray /t REG_SZ /d "\\"%INSTALL_DIR%\\OGKAgentTray.exe\\"" /f >nul 2>&1\r\n'
         '  schtasks /Create /TN "OpenGuardKids_Tray" '
-        '/TR "\\"%BASE_DIR%\\OGKAgentTray.exe\\"" /SC ONLOGON /F >nul 2>&1\r\n'
-        '  start "" "%~dp0OGKAgentTray.exe"\r\n'
+        '/TR "\\"%INSTALL_DIR%\\OGKAgentTray.exe\\"" /SC ONLOGON /F >nul 2>&1\r\n'
+        '  start "" "%INSTALL_DIR%\\OGKAgentTray.exe"\r\n'
         ") else (\r\n"
         '  schtasks /Create /TN "OpenGuardKids_Tray" '
-        '/TR "wscript.exe \\"%BASE_DIR%\\run_hidden.vbs\\" --tray" /SC ONLOGON /F >nul 2>&1\r\n'
-        '  wscript.exe "%~dp0run_hidden.vbs" --tray\r\n'
+        '/TR "wscript.exe \\"%INSTALL_DIR%\\run_hidden.vbs\\" --tray" /SC ONLOGON /F >nul 2>&1\r\n'
+        '  wscript.exe "%INSTALL_DIR%\\run_hidden.vbs" --tray\r\n'
         ")\r\n"
-        "echo Da cai Windows Service OGKAgent "
-        "(bat lai toi da 3 lan, moi lan 10s) va Tray UI!\r\n"
-        "echo Kiem tra icon khien xanh OpenGuard Kids o goc duoi ben phai man hinh.\r\n"
+        'echo Installed into "%INSTALL_DIR%" and started Windows Service + Tray UI!\r\n'
+        "echo You can now delete this .zip file and downloaded folder.\r\n"
         "pause\r\n"
     )
     run_hidden_vbs = (
@@ -314,38 +441,56 @@ def download_agent_bundle(
     )
     start_hidden_bat = (
         "@echo off\r\n"
-        'cd /d "%~dp0"\r\n'
+        f"{admin_guard_bat}"
+        'set "WORK_DIR=%~dp0"\r\n'
+        'if exist "%ProgramFiles%\\OpenGuardKids\\OGKAgent.exe" (\r\n'
+        '  set "WORK_DIR=%ProgramFiles%\\OpenGuardKids"\r\n'
+        ")\r\n"
+        'cd /d "%WORK_DIR%"\r\n'
         "sc start OGKAgent >nul 2>&1\r\n"
         "timeout /t 2 /nobreak >nul\r\n"
         "taskkill /F /IM OGKAgentTray.exe >nul 2>&1\r\n"
         'if exist "OGKAgentTray.exe" (\r\n'
-        '  start "" "%~dp0OGKAgentTray.exe"\r\n'
+        '  start "" "%WORK_DIR%\\OGKAgentTray.exe"\r\n'
         ") else (\r\n"
-        '  wscript.exe "%~dp0run_hidden.vbs" --tray\r\n'
+        '  wscript.exe "%WORK_DIR%\\run_hidden.vbs" --tray\r\n'
         ")\r\n"
     )
     uninstall_bat = (
         "@echo off\r\n"
-        'cd /d "%~dp0"\r\n'
+        f"{admin_guard_bat}"
+        'set "WORK_DIR=%~dp0"\r\n'
+        'if exist "%ProgramFiles%\\OpenGuardKids\\OGKAgent.exe" (\r\n'
+        '  set "WORK_DIR=%ProgramFiles%\\OpenGuardKids"\r\n'
+        ")\r\n"
+        'cd /d "%WORK_DIR%"\r\n'
+        "echo ============================================================\r\n"
+        "echo   OpenGuard Kids - Uninstall\r\n"
+        "echo ============================================================\r\n"
+        "echo [1/4] [###-------] 25%% - Stopping Tray UI (OGKAgentTray)...\r\n"
         "taskkill /F /IM OGKAgentTray.exe >nul 2>&1\r\n"
+        "echo [2/4] [#####-----] 50%% - Removing Windows Service OGKAgent...\r\n"
+        "sc stop OGKAgent >nul 2>&1\r\n"
         "OGKAgent.exe --uninstall\r\n"
+        "taskkill /F /IM OGKAgent.exe >nul 2>&1\r\n"
+        "echo [3/4] [########--] 75%% - Removing Windows startup entries (Registry/Task)...\r\n"
         'reg delete "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" '
         "/v OpenGuardKidsTray /f >nul 2>&1\r\n"
         'schtasks /Delete /TN "OpenGuardKids_Tray" /F >nul 2>&1\r\n'
         'schtasks /Delete /TN "OpenGuardKids_Runtime" /F >nul 2>&1\r\n'
-        "echo Da go bo Windows Service OGKAgent va Tray UI.\r\n"
+        "echo [4/4] [##########] 100%% - Uninstalled Windows Service OGKAgent and Tray UI!\r\n"
         "pause\r\n"
     )
     readme_txt = (
-        "OpenGuard Kids - Bo cai dat Windows Service + Tray UI (khong can cai Python)\n"
-        f"Server dich: https://{target_host}:{target_port}\n\n"
-        "1. Giai nen toan bo file zip nay vao mot thu muc (vd C:\\OpenGuardKids).\n"
-        "2. Chuot phai setup.bat -> Run as administrator.\n"
-        "3. Nhap ma ghep doi 8 ky tu lay tu Web Dashboard.\n"
-        "   He thong se ghep doi, siet quyen ACL, cai Windows Service OGKAgent "
-        "(bat lai toi da 3 lan, moi lan 10s)\n"
-        "   va bat icon Tray UI!\n"
-        "4. Muon go bo service, chay uninstall.bat (Run as administrator).\n"
+        "OpenGuard Kids - Windows Service + Tray UI Installer (no Python required)\n"
+        f"Target Server: https://{target_host}:{target_port}\n\n"
+        "1. Extract all files from this ZIP into a temporary folder.\n"
+        "2. Right-click setup.bat -> Run as administrator.\n"
+        "3. Enter the 8-character pairing code from the Web Dashboard.\n"
+        "   The installer copies files to C:\\Program Files\\OpenGuardKids, pairs the device,\n"
+        "   hardens folder ACLs, installs Windows Service OGKAgent, and launches Tray UI.\n"
+        "4. After setup completes, you can delete the downloaded ZIP and extracted folder.\n"
+        "5. To uninstall, run uninstall.bat (Run as administrator).\n"
     )
 
     buf = io.BytesIO()

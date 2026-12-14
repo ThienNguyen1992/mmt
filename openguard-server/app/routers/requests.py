@@ -1,4 +1,4 @@
-"""NT3 ChildRequest management and parent approval/rejection workflow (/requests)."""
+"""Router quản lý và phê duyệt/từ chối yêu cầu xin mở khóa từ trẻ (/requests, NT3)."""
 
 from __future__ import annotations
 
@@ -32,6 +32,13 @@ def list_requests_json(
     db: Session = Depends(get_db),
     parent: Parent | None = Depends(get_optional_parent),
 ):
+    """Trả về danh sách tối đa 100 yêu cầu gần nhất của các trẻ thuộc tài khoản phụ huynh.
+
+    Ví dụ Input:
+        parent=Parent(id="p-1")
+    Ví dụ Output:
+        {"items": [{"id": "req-1", "request_type": "extra_time", "status": "pending", ...}]}
+    """
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập phụ huynh")
     rows = (
@@ -67,6 +74,13 @@ async def respond_child_request(
     db: Session = Depends(get_db),
     parent: Parent | None = Depends(get_optional_parent),
 ):
+    """Xử lý quyết định duyệt/từ chối yêu cầu của trẻ, cập nhật policy/lệnh và ghi log.
+
+    Ví dụ Input:
+        request_id="req-1", body={"action": "approve", "parent_note": "Đồng ý"}
+    Ví dụ Output:
+        {"request_id": "req-1", "status": "approved", "delivered": True, "policy_id": None}
+    """
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập phụ huynh")
 
@@ -114,7 +128,7 @@ async def respond_child_request(
             cmd = {
                 "type": "add_minutes",
                 "minutes": mins,
-                "message": f"Phụ huynh đã đồng ý cộng thêm {mins} phút cho em!",
+                "message": f"Parent approved {mins} extra minutes for you!",
                 "issued_at": now.isoformat(),
             }
             delivered = await manager.enqueue_or_send_command(child_req.device_id, cmd)
@@ -156,17 +170,23 @@ async def respond_child_request(
                 child_req.device_id,
                 {
                     "type": "policy_updated",
-                    "message": f"Phụ huynh đã gỡ chặn trang '{domain}'!",
+                    "message": f"Parent unblocked '{domain}'!",
                     "issued_at": now.isoformat(),
                 },
             )
     else:
+        if child_req.request_type == "extra_time":
+            mins = child_req.requested_minutes or 15
+            reject_msg = f"Parent declined your request for {mins} extra minutes."
+        else:
+            clean_subj = str(child_req.subject or "").removeprefix("wrong_block:")
+            reject_msg = f"Parent declined your request for '{clean_subj}'."
         delivered = await manager.enqueue_or_send_command(
             child_req.device_id,
             {
                 "type": "request_rejected",
                 "subject": child_req.subject,
-                "message": f"Phụ huynh chưa đồng ý yêu cầu '{child_req.subject}'.",
+                "message": reject_msg,
                 "issued_at": now.isoformat(),
             },
         )

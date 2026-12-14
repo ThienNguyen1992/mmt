@@ -1,4 +1,4 @@
-"""Loader for the 6-category domain classification table and age presets."""
+"""Trình nạp bảng phân loại tên miền 6 nhóm và các cấu hình lọc mặc định theo độ tuổi."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from pathlib import Path
 
 from agent.core.dns_proxy.domain_matcher import normalize_domain
 
+# Danh sách 6 nhóm phân loại tên miền bắt buộc phải có khi đọc bảng phân loại.
 REQUIRED_CATEGORIES = (
     "education",
     "entertainment",
@@ -17,11 +18,13 @@ REQUIRED_CATEGORIES = (
     "uncategorized",
 )
 
+# Nhóm tên miền bị chặn mặc định theo từng độ tuổi (age_preset) khi không cấu hình riêng.
 DEFAULT_PRESET_BLOCKED: dict[str, set[str]] = {
     "6-11": {"social_media", "inappropriate"},
     "12-15": {"inappropriate"},
 }
 
+# Các tên miền khởi tạo DNS-over-HTTPS (DoH) phổ biến cần nhận diện để chống vượt rào DNS.
 DOH_BOOTSTRAP_DOMAINS: tuple[str, ...] = (
     "dns.google",
     "cloudflare-dns.com",
@@ -32,7 +35,11 @@ DOH_BOOTSTRAP_DOMAINS: tuple[str, ...] = (
 
 
 def resolve_default_categories_csv() -> Path:
-    """Locate ``domain_categories.csv`` in workspace monorepo or packaged data dir."""
+    """Tìm đường dẫn tới tệp ``domain_categories.csv`` trong monorepo hoặc thư mục đóng gói.
+
+    Ví dụ Input: Không có tham số.
+    Ví dụ Output: Path(".../data/domain_categories.csv")
+    """
     here = Path(__file__).resolve()
     candidates = []
     meipass = getattr(sys, "_MEIPASS", None)
@@ -54,6 +61,11 @@ def resolve_default_categories_csv() -> Path:
 def load_category_map(
     csv_path: Path | str | None = None, include_doh: bool = False
 ) -> dict[str, str]:
+    """Đọc tệp CSV phân loại tên miền thành từ điển ``{domain: category}``.
+
+    Ví dụ Input: csv_path="data/domain_categories.csv", include_doh=True
+    Ví dụ Output: {"facebook.com": "social_media", "dns.google": "doh"}
+    """
     path = Path(csv_path) if csv_path is not None else resolve_default_categories_csv()
     category_map: dict[str, str] = {}
     with path.open("r", encoding="utf-8", newline="") as f:
@@ -71,6 +83,11 @@ def load_category_map(
 
 
 def get_blocked_categories_for_policy(domain_rules: dict | None) -> set[str]:
+    """Lấy tập hợp các nhóm nội dung bị chặn từ chính sách ``domain_rules`` hoặc preset tuổi.
+
+    Ví dụ Input: domain_rules={"age_preset": "6-11"}
+    Ví dụ Output: {"social_media", "inappropriate"}
+    """
     rules = domain_rules or {}
     explicit = rules.get("blocked_categories")
     if explicit is not None:

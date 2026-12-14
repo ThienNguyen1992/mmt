@@ -147,6 +147,11 @@ def test_agent_runtime_starts_and_stops_dns_proxy_worker(
         "restore_dns",
         lambda iface, servers: restore_calls.append((iface, list(servers))),
     )
+    # Không chạm cache DNS / Registry thật của máy chạy test
+    monkeypatch.setattr(worker_mod, "flush_os_dns_cache", lambda: True)
+    from agent.core.firewall import dns_lockdown
+
+    monkeypatch.setattr(dns_lockdown, "configure_browser_doh_policies", lambda disabled: {})
     monkeypatch.setattr(cfg, "CONFIG_PATH", str(isolated_env.parent / "config.json"))
 
     orig_init = DNSProxyWorker.__init__

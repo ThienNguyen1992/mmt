@@ -131,3 +131,44 @@ def test_nt6_emergency_domains_resolve_even_when_locked_or_fail_closed(
 
     assert "tongdai111.vn" in bridge.allowed_queries
     assert "youtube.com" in bridge.blocked_queries
+
+
+def test_udp_server_survives_closed_client_connreset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Đóng socket client trước khi server trả lời không làm sập DNSProxyServer."""
+    import time
+
+    monkeypatch.setattr(cfg, "DATA_DIR", str(tmp_path))
+    local_store.init_schema()
+    notifier.pop_pending_notifications()
+
+    bridge = _BridgeStub(
+        locked=False,
+        policy={"domain_rules": {"custom_blocked_domains": ["dotabuff.com"]}},
+    )
+    server = DNSProxyServer(
+        host="127.0.0.1",
+        port=0,
+        resolver=_StubUpstream(),
+        policy_bridge=bridge,
+    )
+    server.start()
+    try:
+        assert server.bound_port is not None
+        # Client 1 gửi query rồi đóng socket ngay (gây ICMP Port Unreachable / WinError 10054)
+        cli1 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        cli1.sendto(build_query("google.com", txn_id=0x1111), ("127.0.0.1", server.bound_port))
+        cli1.close()
+        time.sleep(0.05)
+
+        # Client 2 gửi tiếp truy vấn chặn dotabuff.com phải vẫn nhận NXDOMAIN
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as cli2:
+            cli2.settimeout(2.0)
+            cli2.sendto(
+                build_query("dotabuff.com", txn_id=0x2222), ("127.0.0.1", server.bound_port)
+            )
+            raw_resp, _ = cli2.recvfrom(4096)
+            assert parse_full_message(raw_resp).rcode == RCODE_NXDOMAIN
+    finally:
+        server.stop()

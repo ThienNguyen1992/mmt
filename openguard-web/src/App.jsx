@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, setStoredCsrf } from "./api/client";
+import { useI18n } from "./i18n.jsx";
+import AdminPage from "./pages/AdminPage";
 import AuditPage from "./pages/AuditPage";
 import LoginPage from "./pages/LoginPage";
 import OverviewPage from "./pages/OverviewPage";
@@ -12,28 +14,32 @@ import {
   IconInbox,
   IconLogout,
   IconShield,
+  IconUsers,
 } from "./icons";
+
+// Cảnh báo an ninh (khác cảnh báo mất kết nối): có nội dung dịch sẵn theo alert_type
+const SECURITY_ALERT_TYPES = new Set(["child_account_is_admin"]);
 
 const PAGE_META = {
   overview: {
-    title: "Tổng quan gia đình",
-    sub: "Giám sát thiết bị, thời gian sử dụng và yêu cầu của trẻ.",
+    title: "Family Overview",
+    sub: "Monitor devices, screen time, and child requests.",
   },
   policy: {
-    title: "Luật & Lịch",
-    sub: "Hạn mức, lịch tuần và bộ lọc tên miền cho thiết bị.",
+    title: "Rules & Schedule",
+    sub: "Daily limits, weekly schedule, and content filters for this device.",
   },
   reports: {
-    title: "Báo cáo sử dụng",
-    sub: "Dữ liệu chi tiết về ứng dụng, tên miền và lượt chặn.",
+    title: "Usage Reports",
+    sub: "Detailed breakdown of apps, domains, and blocked events.",
   },
   requests: {
-    title: "Yêu cầu từ trẻ",
-    sub: "Duyệt xin thêm giờ hoặc báo chặn nhầm (NT3).",
+    title: "Child Requests",
+    sub: "Review extra time or wrongly blocked site requests.",
   },
   audit: {
     title: "Audit Log",
-    sub: "Nhật ký thao tác chỉ đọc — minh bạch theo NT5.",
+    sub: "Read-only activity log for full transparency.",
   },
 };
 
@@ -48,12 +54,32 @@ function initialsOf(value) {
 }
 
 export default function App() {
+  const { t } = useI18n();
   const [user, setUser] = useState(null);
   const [booting, setBooting] = useState(true);
   const [tab, setTab] = useState("overview");
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
   const [selectedChild, setSelectedChild] = useState({ id: "", name: "" });
   const [alerts, setAlerts] = useState([]);
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  const showToast = useCallback((type, message) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToast({ type, message });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     async function checkSession() {
@@ -70,7 +96,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!user) {
+    if (!user || user.role === "admin") {
       setAlerts([]);
       return;
     }
@@ -118,7 +144,7 @@ export default function App() {
       <div className="boot-screen">
         <div className="boot-card">
           <span className="boot-spinner" />
-          Đang kiểm tra phiên đăng nhập...
+          {t("checkingSession")}
         </div>
       </div>
     );
@@ -136,13 +162,29 @@ export default function App() {
     );
   }
 
-  const isParent = user.role !== "child-view";
+  const isAdmin = user.role === "admin";
+  const isParent = user.role === "parent";
   const activeNav = tab === "policy" || tab === "reports" ? "overview" : tab;
-  const meta = PAGE_META[tab] || PAGE_META.overview;
-  const title =
-    tab === "reports" && selectedChild.name
-      ? `Báo cáo · ${selectedChild.name}`
-      : meta.title;
+  const pageTitleMap = {
+    overview: t("pageOverviewTitle"),
+    policy: t("pagePolicyTitle"),
+    reports: t("pageReportsTitle"),
+    requests: t("pageRequestsTitle"),
+    audit: t("pageAuditTitle"),
+  };
+  const pageSubMap = {
+    overview: t("pageOverviewSub"),
+    policy: t("pagePolicySub"),
+    reports: t("pageReportsSub"),
+    requests: t("pageRequestsSub"),
+    audit: t("pageAuditSub"),
+  };
+  const title = isAdmin
+    ? t("pageAdminTitle")
+    : tab === "reports" && selectedChild.name
+      ? t("pageReportsChildTitle", { name: selectedChild.name })
+      : pageTitleMap[tab] || pageTitleMap.overview;
+  const sub = isAdmin ? t("pageAdminSub") : pageSubMap[tab] || pageSubMap.overview;
 
   return (
     <div className="app-shell">
@@ -155,35 +197,46 @@ export default function App() {
             <span className="brand-name">
               OpenGuard <em>Kids</em>
             </span>
-            <span className="brand-sub">Parent Console</span>
+            <span className="brand-sub">
+              {isAdmin ? t("adminConsole") : t("parentConsole")}
+            </span>
           </span>
         </div>
 
         <nav className="side-nav">
-          <p className="nav-group-label">Bảng điều khiển</p>
-          <button
-            className={`nav-item ${activeNav === "overview" ? "active" : ""}`}
-            onClick={() => setTab("overview")}
-          >
-            <IconGrid />
-            <span>Tổng quan</span>
-          </button>
-          {isParent && (
-            <button
-              className={`nav-item ${activeNav === "requests" ? "active" : ""}`}
-              onClick={() => setTab("requests")}
-            >
-              <IconInbox />
-              <span>Yêu cầu NT3</span>
+          <p className="nav-group-label">{t("console")}</p>
+          {isAdmin ? (
+            <button className="nav-item active" type="button">
+              <IconUsers />
+              <span>{t("navAdmin")}</span>
             </button>
+          ) : (
+            <>
+              <button
+                className={`nav-item ${activeNav === "overview" ? "active" : ""}`}
+                onClick={() => setTab("overview")}
+              >
+                <IconGrid />
+                <span>{t("overview")}</span>
+              </button>
+              {isParent && (
+                <button
+                  className={`nav-item ${activeNav === "requests" ? "active" : ""}`}
+                  onClick={() => setTab("requests")}
+                >
+                  <IconInbox />
+                  <span>{t("requests")}</span>
+                </button>
+              )}
+              <button
+                className={`nav-item ${activeNav === "audit" ? "active" : ""}`}
+                onClick={() => setTab("audit")}
+              >
+                <IconActivity />
+                <span>{t("auditLog")}</span>
+              </button>
+            </>
           )}
-          <button
-            className={`nav-item ${activeNav === "audit" ? "active" : ""}`}
-            onClick={() => setTab("audit")}
-          >
-            <IconActivity />
-            <span>Audit Log</span>
-          </button>
         </nav>
 
         <div className="side-foot">
@@ -199,11 +252,11 @@ export default function App() {
           <button
             className="btn btn-ghost btn-sm"
             onClick={handleLogout}
-            title="Đăng xuất"
-            aria-label="Đăng xuất"
+            title={t("signOut")}
+            aria-label={t("signOut")}
           >
             <IconLogout size={15} />
-            <span className="btn-label">Đăng xuất</span>
+            <span className="btn-label">{t("signOut")}</span>
           </button>
         </div>
       </aside>
@@ -213,14 +266,20 @@ export default function App() {
           <div className="topbar-title">
             <p className="crumb">
               OpenGuard <span>/</span>{" "}
-              {activeNav === "overview" ? "Dashboard" : meta.title}
+              {isAdmin
+                ? t("navAdmin")
+                : activeNav === "overview"
+                  ? t("dashboard")
+                  : pageTitleMap[tab] || pageTitleMap.overview}
             </p>
             <h1 className="page-title">{title}</h1>
-            <p className="page-sub">{meta.sub}</p>
+            <p className="page-sub">{sub}</p>
           </div>
           <div className="topbar-right">
-            <span className={`chip ${isParent ? "chip-accent" : "chip-violet"}`}>
-              {isParent ? "Phụ huynh" : "Chế độ trẻ"}
+            <span
+              className={`chip ${isAdmin ? "chip-amber" : isParent ? "chip-accent" : "chip-violet"}`}
+            >
+              {isAdmin ? t("roleAdmin") : isParent ? t("roleParent") : t("roleChildView")}
             </span>
             <span className="avatar avatar-sm" aria-hidden="true">
               {initialsOf(user.email)}
@@ -235,29 +294,38 @@ export default function App() {
                 <div className="alert alert-error disconnect-alert-card" key={a.id}>
                   <div className="disconnect-alert-body">
                     <div className="disconnect-alert-head">
-                      <span className="badge badge-deny">CẢNH BÁO NGẮT KẾT NỐI</span>
+                      <span className="badge badge-deny">
+                        {SECURITY_ALERT_TYPES.has(a.alert_type)
+                          ? t("securityAlert")
+                          : t("disconnectAlert")}
+                      </span>
                       <strong>
                         {a.child_name} · {a.device_name}
                       </strong>
                       <span className="muted-xs">
-                        {new Date(a.created_at).toLocaleString("vi-VN")}
+                        {new Date(a.created_at).toLocaleString("en-US")}
                       </span>
                     </div>
-                    <p className="disconnect-alert-msg">{a.message}</p>
+                    <p className="disconnect-alert-msg">
+                      {SECURITY_ALERT_TYPES.has(a.alert_type)
+                        ? t(`alertMsg_${a.alert_type}`, { device: a.device_name })
+                        : a.message}
+                    </p>
                   </div>
                   {isParent && (
                     <button
                       className="btn btn-secondary btn-sm"
                       onClick={() => handleAckAlert(a.id)}
                     >
-                      Đã xem
+                      {t("dismiss")}
                     </button>
                   )}
                 </div>
               ))}
             </section>
           )}
-          {tab === "overview" && (
+          {isAdmin && <AdminPage />}
+          {!isAdmin && tab === "overview" && (
             <OverviewPage
               user={user}
               onAlertsSync={setAlerts}
@@ -269,20 +337,26 @@ export default function App() {
                 setSelectedChild({ id, name });
                 setTab("reports");
               }}
-              onEnterChildView={async () => {
+              onEnterChildView={async (res, child) => {
                 const me = await api.me();
                 setUser(me);
-                setTab("overview");
+                if (child) {
+                  setSelectedChild({ id: child.id, name: child.name });
+                  setTab("reports");
+                } else {
+                  setTab("overview");
+                }
               }}
             />
           )}
-          {tab === "policy" && (
+          {!isAdmin && tab === "policy" && (
             <PolicyEditorPage
               deviceId={selectedDeviceId}
               onBack={() => setTab("overview")}
+              onNotify={showToast}
             />
           )}
-          {tab === "reports" && (
+          {!isAdmin && tab === "reports" && (
             <ReportsPage
               childId={selectedChild.id}
               childName={selectedChild.name}
@@ -290,10 +364,26 @@ export default function App() {
               onBack={() => setTab("overview")}
             />
           )}
-          {tab === "requests" && <RequestsPage />}
-          {tab === "audit" && <AuditPage childId={user.child_id || ""} />}
+          {!isAdmin && tab === "requests" && <RequestsPage />}
+          {!isAdmin && tab === "audit" && <AuditPage childId={user.child_id || ""} />}
         </main>
       </div>
+      {toast && (
+        <div className="toast-stack" role="status" aria-live="polite">
+          <div className={`toast toast-${toast.type}`}>
+            <span className="toast-dot" aria-hidden="true" />
+            <span className="toast-msg">{toast.message}</span>
+            <button
+              type="button"
+              className="toast-close"
+              onClick={() => setToast(null)}
+              aria-label="Close notification"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

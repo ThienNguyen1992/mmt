@@ -65,15 +65,14 @@ def test_tray_watchdog_halts_enforcement_after_grace_and_timeout(
 
 def test_tray_menu_has_no_quit_button_and_valid_icon() -> None:
     labels = get_tray_menu_labels()
-    assert "Xem trạng thái hôm nay" in labels
-    assert "Hôm nay em đã dùng gì" in labels
-    assert "Xin thêm giờ" in labels
-    assert "Con nghĩ trang này bị chặn nhầm" in labels
+    assert labels[0] == "Hôm nay em đã dùng gì?"  # tên màn hình theo đề bài
+    assert "Xin thêm 15 phút" in labels
+    assert "Báo trang bị chặn nhầm" in labels
     assert "Kiểm tra kết nối mạng" in labels
     for forbidden in ("Thoát", "Exit", "Quit", "Tắt"):
         assert all(forbidden.lower() not in lbl.lower() for lbl in labels)
 
-    assert "đồng hành bảo vệ" in STARTUP_NOTIFY_MESSAGE
+    assert "đang bảo vệ" in STARTUP_NOTIFY_MESSAGE
     img = build_tray_icon_image()
     assert img.size == (64, 64)
 
@@ -138,8 +137,8 @@ def test_notification_poller_formats_nt4_parent_rule_popup() -> None:
     )
     items = poller.poll_once()
     assert len(items) == 1
-    assert "roblox.exe" in received[0][0]
-    assert "Phụ huynh" in received[0][1]
+    assert "Roblox" in received[0][0]
+    assert "bố mẹ" in received[0][1].lower()
 
 
 def test_tray_visual_states_icons_and_diagnostics_formatting() -> None:
@@ -155,7 +154,7 @@ def test_tray_visual_states_icons_and_diagnostics_formatting() -> None:
     assert derive_tray_visual_state({"online": True, "quota_remaining_min": 5})[0] == "warning"
     st, tip = derive_tray_visual_state({"online": True, "quota_remaining_min": 45})
     assert st == "healthy"
-    assert "45 phút" in tip
+    assert "Còn 45 phút" in tip
 
     headline, rows = format_diagnostics_summary(
         {
@@ -174,4 +173,3 @@ def test_tray_visual_states_icons_and_diagnostics_formatting() -> None:
     assert "ổn định" in headline
     assert len(rows) == 3
     assert all(ok for _, ok, _ in rows)
-

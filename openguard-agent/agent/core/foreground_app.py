@@ -1,4 +1,4 @@
-"""Foreground process inspection and mapping to policy app groups."""
+"""Kiểm tra ứng dụng đang chạy ở cửa sổ tiền cảnh (foreground) và ánh xạ sang nhóm ứng dụng."""
 
 from __future__ import annotations
 
@@ -7,9 +7,66 @@ import sys
 import time
 from typing import Any, Callable
 
+# Tiến trình "khung" chứa cửa sổ của app Store/UWP (Solitaire, Calculator, Xbox...).
+# GetForegroundWindow trả về khung này thay vì app thật bên trong.
+UWP_FRAME_HOSTS = frozenset({"applicationframehost.exe"})
+
+
+def resolve_uwp_child_pid(
+    hwnd: int,
+    host_pid: int,
+    enum_children: Callable[[int], list[int]],
+    get_pid: Callable[[int], int],
+) -> int | None:
+    """Tìm PID của app UWP thật nằm trong khung ApplicationFrameHost.
+
+    Cửa sổ con (CoreWindow) thuộc tiến trình app thật nên có PID khác PID của khung.
+
+    Ví dụ Input: hwnd=0x1234, host_pid=900 (khung), con có PID 4321 (Solitaire.exe)
+    Ví dụ Output: 4321 (hoặc None nếu app đang bị treo/thu nhỏ, không có cửa sổ con)
+    """
+    try:
+        children = enum_children(hwnd)
+    except Exception:
+        return None
+    for child in children:
+        try:
+            pid = int(get_pid(child))
+        except Exception:
+            continue
+        if pid > 0 and pid != host_pid:
+            return pid
+    return None
+
+
+def match_core_window_by_title(
+    title: str, host_pid: int, core_windows: list[tuple[str, int]]
+) -> int | None:
+    """Dự phòng: tìm CoreWindow cấp ngoài cùng cùng tiêu đề với khung UWP.
+
+    Khi app UWP bị tạm dừng/tách khỏi khung, CoreWindow không còn là cửa sổ con nhưng
+    vẫn giữ nguyên tiêu đề.
+
+    Ví dụ Input: title="Solitaire", host_pid=900,
+        core_windows=[("Solitaire", 4321), ("Window", 77)]
+    Ví dụ Output: 4321
+    """
+    if not title:
+        return None
+    for win_title, pid in core_windows:
+        if win_title == title and pid > 0 and pid != host_pid:
+            return pid
+    return None
+
 
 def get_foreground_process_name() -> str | None:
-    """Return lowercase executable name of the foreground window (e.g. 'chrome.exe')."""
+    """Trả về tên tệp thực thi viết thường của cửa sổ foreground hiện tại trên Windows.
+
+    Với app Store/UWP, trả về tên app thật (vd "solitaire.exe") thay vì
+    "applicationframehost.exe".
+
+    Ví dụ Output: "chrome.exe" (hoặc None nếu không ở phiên Windows tương tác)
+    """
     if sys.platform != "win32":
         return None
     try:
@@ -23,13 +80,60 @@ def get_foreground_process_name() -> str | None:
         _, pid = win32process.GetWindowThreadProcessId(hwnd)
         if not pid or pid <= 0:
             return None
-        proc = psutil.Process(pid)
-        return proc.name().lower()
+        name = psutil.Process(pid).name().lower()
+        if name in UWP_FRAME_HOSTS:
+
+            def _enum_children(parent: int) -> list[int]:
+                found: list[int] = []
+                win32gui.EnumChildWindows(parent, lambda h, acc: acc.append(h) or True, found)
+                return found
+
+            child_pid = resolve_uwp_child_pid(
+                hwnd,
+                pid,
+                _enum_children,
+                lambda h: win32process.GetWindowThreadProcessId(h)[1],
+            )
+            if not child_pid:
+
+                def _core_windows() -> list[tuple[str, int]]:
+                    found: list[tuple[str, int]] = []
+
+                    def _cb(h: int, acc: list[tuple[str, int]]) -> bool:
+                        if win32gui.GetClassName(h) == "Windows.UI.Core.CoreWindow":
+                            acc.append(
+                                (
+                                    win32gui.GetWindowText(h),
+                                    win32process.GetWindowThreadProcessId(h)[1],
+                                )
+                            )
+                        return True
+
+                    win32gui.EnumWindows(_cb, found)
+                    return found
+
+                try:
+                    child_pid = match_core_window_by_title(
+                        win32gui.GetWindowText(hwnd), pid, _core_windows()
+                    )
+                except Exception:
+                    child_pid = None
+            if child_pid:
+                try:
+                    name = psutil.Process(child_pid).name().lower()
+                except Exception:
+                    pass
+        return name
     except Exception:
         return None
 
 
 def _extract_content(policy_or_enforcer: dict[str, Any] | Any) -> dict[str, Any]:
+    """Trích xuất dictionary nội dung policy từ dict thô hoặc đối tượng PolicyEnforcer.
+
+    Ví dụ Input: policy_or_enforcer={"policy": {"app_rules": {"rules": []}}}
+    Ví dụ Output: {"app_rules": {"rules": []}}
+    """
     if isinstance(policy_or_enforcer, dict):
         if isinstance(policy_or_enforcer.get("policy"), dict):
             return policy_or_enforcer["policy"]
@@ -44,7 +148,12 @@ def get_foreground_app_group(
     policy_or_enforcer: dict[str, Any] | Any,
     override_process_name: str | None = None,
 ) -> tuple[str | None, str | None]:
-    """Return ``(process_name, group)`` for the current foreground app."""
+    """Trả về cặp `(process_name, group)` cho ứng dụng đang mở ở cửa sổ tiền cảnh.
+
+    Ví dụ Input: policy_or_enforcer={"app_rules": {"rules": [{"match_type": "name",
+        "value": "roblox.exe", "group": "gaming"}]}}, override_process_name="roblox.exe"
+    Ví dụ Output: ("roblox.exe", "gaming")
+    """
     proc_name = override_process_name or get_foreground_process_name()
     if not proc_name:
         return None, None
@@ -81,7 +190,7 @@ def get_foreground_app_group(
 
 
 class AppSessionTracker:
-    """Emits paired ``app_start`` and ``app_stop`` events with exact foreground duration."""
+    """Phát cặp sự kiện ``app_start`` và ``app_stop`` kèm thời lượng sử dụng tiền cảnh chính xác."""
 
     def __init__(
         self,
@@ -90,7 +199,15 @@ class AppSessionTracker:
         enforcer: Any,
         enqueue_fn: Callable[..., Any] | None = None,
         mono_fn: Callable[[], float] | None = None,
+        name_recorder: Callable[[str], Any] | None = None,
     ) -> None:
+        """Khởi tạo bộ theo dõi phiên sử dụng ứng dụng foreground theo đồng hồ monotonic.
+
+        `name_recorder` (tùy chọn) được gọi một lần khi app mới lên foreground để ghi nhận tên thật.
+
+        Ví dụ Input: device_id="dev-1", child_id="child-1", enforcer=enforcer_obj
+        Ví dụ Output: None
+        """
         self.device_id = device_id
         self.child_id = child_id
         self.enforcer = enforcer
@@ -101,10 +218,15 @@ class AppSessionTracker:
         else:
             self.enqueue_fn = enqueue_fn
         self._mono_fn = mono_fn or time.monotonic
+        self._name_recorder = name_recorder
         self._current_app: str | None = None
         self._started_mono: float = 0.0
 
     def _policy_id(self) -> str | None:
+        """Lấy `policy_id` hiện tại từ đối tượng enforcer nếu có hỗ trợ.
+
+        Ví dụ Output: "12" (hoặc None)
+        """
         fn = getattr(self.enforcer, "get_current_policy_id", None)
         if callable(fn):
             val = fn()
@@ -112,6 +234,11 @@ class AppSessionTracker:
         return None
 
     def update(self, current_process: str | None) -> None:
+        """Cập nhật tiến trình tiền cảnh mới; chốt `app_stop` cho app cũ và mở `app_start` mới.
+
+        Ví dụ Input: current_process="chrome.exe"
+        Ví dụ Output: None (đưa sự kiện vào hàng đợi nếu chuyển ứng dụng)
+        """
         proc = os.path.basename(current_process.strip().lower()) if current_process else None
         if proc == self._current_app:
             return
@@ -131,6 +258,11 @@ class AppSessionTracker:
 
         self._current_app = proc
         if proc is not None:
+            if self._name_recorder is not None:
+                try:
+                    self._name_recorder(proc)
+                except Exception:  # không bao giờ để việc đọc tên làm hỏng việc đếm giờ app
+                    pass
             self._started_mono = now
             self.enqueue_fn(
                 event_type="app_start",
@@ -142,8 +274,14 @@ class AppSessionTracker:
             )
 
     def update_from_foreground(self, override_process_name: str | None = None) -> None:
+        """Lấy tên ứng dụng foreground (ưu tiên giá trị IPC truyền vào) và gọi `update()`.
+
+        Ví dụ Input: override_process_name="notepad.exe"
+        Ví dụ Output: None
+        """
         proc = override_process_name or get_foreground_process_name()
         self.update(proc)
 
     def flush(self) -> None:
+        """Kết thúc và ghi nhận sự kiện `app_stop` cho phiên ứng dụng hiện tại (nếu đang mở)."""
         self.update(None)

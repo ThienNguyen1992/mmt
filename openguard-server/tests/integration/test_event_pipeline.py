@@ -195,7 +195,14 @@ def test_e2e_enroll_ed25519_policy_idempotent_event_batch_and_report(pipeline_cl
 
     # 6. Verify ReportService aggregates exact 10.0 minutes (600s), no double-counting
     daily_apps = report_service.get_daily_app_usage(db, child.id)
-    assert daily_apps == [{"app": "winword.exe", "duration_sec": 600, "minutes": 10.0}]
+    assert daily_apps == [
+        {
+            "app": "winword.exe",
+            "display_name": "Microsoft Word",
+            "duration_sec": 600,
+            "minutes": 10.0,
+        }
+    ]
 
     top_dom_res = client.get(f"/reports/{child.id}/top-domains")
     assert top_dom_res.status_code == 200

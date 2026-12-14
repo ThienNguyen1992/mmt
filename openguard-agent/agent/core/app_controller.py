@@ -1,4 +1,4 @@
-"""Application controller: process scanning, system protection, hashing, and enforcement."""
+"""Bộ điều khiển ứng dụng: quét tiến trình, bảo vệ hệ thống, băm SHA-256 và thực thi chặn."""
 
 from __future__ import annotations
 
@@ -9,12 +9,15 @@ from dataclasses import dataclass
 from typing import Optional
 
 import psutil
+from shared.app_names import resolve_app_display_name
 
+from agent.core.app_name_registry import record_app_name
 from agent.core.config import load_config
 from agent.core.event_queue import enqueue_event
 from agent.core.foreground_app import AppSessionTracker
 from agent.core.logger import get_logger
 from agent.core.notifier import push_notification
+from agent.core.safety_allowlist import is_always_allowed_app
 
 logger = get_logger("app_controller")
 
@@ -52,20 +55,29 @@ CRITICAL_SYSTEM_PROCESSES = frozenset(
 
 @dataclass
 class RunningApp:
+    """Thông tin tóm tắt của một tiến trình đang chạy trên hệ điều hành."""
+
     pid: int
     name: str
     exe_path: Optional[str]
 
 
 def is_protected_process(app: RunningApp) -> bool:
-    """Return True if process is a protected Windows core process or the Agent itself."""
+    """Trả về True nếu tiến trình thuộc nhân hệ thống Windows hoặc chính OpenGuard Kids.
+
+    Ví dụ Input: app=RunningApp(pid=4, name="System", exe_path=None)
+    Ví dụ Output: True
+    """
     if app.pid in (0, 4) or app.pid == os.getpid():
         return True
     return (app.name or "").strip().lower() in CRITICAL_SYSTEM_PROCESSES
 
 
 def scan_running_processes() -> list[RunningApp]:
-    """Enumerate running OS processes safely, skipping AccessDenied/NoSuchProcess."""
+    """Liệt kê an toàn các tiến trình đang chạy, bỏ qua lỗi AccessDenied/NoSuchProcess.
+
+    Ví dụ Output: [RunningApp(pid=1234, name="chrome.exe", exe_path="C:/.../chrome.exe")]
+    """
     apps: list[RunningApp] = []
     for proc in psutil.process_iter(["pid", "name", "exe"]):
         try:
@@ -87,13 +99,17 @@ _hash_lock = threading.Lock()
 
 
 def clear_hash_cache() -> None:
-    """Clear the cached SHA-256 file digests."""
+    """Xóa sạch bộ nhớ đệm lưu mã băm SHA-256 của các tệp thực thi."""
     with _hash_lock:
         _hash_cache.clear()
 
 
 def compute_file_hash(path: Optional[str]) -> Optional[str]:
-    """Compute SHA-256 digest of ``path`` using an ``(st_mtime_ns, st_size)`` cache."""
+    """Tính mã băm SHA-256 của tệp tại `path`, dùng cache theo cặp (st_mtime_ns, st_size).
+
+    Ví dụ Input: path="C:/Windows/System32/notepad.exe"
+    Ví dụ Output: "e3b0c44298fc1c149afbf4c8996fb924..." (hoặc None nếu không đọc được)
+    """
     if not path:
         return None
     try:
@@ -121,9 +137,20 @@ def compute_file_hash(path: Optional[str]) -> Optional[str]:
 
 
 def evaluate_app(app: RunningApp, app_rules: dict) -> tuple[str, Optional[str], str]:
-    """Evaluate an app against policy rules with priority ``hash > path > name``."""
+    """Đánh giá ứng dụng theo luật policy với thứ tự ưu tiên ``hash > path > name``.
+
+    Ví dụ Input: app=RunningApp(pid=200, name="steam.exe", exe_path=None),
+        app_rules={"mode": "blacklist", "rules": [{"match_type": "name",
+        "value": "steam.exe", "action": "block", "group": "gaming"}]}
+    Ví dụ Output: ("block", "gaming", "rule_name_block")
+    """
     if is_protected_process(app):
         return "allow", "other", "system_protected"
+
+    # Miễn chặn vĩnh viễn: gọi điện khẩn cấp, màn hình khóa/đăng nhập, trợ năng.
+    # Trả group None để không bị trừ ngân sách nhóm hay bị khóa theo hạn mức.
+    if is_always_allowed_app(app.name):
+        return "allow", None, "safety_allowlist"
 
     mode = str(app_rules.get("mode", "blacklist")).lower()
     rules = app_rules.get("rules") or []
@@ -155,8 +182,46 @@ def evaluate_app(app: RunningApp, app_rules: dict) -> tuple[str, Optional[str], 
     return default_action, "other", reason
 
 
+def find_matched_app_rule_reason(app: RunningApp, app_rules: dict) -> Optional[str]:
+    """Tìm lý do tùy chỉnh (field ``reason``) phụ huynh nhập cho luật ứng dụng khớp với ``app``.
+
+    Ví dụ Input: app=RunningApp(pid=200, name="steam.exe", exe_path=None),
+        app_rules={"rules": [{"match_type": "name", "value": "steam.exe",
+                              "action": "block", "reason": "Tập trung ôn thi"}]}
+    Ví dụ Output: "Tập trung ôn thi"
+    """
+    if is_protected_process(app):
+        return None
+    rules = app_rules.get("rules") or []
+    name_lower = (app.name or "").strip().lower()
+    path_lower = (app.exe_path or "").strip().lower()
+    has_hash_rule = any(r.get("match_type") == "hash" for r in rules)
+    file_hash = compute_file_hash(app.exe_path) if has_hash_rule else None
+
+    for match_type in ("hash", "path", "name"):
+        for rule in rules:
+            if rule.get("match_type") != match_type:
+                continue
+            value = str(rule.get("value", "")).strip().lower()
+            if not value:
+                continue
+            matched = (
+                (match_type == "hash" and file_hash is not None and file_hash == value)
+                or (match_type == "path" and path_lower == value)
+                or (match_type == "name" and name_lower == value)
+            )
+            if matched:
+                text = str(rule.get("reason") or "").strip()
+                return text or None
+    return None
+
+
 def terminate_process(pid: int, grace_timeout: float = 2.0) -> bool:
-    """Gracefully terminate ``pid``, escalating to force-kill on timeout."""
+    """Yêu cầu kết thúc tiến trình `pid` nhẹ nhàng, chuyển sang force-kill nếu quá thời gian chờ.
+
+    Ví dụ Input: pid=4567, grace_timeout=2.0
+    Ví dụ Output: True (đã dừng hoặc không còn tồn tại) hoặc False (bị từ chối quyền)
+    """
     if pid in (0, 4) or pid == os.getpid():
         logger.error("Từ chối kill tiến trình được bảo vệ PID=%s", pid)
         return False
@@ -177,7 +242,7 @@ def terminate_process(pid: int, grace_timeout: float = 2.0) -> bool:
 
 
 class AppController:
-    """Enforces policy app rules and exhausted group budgets against running apps."""
+    """Thực thi luật chặn ứng dụng và giới hạn ngân sách theo nhóm từ policy hiện hành."""
 
     def __init__(
         self,
@@ -185,12 +250,21 @@ class AppController:
         screen_time_counter=None,
         on_block_event=None,
     ) -> None:
+        """Khởi tạo AppController gắn với bộ thực thi policy và bộ đếm thời gian màn hình.
+
+        Ví dụ Input: enforcer=runtime, screen_time_counter=screen_time
+        Ví dụ Output: None
+        """
         self.enforcer = enforcer
         self.screen_time_counter = screen_time_counter
         self.on_block_event = on_block_event
         self._already_notified: set[int] = set()
 
     def _get_policy_content_and_id(self) -> tuple[dict, str | None]:
+        """Trích xuất nội dung policy hiệu lực và mã policy_id từ enforcer hoặc runtime.
+
+        Ví dụ Output: ({"app_rules": {"mode": "blacklist", "rules": []}}, "12")
+        """
         get_eff_fn = getattr(self.enforcer, "get_effective_policy", None)
         if callable(get_eff_fn):
             raw = get_eff_fn() or {}
@@ -211,7 +285,10 @@ class AppController:
         return content, policy_id
 
     def enforce_once(self) -> list[RunningApp]:
-        """Scan processes once, terminate violations, and emit NT4 alerts + events."""
+        """Quét tiến trình một lượt, đóng ứng dụng vi phạm và phát thông báo + sự kiện NT4.
+
+        Ví dụ Output: [RunningApp(pid=4567, name="steam.exe", exe_path="C:/.../steam.exe")]
+        """
         content, policy_id = self._get_policy_content_and_id()
         app_rules = content.get("app_rules") or {
             "mode": "blacklist",
@@ -230,11 +307,16 @@ class AppController:
                     reason = f"group_quota_exhausted:{group}"
 
             if action == "block":
+                custom_reason = (
+                    None
+                    if reason.startswith("group_quota_exhausted")
+                    else find_matched_app_rule_reason(app, app_rules)
+                )
                 if terminate_process(app.pid):
                     blocked.append(app)
                     if app.pid not in self._already_notified:
                         self._already_notified.add(app.pid)
-                        self._notify_child(app, reason)
+                        self._notify_child(app, reason, custom_reason=custom_reason)
                         cfg = load_config()
                         enqueue_event(
                             event_type="blocked_app",
@@ -250,27 +332,41 @@ class AppController:
         return blocked
 
     @staticmethod
-    def _notify_child(app: RunningApp, reason: str) -> None:
-        human_reason = (
-            "Đã hết thời gian dành cho nhóm ứng dụng này hôm nay."
+    def _notify_child(
+        app: RunningApp, reason: str, custom_reason: Optional[str] = None
+    ) -> None:
+        """Đẩy thông báo minh bạch (NT4) cho trẻ biết ứng dụng vừa bị đóng và lý do.
+
+        Ví dụ Input: app=RunningApp(pid=4567, name="steam.exe", exe_path=None),
+            reason="rule_name_block", custom_reason="Ôn thi cuối kỳ"
+        Ví dụ Output: None
+        """
+        cleaned_custom = (custom_reason or "").strip() or None
+        human_reason = cleaned_custom or (
+            "Daily time budget for this app group has been used up."
             if reason.startswith("group_quota_exhausted")
-            else "Ứng dụng nằm trong danh sách hạn chế do Phụ huynh cài đặt."
+            else "Application is restricted by Parent policy."
         )
+        display_name = resolve_app_display_name(app.name, app.exe_path)
         push_notification(
             "blocked_app",
             {
                 "app_name": app.name,
+                "display_name": display_name,
                 "reason": human_reason,
-                "rule_owner": "Phụ huynh",
+                "custom_reason": cleaned_custom,
+                "reason_code": reason,
+                "rule_owner": "Parent",
                 "message": (
-                    f"Ứng dụng '{app.name}' đã được đóng.\n"
-                    f"Lý do: {human_reason}\n"
-                    "Người đặt luật: Phụ huynh."
+                    f"Application '{display_name}' was closed.\n"
+                    f"Reason: {human_reason}\n"
+                    "Rule set by Parent."
                 ),
             },
         )
 
     def _cleanup_notified_cache(self) -> None:
+        """Dọn khỏi tập `_already_notified` các PID đã thoát để tránh rò rỉ bộ nhớ."""
         try:
             alive = {p.pid for p in psutil.process_iter(["pid"])}
             self._already_notified &= alive
@@ -279,9 +375,14 @@ class AppController:
 
 
 class AppControllerWorker:
-    """Background worker enforcing app rules & tracking foreground sessions every 3s."""
+    """Worker nền chạy mỗi 3 giây để chặn ứng dụng vi phạm và ghi phiên dùng foreground."""
 
     def __init__(self, runtime, interval_sec: float = 3.0) -> None:
+        """Khởi tạo worker nền quản lý AppController và AppSessionTracker.
+
+        Ví dụ Input: runtime=agent_runtime, interval_sec=3.0
+        Ví dụ Output: None
+        """
         self.runtime = runtime
         self.interval_sec = float(interval_sec)
         self.controller = AppController(
@@ -292,11 +393,13 @@ class AppControllerWorker:
             device_id=getattr(runtime, "device_id", None),
             child_id=getattr(runtime, "child_id", "unknown"),
             enforcer=getattr(runtime, "enforcer", runtime),
+            name_recorder=record_app_name,
         )
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
     def step(self) -> None:
+        """Thực hiện một chu kỳ kiểm tra luật ứng dụng và cập nhật phiên foreground hiện tại."""
         self.controller.screen_time_counter = getattr(self.runtime, "screen_time", None)
         self.controller.enforce_once()
         if getattr(self.runtime, "is_locked", lambda: False)():
@@ -307,6 +410,7 @@ class AppControllerWorker:
             )
 
     def start(self) -> None:
+        """Khởi chạy luồng nền thực thi kiểm soát ứng dụng nếu chưa chạy."""
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop_event.clear()
@@ -316,12 +420,14 @@ class AppControllerWorker:
         self._thread.start()
 
     def stop(self) -> None:
+        """Dừng luồng nền kiểm soát ứng dụng và ghi chốt phiên foreground còn lại."""
         self._stop_event.set()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
         self.session_tracker.flush()
 
     def _run_loop(self) -> None:
+        """Vòng lặp nền gọi `step()` định kỳ theo `interval_sec` cho tới khi dừng."""
         while not self._stop_event.wait(self.interval_sec):
             try:
                 self.step()

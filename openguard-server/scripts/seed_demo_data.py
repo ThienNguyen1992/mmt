@@ -9,6 +9,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+# Thư mục gốc của openguard-server để bổ sung vào sys.path khi chạy script độc lập.
 SERVER_DIR = Path(__file__).resolve().parents[1]
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
@@ -28,13 +29,45 @@ from app.models import (  # noqa: E402
     Policy,
 )
 
+# Email tài khoản phụ huynh mẫu dùng cho môi trường phát triển/demo.
 DEMO_PARENT_EMAIL = "phuhuynh.demo@example.com"
+# Email phụ huynh mẫu phiên bản cũ cần tự động nâng cấp sang email chuẩn mới.
 DEMO_LEGACY_PARENT_EMAIL = "phuhuynh.demo@openguard.local"
+# Mật khẩu mặc định của tài khoản phụ huynh mẫu.
 DEMO_PARENT_PASSWORD = "DemoPassword123!"
+# Tài khoản quản trị mẫu: chỉ tạo/mở khóa phụ huynh và tạo hồ sơ trẻ, không xem dữ liệu trẻ.
+DEMO_ADMIN_EMAIL = "admin.demo@example.com"
+# Mật khẩu mặc định của tài khoản quản trị mẫu (chỉ dùng cho môi trường demo).
+DEMO_ADMIN_PASSWORD = "AdminDemo123!"
+
+
+def ensure_admin_account(db) -> Parent:
+    """Tạo tài khoản admin mẫu nếu chưa có (idempotent).
+
+    Ví dụ Input: db=SessionLocal()
+    Ví dụ Output: Parent(email="admin.demo@example.com", role="admin")
+    """
+    admin = db.query(Parent).filter(Parent.email == DEMO_ADMIN_EMAIL).first()
+    if admin is None:
+        admin = Parent(
+            email=DEMO_ADMIN_EMAIL,
+            password_hash=hash_password(DEMO_ADMIN_PASSWORD),
+            role="admin",
+        )
+        db.add(admin)
+        db.commit()
+        db.refresh(admin)
+    return admin
 
 
 def build_default_policy_content(age_group: str = "6-11") -> dict:
-    """Tạo cấu trúc PolicyContent mặc định tương thích E3–E8."""
+    """Tạo cấu trúc PolicyContent mặc định tương thích E3–E8 theo nhóm tuổi.
+
+    Ví dụ Input:
+        age_group="6-11"
+    Ví dụ Output:
+        {"quota_weekday_min": 90, "quota_weekend_min": 120, "app_rules": {...}, ...}
+    """
     if age_group == "6-11":
         blocked_categories = ["social_media", "gaming", "inappropriate"]
         quota_weekday_min = 90
@@ -67,6 +100,13 @@ def build_default_policy_content(age_group: str = "6-11") -> dict:
 
 
 def _canonical_json(data: dict) -> str:
+    """Tuần tự hóa dict thành chuỗi JSON tất định (khóa sắp xếp, không khoảng trắng).
+
+    Ví dụ Input:
+        data={"b": 2, "a": 1}
+    Ví dụ Output:
+        '{"a":1,"b":2}'
+    """
     return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
@@ -74,7 +114,14 @@ def seed_demo_data(
     db,
     signer: Callable[[str], str] = sign_policy,
 ) -> dict[str, int | str]:
-    """Tạo 1 parent mẫu, 2 child, 2 device, policy Ed25519 và event mẫu (idempotent)."""
+    """Tạo 1 admin, 1 parent mẫu, 2 child, 2 device, policy Ed25519 và event mẫu (idempotent).
+
+    Ví dụ Input:
+        db=SessionLocal(), signer=sign_policy
+    Ví dụ Output:
+        {"status": "seeded", "parent_id": "p-1", "children": 2, "devices": 2, ...}
+    """
+    ensure_admin_account(db)
     legacy_parent = db.query(Parent).filter(Parent.email == DEMO_LEGACY_PARENT_EMAIL).first()
     if legacy_parent is not None:
         legacy_parent.email = DEMO_PARENT_EMAIL
@@ -253,7 +300,13 @@ def seed_demo_data(
 
 
 def seed_fresh_minimal(db) -> dict:
-    """Xóa sạch toàn bộ dữ liệu cũ và seed đúng 1 Phụ huynh + 1 Bé An trống (0 thiết bị)."""
+    """Xóa sạch toàn bộ dữ liệu cũ và seed 1 Admin + 1 Phụ huynh + 1 Bé An trống (0 thiết bị).
+
+    Ví dụ Input:
+        db=SessionLocal()
+    Ví dụ Output:
+        {"status": "fresh_minimal_seeded", "parent_id": "p-1", "children": 1, "devices": 0}
+    """
     from app.models import EnrollmentCode, RefreshToken
     from app.models import Session as SessionModel
 
@@ -284,6 +337,7 @@ def seed_fresh_minimal(db) -> dict:
     child_an.name = "Bé An"
     db.add(child_an)
     db.commit()
+    ensure_admin_account(db)
     return {
         "status": "fresh_minimal_seeded",
         "parent_id": parent.id,
@@ -293,6 +347,13 @@ def seed_fresh_minimal(db) -> dict:
 
 
 def main() -> None:
+    """Điểm vào CLI khởi tạo schema DB và chạy hàm seed dữ liệu mẫu tương ứng.
+
+    Ví dụ Input:
+        CLI args: --fresh-minimal
+    Ví dụ Output:
+        None (in tóm tắt kết quả seed ra stdout)
+    """
     import argparse
 
     parser = argparse.ArgumentParser(description="Seed OpenGuard Kids demo database")

@@ -1,13 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
-
-const ROLE_LABELS = {
-  parent: "Phụ huynh",
-  child: "Trẻ",
-  child_view: "Chế độ trẻ",
-  agent: "Thiết bị",
-  admin: "Quản trị",
-};
+import { useI18n } from "../i18n.jsx";
 
 function prettyValue(value) {
   if (!value) return "";
@@ -19,8 +12,28 @@ function prettyValue(value) {
 }
 
 export default function AuditPage({ childId = "" }) {
+  const { t, lang } = useI18n();
   const [logs, setLogs] = useState([]);
   const [err, setErr] = useState("");
+  const [onlyPolicy, setOnlyPolicy] = useState(false);
+
+  const roleLabels = {
+    parent: t("roleParent"),
+    child: t("roleChild"),
+    child_view: t("roleChildView"),
+    agent: t("roleDevice"),
+    admin: t("roleAdmin"),
+  };
+
+  function formatActionLabel(action) {
+    if (!action) return "—";
+    const key = `act_${action}`;
+    const translated = t(key);
+    if (translated !== key) return translated;
+    return String(action)
+      .replace(/_/g, " ")
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
 
   useEffect(() => {
     async function load() {
@@ -34,14 +47,34 @@ export default function AuditPage({ childId = "" }) {
     load();
   }, [childId]);
 
+  const policyCount = logs.filter((l) => l.action === "update_policy").length;
+  const visibleLogs = onlyPolicy ? logs.filter((l) => l.action === "update_policy") : logs;
+
   return (
     <div className="card">
-      <div className="card-head">
-        <h3>Nhật ký thao tác</h3>
-        <p className="muted-sm">
-          Chỉ đọc — mọi lệnh gửi tới thiết bị đều được ghi lại để bảo đảm minh
-          bạch (NT5).
-        </p>
+      <div className="card-head card-head-split">
+        <div className="card-head-info">
+          <h3>{t("auditLog")}</h3>
+          <p className="muted-sm">{t("auditReadOnly")}</p>
+        </div>
+        <div className="audit-filter" role="group" aria-label={t("auditFilterLabel")}>
+          <button
+            type="button"
+            className={`btn btn-sm ${onlyPolicy ? "btn-ghost" : "btn-secondary"}`}
+            aria-pressed={!onlyPolicy}
+            onClick={() => setOnlyPolicy(false)}
+          >
+            {t("auditFilterAll")}
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${onlyPolicy ? "btn-secondary" : "btn-ghost"}`}
+            aria-pressed={onlyPolicy}
+            onClick={() => setOnlyPolicy(true)}
+          >
+            {t("auditFilterPolicy", { n: policyCount })}
+          </button>
+        </div>
       </div>
 
       {err && <div className="alert alert-error">{err}</div>}
@@ -50,32 +83,30 @@ export default function AuditPage({ childId = "" }) {
         <table>
           <thead>
             <tr>
-              <th>Thời gian</th>
-              <th>Vai trò</th>
-              <th>Hành động</th>
-              <th>Giá trị mới</th>
-              <th>IP</th>
+              <th>{t("timeCol")}</th>
+              <th>{t("roleCol")}</th>
+              <th>{t("actionCol")}</th>
+              <th>{t("newValueCol")}</th>
+              <th>{t("ipCol")}</th>
             </tr>
           </thead>
           <tbody>
-            {logs.length === 0 ? (
+            {visibleLogs.length === 0 ? (
               <tr>
                 <td colSpan={5} className="empty-cell">
-                  Chưa có bản ghi Audit nào.
+                  {t("noAuditRecords")}
                 </td>
               </tr>
             ) : (
-              logs.map((l) => (
+              visibleLogs.map((l) => (
                 <tr key={l.id}>
-                  <td>{new Date(l.created_at).toLocaleString("vi-VN")}</td>
-                  <td>{ROLE_LABELS[l.actor_role] || l.actor_role}</td>
-                  <td>
-                    <code className="mono">{l.action}</code>
-                  </td>
+                  <td>{new Date(l.created_at).toLocaleString(lang === "vi" ? "vi-VN" : "en-US")}</td>
+                  <td>{roleLabels[l.actor_role] || l.actor_role}</td>
+                  <td title={l.action}>{formatActionLabel(l.action)}</td>
                   <td>
                     {l.new_value ? (
                       <details className="json-cell">
-                        <summary>Xem chi tiết</summary>
+                        <summary>{t("viewDetails")}</summary>
                         <pre>{prettyValue(l.new_value)}</pre>
                       </details>
                     ) : (

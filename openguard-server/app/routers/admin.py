@@ -1,0 +1,216 @@
+"""Router quản trị (vai trò ``admin``): quản lý tài khoản phụ huynh và hồ sơ trẻ.
+
+Admin là vai trò vận hành hệ thống, theo nguyên tắc tối thiểu quyền:
+- ĐƯỢC: liệt kê / tạo tài khoản phụ huynh, mở khóa tài khoản bị khóa do nhập sai mật khẩu,
+  tạo hồ sơ trẻ cho một phụ huynh.
+- KHÔNG ĐƯỢC: xem báo cáo, sự kiện, nhật ký của trẻ; sửa policy; gửi lệnh tới thiết bị
+  (mọi API đó dùng ``get_current_parent`` / kiểm tra quyền sở hữu và trả 403 cho admin).
+
+Mọi thao tác của admin lên một tài khoản phụ huynh được ghi vào nhật ký kiểm toán của chính
+phụ huynh đó (``actor_role="admin"``) để phụ huynh và trẻ cùng thấy (NT5).
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.core.csrf import csrf_protect
+from app.core.deps import get_current_admin
+from app.core.security import hash_password
+from app.database import get_db
+from app.models.child import Child
+from app.models.device import Device
+from app.models.parent import Parent, utc_now
+from app.schemas.auth import RegisterRequest, RegisterResponse
+from app.services.audit_service import record_audit_log
+
+router = APIRouter(prefix="/admin", tags=["admin"])
+
+
+class AdminCreateChildRequest(BaseModel):
+    """Yêu cầu tạo hồ sơ trẻ cho một tài khoản phụ huynh."""
+
+    parent_id: str = Field(min_length=1)
+    name: str = Field(min_length=1, max_length=100)
+    age_group: str = Field(default="6-11")
+
+
+def _client_ip(request: Request) -> str:
+    """Địa chỉ IP của người gọi để ghi nhật ký kiểm toán.
+
+    Ví dụ Output: "127.0.0.1"
+    """
+    return request.client.host if request.client else "unknown"
+
+
+def _is_locked(parent: Parent) -> bool:
+    """Tài khoản phụ huynh có đang bị khóa tạm do nhập sai mật khẩu không.
+
+    Ví dụ Output: True
+    """
+    if parent.locked_until is None:
+        return False
+    until = parent.locked_until
+    if until.tzinfo is None:
+        from datetime import timezone
+
+        until = until.replace(tzinfo=timezone.utc)
+    return until > utc_now()
+
+
+@router.get("/parents")
+def admin_list_parents(
+    db: Session = Depends(get_db),
+    _admin: Parent = Depends(get_current_admin),
+):
+    """Liệt kê tài khoản phụ huynh kèm số trẻ, số thiết bị và trạng thái khóa (chỉ admin).
+
+    Không trả về dữ liệu hoạt động của trẻ (sự kiện, báo cáo, policy).
+
+    Ví dụ Output:
+        {"items": [{"id": "p-1", "email": "ph@example.com", "locked": False,
+                    "children": [{"id": "c-1", "name": "Bé An", "age_group": "6-11",
+                                  "device_count": 1}]}]}
+    """
+    device_counts = dict(
+        db.query(Device.child_id, func.count(Device.id))
+        .filter(Device.is_active == True)  # noqa: E712
+        .group_by(Device.child_id)
+        .all()
+    )
+    parents = (
+        db.query(Parent).filter(Parent.role == "parent").order_by(Parent.created_at.asc()).all()
+    )
+    items = []
+    for p in parents:
+        children = db.query(Child).filter(Child.parent_id == p.id).order_by(Child.created_at).all()
+        items.append(
+            {
+                "id": p.id,
+                "email": p.email,
+                "created_at": p.created_at.isoformat(),
+                "locked": _is_locked(p),
+                "failed_login_count": int(p.failed_login_count or 0),
+                "children": [
+                    {
+                        "id": c.id,
+                        "name": c.name,
+                        "age_group": c.age_group,
+                        "device_count": int(device_counts.get(c.id, 0)),
+                    }
+                    for c in children
+                ],
+            }
+        )
+    return {"items": items}
+
+
+@router.post("/parents", response_model=RegisterResponse, status_code=201)
+def admin_create_parent(
+    request: Request,
+    payload: RegisterRequest,
+    db: Session = Depends(get_db),
+    admin: Parent = Depends(get_current_admin),
+    _: None = Depends(csrf_protect),
+):
+    """Admin tạo tài khoản phụ huynh mới (mật khẩu ≥ 10 ký tự, băm Argon2id).
+
+    Ví dụ Input: payload=RegisterRequest(email="ph2@example.com", password="MatKhau123!")
+    Ví dụ Output: RegisterResponse(id="p-2", email="ph2@example.com", role="parent")
+    """
+    if db.query(Parent).filter(Parent.email == payload.email).first():
+        raise HTTPException(status_code=409, detail="Email đã được đăng ký")
+
+    parent = Parent(
+        email=payload.email, password_hash=hash_password(payload.password), role="parent"
+    )
+    db.add(parent)
+    db.flush()
+    record_audit_log(
+        db,
+        parent_id=parent.id,
+        child_id=None,
+        actor_role=admin.role,
+        action="admin_create_parent",
+        ip_address=_client_ip(request),
+        new_value=f"email={parent.email}",
+    )
+    db.commit()
+    db.refresh(parent)
+    return RegisterResponse(id=parent.id, email=parent.email, role=parent.role)
+
+
+@router.post("/parents/{parent_id}/unlock")
+def admin_unlock_parent(
+    parent_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: Parent = Depends(get_current_admin),
+    _: None = Depends(csrf_protect),
+):
+    """Mở khóa tài khoản phụ huynh bị khóa tạm 15 phút do nhập sai mật khẩu 5 lần.
+
+    Ví dụ Input: parent_id="p-1"
+    Ví dụ Output: {"id": "p-1", "locked": False}
+    """
+    parent = db.query(Parent).filter(Parent.id == parent_id, Parent.role == "parent").first()
+    if not parent:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản phụ huynh")
+    old = f"failed_login_count={parent.failed_login_count},locked={_is_locked(parent)}"
+    parent.failed_login_count = 0
+    parent.locked_until = None
+    record_audit_log(
+        db,
+        parent_id=parent.id,
+        child_id=None,
+        actor_role=admin.role,
+        action="admin_unlock_parent",
+        ip_address=_client_ip(request),
+        old_value=old,
+        new_value="failed_login_count=0,locked=False",
+    )
+    db.commit()
+    return {"id": parent.id, "locked": False}
+
+
+@router.post("/children", status_code=201)
+def admin_create_child(
+    request: Request,
+    payload: AdminCreateChildRequest,
+    db: Session = Depends(get_db),
+    admin: Parent = Depends(get_current_admin),
+    _: None = Depends(csrf_protect),
+):
+    """Admin tạo hồ sơ trẻ cho tài khoản phụ huynh chỉ định (tên trẻ mã hóa AES-GCM).
+
+    Ví dụ Input: payload=AdminCreateChildRequest(parent_id="p-1", name="Bé An")
+    Ví dụ Output: {"id": "c-1", "parent_id": "p-1", "name": "Bé An", "age_group": "6-11"}
+    """
+    target = (
+        db.query(Parent).filter(Parent.id == payload.parent_id, Parent.role == "parent").first()
+    )
+    if not target:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản phụ huynh")
+    cleaned_name = payload.name.strip()
+    if not cleaned_name:
+        raise HTTPException(status_code=422, detail="Tên trẻ không được rỗng")
+    age_group = payload.age_group if payload.age_group in ("6-11", "12-15") else "6-11"
+
+    child = Child(parent_id=target.id, age_group=age_group)
+    child.name = cleaned_name
+    db.add(child)
+    db.flush()
+    record_audit_log(
+        db,
+        parent_id=target.id,
+        child_id=child.id,
+        actor_role=admin.role,
+        action="admin_create_child",
+        ip_address=_client_ip(request),
+        new_value=f"age_group={age_group}",
+    )
+    db.commit()
+    return {"id": child.id, "parent_id": target.id, "name": child.name, "age_group": age_group}

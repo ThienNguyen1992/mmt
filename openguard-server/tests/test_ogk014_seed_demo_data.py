@@ -143,7 +143,8 @@ def test_seed_demo_data_cli_execution(tmp_path):
     assert db_file.exists()
 
     with sqlite3.connect(db_file) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM parents").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM parents").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM parents WHERE role = 'admin'").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM parents WHERE role = 'parent'").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM children").fetchone()[0] == 2
         assert conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0] == 2

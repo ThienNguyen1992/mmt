@@ -1,22 +1,42 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
+import { useI18n } from "../i18n.jsx";
 
-const TYPE_LABELS = {
-  extra_time: "Xin thêm giờ",
-  unblock: "Báo chặn nhầm",
-  unblock_site: "Báo chặn nhầm",
-};
-
-const STATUS_MAP = {
-  pending: { label: "Chờ duyệt", cls: "badge-pending" },
-  approved: { label: "Đã duyệt", cls: "badge-ok" },
-  denied: { label: "Từ chối", cls: "badge-deny" },
-};
+function formatRequestSubject(req, t) {
+  const raw = String(req?.subject || "").trim();
+  const match = raw.match(/^extra_time_(\d+)min$/i);
+  if (match) {
+    return t("reqPlusMin", { min: match[1] });
+  }
+  if (req?.request_type === "extra_time") {
+    const mins = req?.requested_minutes;
+    return mins ? t("reqPlusMin", { min: mins }) : t("reqExtraTime");
+  }
+  if (raw.startsWith("wrong_block:")) {
+    return raw.slice("wrong_block:".length) || "—";
+  }
+  return raw || "—";
+}
 
 export default function RequestsPage() {
+  const { t } = useI18n();
   const [items, setItems] = useState([]);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
+
+  const typeLabels = {
+    extra_time: t("typeExtraTime"),
+    wrong_block: t("typeWrongBlock"),
+    unblock: t("typeWrongBlock"),
+    unblock_site: t("typeWrongBlock"),
+  };
+
+  const statusMap = {
+    pending: { label: t("statusPending"), cls: "badge-pending" },
+    approved: { label: t("statusApproved"), cls: "badge-ok" },
+    rejected: { label: t("statusRejected"), cls: "badge-deny" },
+    denied: { label: t("statusDenied"), cls: "badge-deny" },
+  };
 
   async function load() {
     try {
@@ -36,7 +56,7 @@ export default function RequestsPage() {
     setMsg("");
     try {
       await api.respondRequest(id, action);
-      setMsg(`Đã ${action === "approve" ? "duyệt" : "từ chối"} yêu cầu.`);
+      setMsg(action === "approve" ? t("reqActionApproved") : t("reqActionDenied"));
       await load();
     } catch (e) {
       setErr(e.message);
@@ -48,10 +68,9 @@ export default function RequestsPage() {
   return (
     <div className="card">
       <div className="card-head">
-        <h3>Yêu cầu gần đây</h3>
+        <h3>{t("recentRequests")}</h3>
         <p className="muted-sm">
-          Trẻ xin thêm giờ hoặc báo chặn nhầm (NT3) · {items.length} yêu cầu ·{" "}
-          {pendingCount} chờ duyệt
+          {t("requestsSummary", { total: items.length, pending: pendingCount })}
         </p>
       </div>
 
@@ -62,31 +81,35 @@ export default function RequestsPage() {
         <table>
           <thead>
             <tr>
-              <th>Loại</th>
-              <th>Nội dung / Tên miền</th>
-              <th>Số phút</th>
-              <th>Trạng thái</th>
-              <th>Hành động</th>
+              <th>{t("typeCol")}</th>
+              <th>{t("subjectDomainCol")}</th>
+              <th>{t("minutesCol")}</th>
+              <th>{t("statusCol")}</th>
+              <th>{t("actionsCol")}</th>
             </tr>
           </thead>
           <tbody>
             {items.length === 0 ? (
               <tr>
                 <td colSpan={5} className="empty-cell">
-                  Chưa có yêu cầu nào.
+                  {t("noRequestsYet")}
                 </td>
               </tr>
             ) : (
               items.map((r) => {
-                const status = STATUS_MAP[r.status] || {
+                const status = statusMap[r.status] || {
                   label: r.status,
                   cls: "badge-offline",
                 };
                 return (
                   <tr key={r.id}>
-                    <td>{TYPE_LABELS[r.request_type] || r.request_type}</td>
-                    <td>{r.subject || "—"}</td>
-                    <td>{r.requested_minutes || "—"}</td>
+                    <td>{typeLabels[r.request_type] || r.request_type}</td>
+                    <td>{formatRequestSubject(r, t)}</td>
+                    <td>
+                      {r.requested_minutes
+                        ? `${r.requested_minutes} ${t("minUnit")}`
+                        : "—"}
+                    </td>
                     <td>
                       <span className={`badge ${status.cls}`}>{status.label}</span>
                     </td>
@@ -97,17 +120,17 @@ export default function RequestsPage() {
                             className="btn btn-success btn-sm"
                             onClick={() => handleRespond(r.id, "approve")}
                           >
-                            Duyệt
+                            {t("approve")}
                           </button>
                           <button
                             className="btn btn-danger btn-sm"
-                            onClick={() => handleRespond(r.id, "deny")}
+                            onClick={() => handleRespond(r.id, "reject")}
                           >
-                            Từ chối
+                            {t("deny")}
                           </button>
                         </div>
                       ) : (
-                        <span className="muted-xs">Đã xử lý</span>
+                        <span className="muted-xs">{t("resolved")}</span>
                       )}
                     </td>
                   </tr>

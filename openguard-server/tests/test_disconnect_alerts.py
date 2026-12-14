@@ -148,3 +148,44 @@ def test_agent_disconnect_creates_alert_sets_offline_and_parent_can_ack(alert_en
     )
     assert ack.status_code == 200
     assert client.get("/devices/alerts").json()["alerts"] == []
+
+
+def test_heartbeat_security_flag_creates_single_admin_alert(alert_env):
+    from app.models.device_alert import DeviceAlert
+
+    client, TestingSession, dev_id, dev_token = alert_env
+    dev_headers = {"Authorization": f"Bearer {dev_token}"}
+    body = {
+        "policy_version": 0,
+        "quota_used_min": 0,
+        "security_flags": ["child_account_is_admin", "made_up_flag"],
+    }
+    for _ in range(3):  # heartbeat lặp lại không tạo cảnh báo trùng
+        res = client.post(f"/policy/heartbeat/{dev_id}", json=body, headers=dev_headers)
+        assert res.status_code == 200, res.text
+
+    db = TestingSession()
+    try:
+        alerts = db.query(DeviceAlert).filter(DeviceAlert.device_id == dev_id).all()
+        assert [a.alert_type for a in alerts] == ["child_account_is_admin"]
+        assert "Administrators" in alerts[0].message
+        assert "Laptop-Win11" in alerts[0].message
+        # Phụ huynh đã xác nhận -> nếu trẻ vẫn là admin thì cảnh báo lại
+        alerts[0].acknowledged = True
+        db.commit()
+    finally:
+        db.close()
+
+    client.post(f"/policy/heartbeat/{dev_id}", json=body, headers=dev_headers)
+    db = TestingSession()
+    try:
+        pending = db.query(DeviceAlert).filter(DeviceAlert.acknowledged.is_(False)).count()
+        assert pending == 1
+    finally:
+        db.close()
+
+    too_many = dict(body, security_flags=["x"] * 9)
+    assert (
+        client.post(f"/policy/heartbeat/{dev_id}", json=too_many, headers=dev_headers).status_code
+        == 422
+    )

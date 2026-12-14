@@ -1,8 +1,8 @@
-"""Read-only Audit Log JSON endpoint (/audit) accessible to both parent and child-view."""
+"""Router JSON chỉ đọc cho Nhật ký Kiểm toán (/audit), hỗ trợ phụ huynh và child-view."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.dashboard_auth import get_current_viewer
@@ -20,6 +20,17 @@ def get_audit_logs(
     db: Session = Depends(get_db),
     viewer: SessionModel = Depends(get_current_viewer),
 ):
+    """Trả về danh sách nhật ký kiểm toán theo quyền của phiên đang đăng nhập.
+
+    Ví dụ Input:
+        child_id="child-001", limit=50, viewer=SessionModel(role="parent", parent_id="p-1")
+    Ví dụ Output:
+        {"items": [{"id": "log-1", "action": "update_policy", "actor_role": "parent", ...}]}
+    """
+    if viewer.role == "admin":
+        raise HTTPException(
+            status_code=403, detail="Tài khoản quản trị không xem nhật ký của gia đình"
+        )
     logs = list_audit_logs_for_viewer(db, viewer, child_id=child_id, limit=limit)
     serialized = [
         {

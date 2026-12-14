@@ -1,3 +1,4 @@
+from app.models.app_name import AppDisplayName
 from app.models.audit import AuditLog
 from app.models.child import Child
 from app.models.child_request import ChildRequest
@@ -16,6 +17,7 @@ __all__ = [
     "DeviceAlert",
     "Policy",
     "Event",
+    "AppDisplayName",
     "EventType",
     "AuditLog",
     "ChildRequest",

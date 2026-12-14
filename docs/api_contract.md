@@ -52,7 +52,7 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 | `POST` | `/auth/register` | Public | Không | `5/minute` | Đăng ký phụ huynh (`Argon2id`, password ≥ 10 ký tự) — **Đã triển khai** |
 | `POST` | `/auth/login` | Public | Không | `10/minute` | Đăng nhập tạo cookie `ogk_session` 12h + khóa 15p sau 5 lần sai (`423`) |
 | `POST` | `/auth/logout` | Cookie | Có | — | Đánh dấu `Session.revoked = True` & xóa cookie `ogk_session` |
-| `POST` | `/auth/child-view` | Cookie (`parent`/`admin`) | Có | `10/minute` | Tạo phiên `role="child-view"` giới hạn theo `child_id` (NT5) |
+| `POST` | `/auth/child-view` | Cookie (`parent`) | Có | `10/minute` | Tạo phiên `role="child-view"` giới hạn theo `child_id` (NT5) |
 
 ### Chi tiết Schema `/auth`
 - **`POST /auth/register`** (`201 Created`):
@@ -74,10 +74,10 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 
 | Method | Path | Auth | CSRF | Rate Limit | Mô tả |
 |---|---|---|---|---|---|
-| `POST` | `/enroll/create-code` | Cookie (`parent`/`admin`) | Có | `10/minute` | Sinh mã ghép đôi 8 ký tự (bỏ `0/O/1/I`), hạn 10 phút, bắt buộc `consent_confirmed=True` |
+| `POST` | `/enroll/create-code` | Cookie (`parent`) | Có | `10/minute` | Sinh mã ghép đôi 8 ký tự (bỏ `0/O/1/I`), hạn 10 phút, bắt buộc `consent_confirmed=True` |
 | `POST` | `/enroll/device` | Public (Enrollment Code) | Không | `10/minute` | Agent đổi mã + hardware fingerprint lấy `device_id`, `child_id`, JWT, refresh token, `policy_public_key_pem` |
 | `POST` | `/enroll/refresh` | Refresh Token | Không | `20/minute` | Đổi `refresh_token` lấy `access_token` mới (15 phút) |
-| `POST` | `/enroll/revoke/{device_id}` | Cookie (`parent`/`admin`) | Có | — | Gỡ thiết bị (`is_active=False`), thu hồi mọi `RefreshToken`, ghi `AuditLog` |
+| `POST` | `/enroll/revoke/{device_id}` | Cookie (`parent`) | Có | — | Gỡ thiết bị (`is_active=False`), thu hồi mọi `RefreshToken`, ghi `AuditLog` |
 
 ### Chi tiết Schema `/enroll`
 - **`POST /enroll/create-code`**:
@@ -97,15 +97,17 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 
 | Method | Path | Auth | CSRF | Mô tả |
 |---|---|---|---|---|
-| `POST` | `/policy/{device_id}` | Cookie (`parent`/`admin`) | Có | Tạo version mới (`PolicyContent`), ký Ed25519 bằng Private Key, ghi `AuditLog` với IP thực |
+| `POST` | `/policy/{device_id}` | Cookie (`parent`) | Có | Tạo version mới (`PolicyContent`), ký Ed25519 bằng Private Key, ghi `AuditLog` với IP thực |
 | `GET` | `/policy/{device_id}` | Device Bearer JWT | Không | Agent tải policy mới nhất kèm chữ ký `signature` Ed25519 (`device.id == device_id`) |
 | `POST` | `/policy/heartbeat/{device_id}` | Device Bearer JWT | Không | Agent báo cáo trạng thái mỗi 60s, Server cập nhật `last_seen_at` & báo có bản policy mới hay không |
+| `POST` | `/policy/disconnect/{device_id}` | Device Bearer JWT | Không | Agent báo ngắt kết nối tức thì (vd bị tắt Windows Service) và ghi cảnh báo `DeviceAlert` |
 
 ### Chi tiết Schema `/policy`
 - **`POST /policy/{device_id}` & `GET /policy/{device_id}`** → `PolicyResponse`:
   - `{"policy_id": "<uuid>", "device_id": "<uuid>", "version": 2, "content": {PolicyContent}, "signature": "<base64-ed25519>", "created_at": "<iso-utc>"}`
 - **`POST /policy/heartbeat/{device_id}`**:
-  - Request (`HeartbeatRequest`): `{"policy_version": 1, "quota_used_min": 35, "is_locked": false}`
+  - Request (`HeartbeatRequest`): `{"policy_version": 1, "quota_used_min": 35, "is_locked": false, "security_flags": []}`
+  - `security_flags` (tùy chọn, tối đa 8 mã): cờ an ninh Agent phát hiện. Hiện có `child_account_is_admin` — tài khoản Windows đang đăng nhập thuộc nhóm Administrators (kiểm tra SID `S-1-5-32-544` trong token của Tray). Server tạo `DeviceAlert` cùng loại nếu chưa có cảnh báo chưa đọc; mã lạ bị bỏ qua. Chỉ gửi mã, không gửi tên tài khoản.
   - Response (`HeartbeatResponse`): `{"server_policy_version": 2, "policy_update_available": true, "server_utc": "<iso-utc>", "pending_commands": []}`
 
 ---
@@ -115,6 +117,7 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 | Method | Path | Auth | CSRF | Mô tả & Trạng thái |
 |---|---|---|---|---|
 | `POST` | `/events/batch` | Device Bearer JWT | Không | Nhận tối đa 200 event/lô, chống trùng `idempotency_key` — **Đã triển khai** |
+| `POST` | `/events/app-names` | Device Bearer JWT | Không | Agent báo danh bạ tên hiển thị app (đọc từ file `.exe` trên máy trẻ) để web hiện "Apex Legends" thay vì `r5apex.exe` — **Đã triển khai** |
 
 ### Chi tiết Schema `POST /events/batch`
 - **Request (`EventBatchRequest`):**
@@ -126,6 +129,14 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 - **Hành vi đặc biệt (NT3):** Event `type == "unlock_request"` tự tạo bản ghi `ChildRequest` (`extra_time` hoặc `wrong_block:<domain>`).
 - **Lỗi:** `401` (thiếu/sai JWT hoặc thiết bị bị gỡ), `403` (`device_id`/`child_id` không khớp token), `422` (`type` lạ, thừa trường, hoặc `subject` chứa URL đầy đủ/path/query).
 
+### Chi tiết Schema `POST /events/app-names`
+- **Request (`AppNamesRequest`):** `names`: tối đa `100` `AppNameItem` (`extra="forbid"`):
+  - `process_name`: `str` (`1..255`, chuẩn hóa chữ thường, chỉ là tên file, cấm `/`, `\`, `:`, `?`, `=`, `#`)
+  - `display_name`: `str` (`1..120`, bỏ ký tự điều khiển, cấm `<`, `>`, `://`)
+- **Response `200 OK`:** `{"saved": 1, "updated": 0, "skipped": 0}` (`skipped` = vượt giới hạn 500 tên/thiết bị).
+- **Quyền riêng tư:** chỉ là metadata phần mềm (tên sản phẩm trong file `.exe`), không phải dữ liệu hoạt động. Bị xóa cùng thiết bị và khi phụ huynh bấm "Xóa toàn bộ dữ liệu".
+- **Thứ tự tra tên trong báo cáo:** bảng chuẩn `APP_DISPLAY_NAMES` → danh bạ thiết bị báo → tên file viết lại. Danh bạ không bao giờ ghi đè bảng chuẩn.
+
 ---
 
 ## 7. Nhóm `/commands` — Lệnh khẩn WebSocket (< 5 giây)
@@ -133,7 +144,7 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 | Protocol / Method | Path | Auth | CSRF | Mô tả |
 |---|---|---|---|---|
 | `WS` / `WSS` | `/commands/ws/{device_id}` | Header `Authorization: Bearer <jwt>` | Không | Kênh push lệnh khẩn + `ping`/`pong` keep-alive (đóng `4401` khi unauthorized) |
-| `POST` | `/commands/send/{device_id}` | Cookie (`parent`/`admin`) | Có | Đẩy lệnh `lock_now`, `unlock`, `add_minutes`, `wipe_local_cache` tới thiết bị và ghi `AuditLog` |
+| `POST` | `/commands/send/{device_id}` | Cookie (`parent`) | Có | Đẩy lệnh `lock_now`, `unlock`, `add_minutes`, `wipe_local_cache` tới thiết bị và ghi `AuditLog` |
 
 ### Chi tiết Schema `/commands`
 - **`POST /commands/send/{device_id}`**:
@@ -146,11 +157,12 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 
 | Method | Path | Auth | Mô tả |
 |---|---|---|---|
-| `GET` | `/reports/{child_id}/daily` | Cookie (`parent`, `admin`, `child-view`) | Thời lượng sử dụng theo từng ngày (mặc định 7 ngày) |
-| `GET` | `/reports/{child_id}/weekly` | Cookie (`parent`, `admin`, `child-view`) | Tổng hợp thời lượng theo tuần |
-| `GET` | `/reports/{child_id}/top-apps` | Cookie (`parent`, `admin`, `child-view`) | Top 10 ứng dụng sử dụng nhiều nhất (từ `app_stop`) |
-| `GET` | `/reports/{child_id}/top-domains` | Cookie (`parent`, `admin`, `child-view`) | Top 10 tên miền cấp hai eTLD+1 truy cập nhiều nhất (từ `domain_query`) |
-| `GET` | `/reports/{child_id}/blocked` | Cookie (`parent`, `admin`, `child-view`) | Thống kê số lần bị chặn app/domain |
+| `GET` | `/reports/{child_id}/daily` | Cookie (`parent`, `child-view`) | Tóm tắt một ngày: `date`, `total_minutes`, `blocked_count`, `apps` (phút theo app), `hourly` (24 giờ). Query: `target_date`, `tz_offset_min` (mặc định 0 = UTC; web gửi múi giờ trình duyệt, vd 420) |
+| `GET` | `/reports/{child_id}/weekly` | Cookie (`parent`, `child-view`) | `trend`: phút sử dụng mỗi ngày trong `num_days` ngày gần nhất (mặc định 7). Query: `num_days`, `tz_offset_min` |
+| `GET` | `/reports/{child_id}/top-apps` | Cookie (`parent`, `child-view`) | Top 10 ứng dụng sử dụng nhiều nhất (từ `app_stop`) |
+| `GET` | `/reports/{child_id}/top-domains` | Cookie (`parent`, `child-view`) | Top 10 tên miền cấp hai eTLD+1 truy cập nhiều nhất (từ `domain_query`) |
+| `GET` | `/reports/{child_id}/blocked` | Cookie (`parent`, `child-view`) | Thống kê số lần bị chặn app/domain |
+| `GET` | `/reports/{child_id}/activity-slots` | Cookie (`parent`, `child-view`) | Ma trận khung giờ hoạt động (mặc định 4 ngày × 96 ô 15 phút) kèm tên app thân thiện mỗi ô. Query: `days` (1–14, mặc định 4), `slot_min` (5–60, mặc định 15), `tz_offset_min` (−720–840, mặc định 420 = UTC+7) |
 
 - **Kiểm tra quyền (IDOR/RBAC):** `child-view` chỉ được phép truy vấn đúng `session.child_id == child_id` (khác → `403`); `parent` phải là chủ sở hữu `Child.parent_id == parent.id` (khác → `404`).
 
@@ -160,7 +172,7 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 
 | Method | Path | Auth | Mô tả |
 |---|---|---|---|
-| `GET` | `/audit` | Cookie (`parent`, `admin`, `child-view`) | Lấy danh sách `AuditLog` chỉ đọc (lọc theo `?child_id=...`); `child-view` chỉ xem được log của chính mình |
+| `GET` | `/audit` | Cookie (`parent`, `child-view`) | Lấy danh sách `AuditLog` chỉ đọc (lọc theo `?child_id=...`); `child-view` chỉ xem được log của chính mình |
 
 ---
 
@@ -168,9 +180,9 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 
 | Method | Path | Auth | CSRF | Mô tả |
 |---|---|---|---|---|
-| `GET` | `/requests` | Cookie (`parent`, `admin`, `child-view`) | Không | Danh sách yêu cầu *Xin thêm giờ* / *Báo chặn nhầm* (`child-view` chỉ xem của mình) |
-| `GET` | `/requests/api` | Cookie (`parent`, `admin`) | Không | Danh sách JSON yêu cầu của trẻ thuộc phụ huynh |
-| `POST` | `/requests/{request_id}/respond` | Cookie (`parent`/`admin`) | Có | Phụ huynh Duyệt/Từ chối (`approved`/`rejected`), tự đẩy WS `add_minutes` hoặc mở `custom_allowed_domains` (ký Ed25519) + ghi event `override_granted` |
+| `GET` | `/requests` | Cookie (`parent`, `child-view`) | Không | Danh sách yêu cầu *Xin thêm giờ* / *Báo chặn nhầm* (`child-view` chỉ xem của mình) |
+| `GET` | `/requests/api` | Cookie (`parent`) | Không | Danh sách JSON yêu cầu của trẻ thuộc phụ huynh |
+| `POST` | `/requests/{request_id}/respond` | Cookie (`parent`) | Có | Phụ huynh Duyệt/Từ chối (`approved`/`rejected`), tự đẩy WS `add_minutes` hoặc mở `custom_allowed_domains` (ký Ed25519) + ghi event `override_granted` |
 
 ---
 
@@ -178,7 +190,20 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 
 | Method | Path | Auth | CSRF | Mô tả |
 |---|---|---|---|---|
-| `POST` | `/privacy/{child_id}/delete-all` | Cookie (`parent`/`admin`) | Có | Xóa toàn bộ `Event` và `ChildRequest` của trẻ trên Server DB + gửi lệnh `wipe_local_cache` xóa `ogk_agent.db` trên Agent |
+| `POST` | `/privacy/{child_id}/delete-all` | Cookie (`parent`) | Có | Xóa toàn bộ `Event` và `ChildRequest` của trẻ trên Server DB + gửi lệnh `wipe_local_cache` xóa `ogk_agent.db` trên Agent |
+
+---
+
+## 11b. Nhóm `/admin` — Quản trị tài khoản (vai trò `admin`)
+
+Tối thiểu quyền: admin chỉ quản lý tài khoản. Mọi API báo cáo, policy, lệnh, thiết bị, yêu cầu, nhật ký và xóa dữ liệu trả `403` cho admin. Thao tác của admin được ghi vào `AuditLog` của chính gia đình bị tác động (`actor_role="admin"`).
+
+| Method | Path | Auth | CSRF | Mô tả |
+|---|---|---|---|---|
+| `GET` | `/admin/parents` | Cookie (`admin`) | Không | Danh sách phụ huynh: `email`, `created_at`, `locked`, `failed_login_count`, các bé (`name`, `age_group`, `device_count`). Không có dữ liệu hoạt động |
+| `POST` | `/admin/parents` | Cookie (`admin`) | Có | Tạo tài khoản phụ huynh (`email`, `password` ≥ 10 ký tự) |
+| `POST` | `/admin/parents/{parent_id}/unlock` | Cookie (`admin`) | Có | Mở khóa tài khoản bị khóa 15 phút do sai mật khẩu 5 lần |
+| `POST` | `/admin/children` | Cookie (`admin`) | Có | Tạo hồ sơ trẻ cho phụ huynh (`parent_id`, `name`, `age_group`) |
 
 ---
 
@@ -188,11 +213,13 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 
 | Method | Path | Auth | CSRF | Mô tả |
 |---|---|---|---|---|
-| `GET` | `/dashboard/transparency/{child_id}/export.json` | Cookie (`parent`, `admin`, `child-view`) | Không | Xuất dữ liệu sử dụng & audit log của trẻ dạng JSON |
+| `GET` | `/dashboard/transparency/{child_id}/export.json` | Cookie (`parent`, `child-view`) | Không | Xuất dữ liệu sử dụng & audit log của trẻ dạng JSON |
 | `GET` | `/auth/me` | Cookie (`parent`, `admin`, `child-view`) | Không | Trả về thông tin phiên hiện tại (`parent_id`, `email`, `role`, `child_id`, `csrf_token`) cho React SPA |
-| `GET` | `/children/overview` | Cookie (`parent`, `admin`, `child-view`) | Không | Trả về JSON danh sách trẻ, thiết bị (`is_online`), và số yêu cầu chờ duyệt cho React SPA |
-| `POST` | `/children` | Cookie (`parent`/`admin`) | Header `X-CSRF-Token` | Tạo hồ sơ trẻ mới bằng JSON (`name`, `age_group`) |
-| `GET` | `/devices/{device_id}/policy` | Cookie (`parent`/`admin`) | Không | Lấy JSON Policy hiện hành của thiết bị cho trang React Policy Editor |
+| `GET` | `/children/overview` | Cookie (`parent`, `child-view`) | Không | Trả về JSON danh sách trẻ, thiết bị (`is_online`), và số yêu cầu chờ duyệt cho React SPA |
+| `POST` | `/children` | Cookie (`parent`) | Header `X-CSRF-Token` | Tạo hồ sơ trẻ mới bằng JSON (`name`, `age_group`) |
+| `GET` | `/devices/{device_id}/policy` | Cookie (`parent`) | Không | Lấy JSON Policy hiện hành của thiết bị cho trang React Policy Editor |
+| `GET` | `/devices/alerts` | Cookie (`parent`, `child-view`) | Không | Lấy danh sách cảnh báo chưa xác nhận của thiết bị: ngắt kết nối và cảnh báo an ninh (`alert_type="child_account_is_admin"`) |
+| `POST` | `/devices/alerts/{alert_id}/ack` | Cookie (`parent`) | Header `X-CSRF-Token` | Đánh dấu cảnh báo ngắt kết nối là đã đọc/xác nhận |
 
 ---
 
@@ -214,7 +241,9 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 | 11 | `POST` | `/policy/{device_id}` | Policy | Phụ huynh lưu Policy mới → Server ký Ed25519 & ghi `AuditLog` |
 | 12 | `GET` | `/policy/{device_id}` | Policy | Agent tải Policy mới nhất kèm chữ ký Ed25519 |
 | 13 | `POST` | `/policy/heartbeat/{device_id}` | Policy | Agent báo sống mỗi 60s, gửi trạng thái & nhận lệnh/version mới nhất |
+| 13b | `POST` | `/policy/disconnect/{device_id}` | Policy | Agent báo ngắt kết nối tức thì và lưu `DeviceAlert` cảnh báo phụ huynh |
 | 14 | `POST` | `/events/batch` | Events | Agent đẩy lô sự kiện telemetry (idempotent theo `event_id`) |
+| 14b | `POST` | `/events/app-names` | Events | Agent báo danh bạ tên hiển thị app đọc từ file `.exe` (xem mục 6) |
 | 15 | `WS` | `/commands/ws/{device_id}` | Commands | Kênh WebSocket đẩy lệnh khẩn `< 5s` (`lock_now`, `unlock`, `add_minutes`, `wipe_local_cache`) |
 | 16 | `POST` | `/commands/send/{device_id}` | Commands | Phụ huynh bấm nút gửi lệnh khẩn tới Agent qua WebSocket |
 | 17 | `GET` | `/reports/{child_id}/daily` | Reports | Thống kê tổng thời lượng & số lần chặn trong ngày |
@@ -222,6 +251,7 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 | 19 | `GET` | `/reports/{child_id}/top-apps` | Reports | Top ứng dụng dùng nhiều nhất |
 | 20 | `GET` | `/reports/{child_id}/top-domains` | Reports | Top tên miền cấp hai (eTLD+1) truy cập nhiều nhất |
 | 21 | `GET` | `/reports/{child_id}/blocked` | Reports | Thống kê app/domain bị chặn |
+| 21b | `GET` | `/reports/{child_id}/activity-slots` | Reports | Ma trận khung giờ hoạt động theo ô 15 phút cho heatmap trang Báo cáo |
 | 22 | `GET` | `/requests/api` | Requests | API JSON lấy danh sách yêu cầu NT3 cho React UI |
 | 23 | `POST` | `/requests/{request_id}/respond` | Requests | Phụ huynh Duyệt / Từ chối yêu cầu NT3 (tự đẩy WS/cập nhật Policy) |
 | 24 | `GET` | `/audit` | Audit | Nhật ký thay đổi luật chỉ đọc (JSON) |
@@ -230,5 +260,11 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 | 27 | `POST` | `/children` | SPA JSON | Tạo hồ sơ trẻ mới từ React UI |
 | 28 | `GET` | `/devices/{device_id}/policy` | SPA JSON | Lấy JSON Policy hiện hành của thiết bị cho trang React Policy Editor |
 | 29 | `GET` | `/dashboard/transparency/{child_id}/export.json` | Export JSON | Xuất toàn bộ dữ liệu minh bạch của trẻ ra file JSON |
+| 30 | `GET` | `/devices/alerts` | SPA JSON | Lấy danh sách cảnh báo ngắt kết nối thiết bị chưa xác nhận |
+| 31 | `POST` | `/devices/alerts/{alert_id}/ack` | SPA JSON | Phụ huynh xác nhận đã đọc cảnh báo ngắt kết nối thiết bị |
+| 32 | `GET` | `/admin/parents` | Admin | Danh sách phụ huynh & hồ sơ trẻ (không có dữ liệu hoạt động) |
+| 33 | `POST` | `/admin/parents` | Admin | Tạo tài khoản phụ huynh |
+| 34 | `POST` | `/admin/parents/{parent_id}/unlock` | Admin | Mở khóa tài khoản phụ huynh bị khóa do sai mật khẩu |
+| 35 | `POST` | `/admin/children` | Admin | Tạo hồ sơ trẻ cho phụ huynh |
 
 *(Ngoài 29 API + 1 WebSocket trên còn có `GET /docs`, `GET /openapi.json` của FastAPI Swagger.)*

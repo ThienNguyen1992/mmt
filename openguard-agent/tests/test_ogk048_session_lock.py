@@ -88,3 +88,29 @@ def test_session_lock_pauses_screen_time_immediately(isolated_db: Path) -> None:
     runtime._user_session_locked = True
     counter._tick(TICK_INTERVAL_SEC, now=day)
     assert counter._quota_used_sec == 2 * TICK_INTERVAL_SEC
+
+
+def test_tray_telemetry_bridge_reports_win_l_session_lock() -> None:
+    from unittest.mock import MagicMock
+
+    from agent.tray.tray_app import TrayTelemetryBridge
+
+    fake_resp = MagicMock()
+    fake_resp.status_code = 200
+    fake_resp.json.return_value = {"ok": True, "should_lock": False}
+    fake_session = MagicMock()
+    fake_session.post.return_value = fake_resp
+
+    bridge = TrayTelemetryBridge(
+        ipc_base_url="http://127.0.0.1:17321",
+        token_provider=lambda: "tok-123",
+        session=fake_session,
+        lock_fn=lambda: True,
+        idle_fn=lambda: 0.0,
+        fg_fn=lambda: "chrome.exe",
+        session_lock_fn=lambda: True,
+    )
+    res = bridge.send_heartbeat_once()
+    assert res == {"ok": True, "should_lock": False}
+    sent_json = fake_session.post.call_args.kwargs["json"]
+    assert sent_json["session_locked"] is True

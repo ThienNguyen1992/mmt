@@ -193,3 +193,42 @@ def test_post_policy_idor_and_child_view_blocked(policy_env):
         ).status_code
         == 403
     )
+
+
+def test_policy_history_pagination_and_idor(policy_env):
+    client, _, ids = policy_env
+    dev_a = ids["dev_a"]
+
+    login_a = client.post(
+        "/auth/login",
+        json={"email": "pa027@example.com", "password": "StrongPass123!"},
+    )
+    csrf_a = {"X-CSRF-Token": login_a.json()["csrf_token"]}
+
+    for idx in range(1, 13):
+        res = client.post(
+            f"/policy/{dev_a}",
+            json={"content": PolicyContent(quota_weekday_min=30 + idx).model_dump()},
+            headers=csrf_a,
+        )
+        assert res.status_code == 200
+
+    p1 = client.get(f"/policy/{dev_a}/history?page=1&page_size=10")
+    assert p1.status_code == 200
+    d1 = p1.json()
+    assert (d1["page"], d1["pages"], d1["total"], len(d1["items"])) == (1, 2, 12, 10)
+    assert d1["items"][0]["version"] == 12
+    assert any("41 phút thành 42 phút" in c["text"] for c in d1["items"][0]["changes"])
+
+    p2 = client.get(f"/policy/{dev_a}/history?page=2&page_size=10")
+    assert p2.status_code == 200
+    d2 = p2.json()
+    assert (d2["page"], len(d2["items"])) == (2, 2)
+    assert d2["items"][-1]["version"] == 1
+
+    # Parent B cannot read Parent A's policy history
+    client.post(
+        "/auth/login",
+        json={"email": "pb027@example.com", "password": "StrongPass123!"},
+    )
+    assert client.get(f"/policy/{dev_a}/history").status_code == 404

@@ -1,3 +1,5 @@
+"""Cấu hình logger xoay vòng tệp tin (RotatingFileHandler) và luồng console cho Agent."""
+
 import logging
 import os
 from logging.handlers import RotatingFileHandler
@@ -6,6 +8,11 @@ from agent.core import config as agent_config
 
 
 def get_logger(name: str = "ogk_agent") -> logging.Logger:
+    """Khởi tạo hoặc lấy lại Logger chuẩn có ghi ra console và tệp `logs/agent.log`.
+
+    Ví dụ Input: name="sync_client"
+    Ví dụ Output: Đối tượng logging.Logger đã gắn StreamHandler và RotatingFileHandler
+    """
     logger = logging.getLogger(name)
     if logger.handlers:
         return logger

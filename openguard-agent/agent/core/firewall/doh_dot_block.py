@@ -1,4 +1,4 @@
-"""Firewall rules blocking DoT (TCP/853) and public DoH bootstrap IPs (TCP/UDP 443) (OGK-104)."""
+"""Rule Firewall chặn DoT (TCP/853) và các IP khởi tạo DoH công cộng (TCP/UDP 443) (OGK-104)."""
 
 from __future__ import annotations
 
@@ -6,10 +6,12 @@ from shared.network_constants import DOH_UPSTREAM_HOST
 
 from agent.core.firewall.rule_manager import FirewallRuleManager, FirewallRuleSpec
 
+# Cổng mạng chuẩn của giao thức DNS-over-TLS (DoT).
 DOT_PORT = "853"
+# Cổng HTTPS/QUIC dùng cho giao thức DNS-over-HTTPS (DoH).
 DOH_PORT = "443"
 
-# Pure DNS resolver IPs for public DoH endpoints (does not block CDN/search websites).
+# Các IP phân giải DNS thuần túy của máy chủ DoH công cộng (không chặn nhầm CDN hay trang tìm kiếm).
 DOH_BOOTSTRAP_IPV4: tuple[str, ...] = (
     "8.8.8.8",
     "8.8.4.4",
@@ -19,6 +21,7 @@ DOH_BOOTSTRAP_IPV4: tuple[str, ...] = (
     "149.112.112.112",
 )
 
+# Các địa chỉ IPv6 của máy chủ DoH công cộng cần chặn ở TCP/UDP 443 để chống vượt rào DNS.
 DOH_BOOTSTRAP_IPV6: tuple[str, ...] = (
     "2001:4860:4860::8888",
     "2001:4860:4860::8844",
@@ -33,7 +36,11 @@ def build_doh_dot_block_specs(
     trusted_doh_ip: str = DOH_UPSTREAM_HOST,
     include_ipv6: bool = True,
 ) -> list[FirewallRuleSpec]:
-    """Build outbound block rules for DoT (TCP/853) and DoH bootstrap IPs (TCP/UDP 443)."""
+    """Tạo danh sách rule chặn DoT (TCP/853) và IP bootstrap DoH (TCP/UDP 443).
+
+    Ví dụ Input: trusted_doh_ip="94.140.14.14", include_ipv6=True
+    Ví dụ Output: [FirewallRuleSpec(name="BlockDoT_TCP853_Outbound", ...), ...] (5 rule)
+    """
     ipv4_targets = [ip for ip in DOH_BOOTSTRAP_IPV4 if ip != trusted_doh_ip]
     ipv4_csv = ",".join(ipv4_targets)
 
@@ -96,7 +103,7 @@ def build_doh_dot_block_specs(
 
 
 class DoHDoTBlocker:
-    """Applies and tears down DoT/DoH anti-bypass Windows Firewall rules."""
+    """Áp dụng và gỡ bỏ các rule Windows Firewall chống vượt rào qua DoT/DoH."""
 
     def __init__(
         self,
@@ -104,12 +111,22 @@ class DoHDoTBlocker:
         trusted_doh_ip: str = DOH_UPSTREAM_HOST,
         include_ipv6: bool = True,
     ) -> None:
+        """Khởi tạo DoHDoTBlocker với trình quản lý rule, IP DoH tin cậy và tùy chọn IPv6.
+
+        Ví dụ Input: trusted_doh_ip="94.140.14.14", include_ipv6=True
+        Ví dụ Output: DoHDoTBlocker(trusted_doh_ip="94.140.14.14", include_ipv6=True)
+        """
         self._mgr = manager or FirewallRuleManager()
         self.trusted_doh_ip = trusted_doh_ip
         self.include_ipv6 = include_ipv6
         self._active = False
 
     def enable(self) -> bool:
+        """Bật toàn bộ các rule chặn DoT/DoH trên Windows Firewall.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: True (nếu áp dụng thành công)
+        """
         ok = self._mgr.apply(
             build_doh_dot_block_specs(
                 trusted_doh_ip=self.trusted_doh_ip,
@@ -120,6 +137,11 @@ class DoHDoTBlocker:
         return ok
 
     def disable(self) -> None:
+        """Gỡ toàn bộ các rule chặn DoT/DoH đã tạo khỏi Windows Firewall.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: None
+        """
         for spec in build_doh_dot_block_specs(
             trusted_doh_ip=self.trusted_doh_ip,
             include_ipv6=self.include_ipv6,

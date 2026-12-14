@@ -1,4 +1,4 @@
-"""Local L2/L3/L4 network diagnostics (ARP, ICMP Ping, Gateway, Server TCP) (OGK-095)."""
+"""Chẩn đoán mạng tầng L2/L3/L4 cục bộ (ARP, ICMP Ping, Gateway, Server TCP) (OGK-095)."""
 
 from __future__ import annotations
 
@@ -14,24 +14,34 @@ from shared.network_constants import HTTPS_API_PORT, LOOPBACK_IP
 
 from agent.core.config import load_config
 
+# Biểu thức chính quy trích xuất IP gateway mặc định từ lệnh `route print 0.0.0.0`
 _ROUTE_ZERO_RE = re.compile(
     r"^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d{1,3}(?:\.\d{1,3}){3})\s+\S+\s+\d+\s*$",
     re.MULTILINE,
 )
+# Biểu thức chính quy trích xuất IP Default Gateway từ đầu ra lệnh `ipconfig` (Anh/Việt)
 _IPCONFIG_GW_RE = re.compile(
     r"(?:Default Gateway|Cổng mặc định)[^:\n]*:\s*(\d{1,3}(?:\.\d{1,3}){3})",
     re.IGNORECASE,
 )
+# Biểu thức chính quy lấy tỷ lệ % mất gói tin từ kết quả lệnh `ping`
 _PING_LOSS_RE = re.compile(r"\((\d+)\s*%\s*(?:loss|mất)", re.IGNORECASE)
+# Biểu thức chính quy lấy độ trễ trung bình (ms) từ kết quả lệnh `ping`
 _PING_AVG_RE = re.compile(r"(?:Average|Trung bình)\s*=\s*(\d+)\s*ms", re.IGNORECASE)
+# Biểu thức chính quy lấy số gói tin đã nhận từ kết quả lệnh `ping`
 _PING_RCVD_RE = re.compile(r"(?:Received|Đã nhận)\s*=\s*(\d+)", re.IGNORECASE)
+# Biểu thức chính quy phân tích từng dòng IP - MAC - loại bản ghi trong bảng `arp -a`
 _ARP_ENTRY_RE = re.compile(
     r"^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+([0-9a-fA-F]{2}(?:[:-][0-9a-fA-F]{2}){5})\s+(\S+)\s*$"
 )
 
 
 def parse_default_gateway_from_route(output: str) -> str | None:
-    """Extract default gateway IPv4 from ``route print 0.0.0.0`` or ``ipconfig`` output."""
+    """Trích xuất địa chỉ IPv4 của gateway mặc định từ output `route print` hoặc `ipconfig`.
+
+    Ví dụ Input: output="0.0.0.0 0.0.0.0 192.168.1.1 192.168.1.10 25"
+    Ví dụ Output: "192.168.1.1"
+    """
     match = _ROUTE_ZERO_RE.search(output)
     if match:
         return match.group(1)
@@ -42,7 +52,10 @@ def parse_default_gateway_from_route(output: str) -> str | None:
 
 
 def get_default_gateway_ip() -> str | None:
-    """Detect the active default gateway dynamically on Windows."""
+    """Tự động phát hiện địa chỉ IP Default Gateway đang hoạt động trên Windows.
+
+    Ví dụ Output: "192.168.1.1" (hoặc None nếu không tìm thấy gateway)
+    """
     proc = subprocess.run(
         ["route", "print", "0.0.0.0"],
         capture_output=True,
@@ -68,7 +81,11 @@ def get_default_gateway_ip() -> str | None:
 
 
 def parse_ping_output(text: str) -> dict[str, Any]:
-    """Parse English or Vietnamese Windows ``ping`` output into reachable/loss/avg_ms."""
+    """Phân tích đầu ra lệnh `ping` tiếng Anh hoặc tiếng Việt thành reachable/loss/avg_ms.
+
+    Ví dụ Input: text="Packets: Sent = 1, Received = 1 (0% loss), Average = 12ms"
+    Ví dụ Output: {"reachable": True, "loss_pct": 0.0, "avg_ms": 12.0}
+    """
     loss_match = _PING_LOSS_RE.search(text)
     avg_match = _PING_AVG_RE.search(text)
     rcvd_match = _PING_RCVD_RE.search(text)
@@ -92,7 +109,11 @@ def parse_ping_output(text: str) -> dict[str, Any]:
 
 
 def ping_host(host: str, count: int = 1, timeout_ms: int = 500) -> dict[str, Any]:
-    """Run ICMP ping to ``host`` and parse reachability, packet loss, and avg RTT."""
+    """Chạy ICMP ping tới `host` và trả về trạng thái kết nối, tỷ lệ mất gói và RTT.
+
+    Ví dụ Input: host="8.8.8.8", count=1, timeout_ms=500
+    Ví dụ Output: {"reachable": True, "loss_pct": 0.0, "avg_ms": 15.0, "host": "8.8.8.8"}
+    """
     proc = subprocess.run(
         ["ping", "-n", str(count), "-w", str(timeout_ms), host],
         capture_output=True,
@@ -108,7 +129,11 @@ def ping_host(host: str, count: int = 1, timeout_ms: int = 500) -> dict[str, Any
 
 
 def check_tcp_port(host: str, port: int, timeout_sec: float = 0.5) -> dict[str, Any]:
-    """Verify L4 TCP reachability to ``(host, port)`` and measure connect latency."""
+    """Kiểm tra kết nối TCP tầng L4 tới `(host, port)` và đo độ trễ bắt tay kết nối.
+
+    Ví dụ Input: host="127.0.0.1", port=8443, timeout_sec=0.5
+    Ví dụ Output: {"host": "127.0.0.1", "port": 8443, "reachable": True, "rtt_ms": 1.2, ...}
+    """
     start = time.perf_counter()
     try:
         with socket.create_connection((host, int(port)), timeout=timeout_sec):
@@ -131,7 +156,11 @@ def check_tcp_port(host: str, port: int, timeout_sec: float = 0.5) -> dict[str, 
 
 
 def parse_arp_table(output: str) -> list[dict[str, str]]:
-    """Parse Windows ``arp -a`` output into IP, MAC, and entry type dicts."""
+    """Phân tích đầu ra lệnh `arp -a` trên Windows thành danh sách dict IP, MAC và type.
+
+    Ví dụ Input: output="  192.168.1.1           aa-bb-cc-dd-ee-ff     dynamic"
+    Ví dụ Output: [{"ip": "192.168.1.1", "mac": "aa-bb-cc-dd-ee-ff", "type": "dynamic"}]
+    """
     entries: list[dict[str, str]] = []
     for line in output.splitlines():
         match = _ARP_ENTRY_RE.match(line)
@@ -147,7 +176,10 @@ def parse_arp_table(output: str) -> list[dict[str, str]]:
 
 
 def get_arp_table() -> list[dict[str, str]]:
-    """Read local L2 ARP neighbor cache via ``arp -a``."""
+    """Đọc bảng hàng xóm L2 ARP cục bộ bằng lệnh `arp -a`.
+
+    Ví dụ Output: [{"ip": "192.168.1.1", "mac": "aa-bb-cc-dd-ee-ff", "type": "dynamic"}]
+    """
     proc = subprocess.run(
         ["arp", "-a"],
         capture_output=True,
@@ -161,7 +193,11 @@ def get_arp_table() -> list[dict[str, str]]:
 
 
 def classify_connectivity(gateway_ok: bool, internet_ok: bool, server_ok: bool) -> str:
-    """Classify overall fault domain from L3/L4 diagnostic probes."""
+    """Phân loại vùng lỗi kết nối tổng thể dựa trên kết quả thăm dò Gateway, WAN và Server.
+
+    Ví dụ Input: gateway_ok=True, internet_ok=True, server_ok=False
+    Ví dụ Output: "server_down"
+    """
     if not gateway_ok:
         return "lan_down"
     if not internet_ok:
@@ -175,6 +211,11 @@ def _resolve_server_target(
     server_host: str | None,
     server_port: int | None,
 ) -> tuple[str, int]:
+    """Xác định cặp `(host, port)` của máy chủ cần kiểm tra từ tham số hoặc `agent_config`.
+
+    Ví dụ Input: server_host=None, server_port=None
+    Ví dụ Output: ("127.0.0.1", 8443)
+    """
     if server_host is not None and server_port is not None:
         return server_host, int(server_port)
     try:
@@ -194,7 +235,11 @@ def run_full_diagnostics(
     tcp_fn: Callable[[str, int], dict[str, Any]] = check_tcp_port,
     arp_fn: Callable[[], list[dict[str, str]]] = get_arp_table,
 ) -> dict[str, Any]:
-    """Run Gateway ICMP, WAN ICMP, Server TCP, and ARP table diagnostics concurrently."""
+    """Chạy song song các phép đo Gateway ICMP, WAN ICMP, Server TCP và đọc bảng ARP.
+
+    Ví dụ Input: server_host="127.0.0.1", server_port=8443
+    Ví dụ Output: {"status": "healthy", "gateway_ip": "192.168.1.1", "arp_entries": [...]}
+    """
     host, port = _resolve_server_target(server_host, server_port)
     gateway_ip = gateway_fn()
 

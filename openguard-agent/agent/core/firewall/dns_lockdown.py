@@ -1,4 +1,4 @@
-"""DNS port 53 outbound lockdown + browser DoH Registry policy & DoH upstream switch (OGK-103)."""
+"""Khóa cổng DNS 53 chiều đi, tắt DoH trình duyệt qua Registry và chuyển upstream sang DoH."""
 
 from __future__ import annotations
 
@@ -13,7 +13,9 @@ from agent.core.logger import get_logger
 
 logger = get_logger("firewall.dns_lockdown")
 
+# Đường dẫn Registry HKLM cấu hình chính sách tắt DoH trên trình duyệt Google Chrome.
 CHROME_POLICY_REG_PATH = r"SOFTWARE\Policies\Google\Chrome"
+# Đường dẫn Registry HKLM cấu hình chính sách tắt DoH trên trình duyệt Microsoft Edge.
 EDGE_POLICY_REG_PATH = r"SOFTWARE\Policies\Microsoft\Edge"
 
 
@@ -21,11 +23,14 @@ def build_dns_lockdown_specs(
     trusted_doh_ip: str = DOH_UPSTREAM_HOST,
     trusted_server_ip: str | None = None,
 ) -> list[FirewallRuleSpec]:
-    """Build outbound DNS block specs (v4+v6) plus explicit Trusted DoH/Server allow rules.
+    """Tạo danh sách rule Firewall chặn UDP/TCP 53 chiều đi và cho phép Trusted DoH/Server.
 
-    Note: Because Windows ``netsh`` Explicit Block overrides Explicit Allow on overlapping
-    filters, outbound UDP/TCP 53 is blocked globally while the Agent resolves upstream via
-    ``DoHUpstreamClient`` over TLS/443 to ``trusted_doh_ip``.
+    Lưu ý: Vì ``netsh`` ưu tiên Explicit Block hơn Explicit Allow trên bộ lọc trùng nhau,
+    lưu lượng UDP/TCP 53 ra ngoài bị chặn toàn cục trong khi Agent phân giải qua
+    ``DoHUpstreamClient`` (TLS/443 tới ``trusted_doh_ip``).
+
+    Ví dụ Input: trusted_doh_ip="94.140.14.14", trusted_server_ip="192.168.1.10"
+    Ví dụ Output: [FirewallRuleSpec(name="AllowTrustedServer_TCP8443", ...), ...]
     """
     specs = [
         FirewallRuleSpec(
@@ -74,7 +79,11 @@ def configure_browser_doh_policies(
     disable_doh: bool = True,
     reg_module: Any = None,
 ) -> dict[str, bool]:
-    """Set or clear ``DnsOverHttpsMode='off'`` for Chrome/Edge under HKLM Policies."""
+    """Thiết lập hoặc gỡ giá trị ``DnsOverHttpsMode='off'`` trong Registry HKLM cho Chrome/Edge.
+
+    Ví dụ Input: disable_doh=True
+    Ví dụ Output: {"chrome": True, "edge": True}
+    """
     results = {"chrome": False, "edge": False}
     if reg_module is None:
         if sys.platform != "win32":
@@ -108,7 +117,7 @@ def configure_browser_doh_policies(
 
 
 class DNSLockdown:
-    """Enforces DNS port 53 lockdown and switches DNS Proxy upstream to RFC 8484 DoH."""
+    """Áp dụng khóa cổng DNS 53 trên Firewall và chuyển upstream DNS Proxy sang DoH RFC 8484."""
 
     def __init__(
         self,
@@ -119,6 +128,11 @@ class DNSLockdown:
         trusted_server_ip: str | None = None,
         apply_browser_policies: bool = True,
     ) -> None:
+        """Khởi tạo bộ khóa DNS với trình quản lý Firewall, resolver và cấu hình DoH tin cậy.
+
+        Ví dụ Input: trusted_doh_ip="94.140.14.14", apply_browser_policies=True
+        Ví dụ Output: DNSLockdown(trusted_doh_ip="94.140.14.14", ...)
+        """
         self._mgr = manager or FirewallRuleManager()
         self.resolver = resolver
         self.doh_client = doh_client or DoHUpstreamClient(
@@ -131,7 +145,11 @@ class DNSLockdown:
         self._attached_doh = False
 
     def enable(self) -> bool:
-        """Apply DNS lockdown firewall rules and attach DoH client to UpstreamResolver."""
+        """Áp dụng các rule khóa DNS 53, gắn DoH client cho resolver và tắt DoH trình duyệt.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: True (nếu áp dụng rule thành công)
+        """
         specs = build_dns_lockdown_specs(
             trusted_doh_ip=self.trusted_doh_ip,
             trusted_server_ip=self.trusted_server_ip,
@@ -147,7 +165,11 @@ class DNSLockdown:
         return ok
 
     def disable(self) -> None:
-        """Remove lockdown rules, clear browser DoH overrides, and detach DoH client."""
+        """Gỡ các rule khóa DNS 53, xóa cấu hình DoH trình duyệt và tách DoH client khỏi resolver.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: None
+        """
         for spec in build_dns_lockdown_specs(
             trusted_doh_ip=self.trusted_doh_ip,
             trusted_server_ip=self.trusted_server_ip,

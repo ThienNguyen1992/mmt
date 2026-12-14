@@ -226,6 +226,7 @@ def test_retention_90_days_deletes_only_expired_records(e8_env) -> None:
             "events_deleted": 1,
             "audit_logs_deleted": 1,
             "child_requests_deleted": 1,
+            "device_alerts_deleted": 0,
         }
         assert db.query(Event).count() == 1
         assert db.query(AuditLog).count() == 1

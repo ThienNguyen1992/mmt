@@ -1,4 +1,4 @@
-"""Background poller fetching pending NT4 notifications over loopback IPC."""
+"""Luồng nền định kỳ lấy các thông báo minh bạch NT4 đang chờ qua kênh loopback IPC."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ logger = get_logger("tray.notification_poller")
 
 
 class NotificationPoller:
-    """Polls Service GET /notifications using X-IPC-Token and dispatches NT4 popups."""
+    """Định kỳ gọi ``GET /notifications`` kèm ``X-IPC-Token`` để hiển thị pop-up NT4 cho trẻ."""
 
     def __init__(
         self,
@@ -25,6 +25,12 @@ class NotificationPoller:
         session: requests.Session | None = None,
         use_tk: bool = False,
     ) -> None:
+        """Khởi tạo bộ thăm dò thông báo với URL IPC, hàm lấy token và chu kỳ polling.
+
+        Ví dụ Input: ipc_base_url="http://127.0.0.1:47200", token_provider=read_ipc_token,
+                     interval_sec=3.0
+        Ví dụ Output: NotificationPoller(ipc_base_url="http://127.0.0.1:47200", ...)
+        """
         self.ipc_base_url = ipc_base_url.rstrip("/")
         self.token_provider = token_provider
         self.on_notification = on_notification
@@ -35,6 +41,11 @@ class NotificationPoller:
         self._thread: threading.Thread | None = None
 
     def poll_once(self) -> list[dict]:
+        """Gọi ``GET /notifications`` một lần, định dạng và hiển thị từng thông báo nhận được.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: [{"type": "quota_warning", "minutes_left": 5}]
+        """
         token = self.token_provider()
         if not token:
             return []
@@ -64,6 +75,11 @@ class NotificationPoller:
             return []
 
     def start(self) -> None:
+        """Khởi chạy luồng nền ``tray-notif-poller`` nếu chưa chạy.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: None
+        """
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop_event.clear()
@@ -73,10 +89,20 @@ class NotificationPoller:
         self._thread.start()
 
     def stop(self) -> None:
+        """Dừng luồng thăm dò thông báo và chờ tối đa 2 giây để luồng kết thúc.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: None
+        """
         self._stop_event.set()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
 
     def _run_loop(self) -> None:
+        """Vòng lặp định kỳ gọi ``poll_once()`` theo chu kỳ ``interval_sec`` cho đến khi dừng.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: None
+        """
         while not self._stop_event.wait(self.interval_sec):
             self.poll_once()

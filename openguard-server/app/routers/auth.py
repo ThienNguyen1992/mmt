@@ -1,3 +1,5 @@
+"""Router xác thực phiên đăng nhập phụ huynh và chế độ xem cho trẻ (/auth)."""
+
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -24,6 +26,13 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 def _set_session_cookie(response: Response, session_token: str) -> None:
+    """Gắn cookie phiên đăng nhập HttpOnly vào HTTP response.
+
+    Ví dụ Input:
+        response=Response(), session_token="tok_abc123"
+    Ví dụ Output:
+        None (response được gắn header Set-Cookie với SESSION_COOKIE_NAME)
+    """
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=session_token,
@@ -37,6 +46,13 @@ def _set_session_cookie(response: Response, session_token: str) -> None:
 @router.post("/register", response_model=RegisterResponse, status_code=201)
 @limiter.limit("5/minute")
 def register(request: Request, payload: RegisterRequest, db: Session = Depends(get_db)):
+    """Đăng ký tài khoản phụ huynh mới nếu email chưa tồn tại.
+
+    Ví dụ Input:
+        payload=RegisterRequest(email="parent@example.com", password="Secret123!")
+    Ví dụ Output:
+        RegisterResponse(id="p-1", email="parent@example.com", role="parent", ...)
+    """
     existing = db.query(Parent).filter(Parent.email == payload.email).first()
     if existing:
         raise HTTPException(status_code=409, detail="Email đã được đăng ký")
@@ -53,12 +69,26 @@ def register(request: Request, payload: RegisterRequest, db: Session = Depends(g
 
 
 def _as_utc(dt: datetime | None) -> datetime | None:
+    """Chuẩn hóa đối tượng datetime về múi giờ UTC (giữ nguyên None nếu đầu vào rỗng).
+
+    Ví dụ Input:
+        dt=datetime(2026, 1, 1, 12, 0, 0)
+    Ví dụ Output:
+        datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    """
     if dt is None:
         return None
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
 def _register_failed_attempt(parent: Parent, db: Session) -> None:
+    """Tăng bộ đếm đăng nhập sai và khóa tạm tài khoản nếu vượt ngưỡng cho phép.
+
+    Ví dụ Input:
+        parent=Parent(id="p-1", failed_login_count=4), db=Session()
+    Ví dụ Output:
+        None (cập nhật failed_login_count và locked_until trong DB)
+    """
     parent.failed_login_count = (parent.failed_login_count or 0) + 1
     if parent.failed_login_count >= settings.login_max_attempts:
         parent.locked_until = datetime.now(timezone.utc) + timedelta(
@@ -75,6 +105,13 @@ def login(
     response: Response,
     db: Session = Depends(get_db),
 ):
+    """Xác thực thông tin đăng nhập phụ huynh, tạo session và cấp CSRF token.
+
+    Ví dụ Input:
+        payload=LoginRequest(email="parent@example.com", password="Secret123!")
+    Ví dụ Output:
+        {"message": "Đăng nhập thành công", "parent_id": "p-1", "role": "parent", ...}
+    """
     now = datetime.now(timezone.utc)
     parent = db.query(Parent).filter(Parent.email == payload.email).first()
 
@@ -125,6 +162,13 @@ def create_child_view_session(
     db: Session = Depends(get_db),
     parent: Parent = Depends(get_current_parent),
 ):
+    """Chuyển phiên phụ huynh sang chế độ xem chỉ đọc cho một hồ sơ trẻ (child-view).
+
+    Ví dụ Input:
+        payload=ChildViewLoginRequest(child_id="child-1"), parent=Parent(id="p-1")
+    Ví dụ Output:
+        {"message": "Đã bật chế độ xem cho trẻ", "role": "child-view", "child_id": "child-1", ...}
+    """
     child = (
         db.query(Child).filter(Child.id == payload.child_id, Child.parent_id == parent.id).first()
     )
@@ -159,6 +203,13 @@ def logout(
     db: Session = Depends(get_db),
     db_session: SessionModel = Depends(get_current_session),
 ):
+    """Thu hồi phiên hiện tại trong DB và xóa cookie phiên khỏi trình duyệt.
+
+    Ví dụ Input:
+        db_session=SessionModel(id="s-1", revoked=False)
+    Ví dụ Output:
+        {"message": "Đã đăng xuất"}
+    """
     db_session.revoked = True
     db.commit()
     response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")

@@ -1,3 +1,5 @@
+"""ORM model và enum định nghĩa các loại sự kiện giám sát hoạt động từ Agent."""
+
 import enum
 
 from sqlalchemy import Column, DateTime, Enum, ForeignKey, Integer, String
@@ -7,6 +9,8 @@ from app.models.parent import gen_uuid, utc_now
 
 
 class EventType(str, enum.Enum):
+    """Tập các loại sự kiện chuẩn hóa mà thiết bị Agent được phép gửi về server."""
+
     app_start = "app_start"
     app_stop = "app_stop"
     domain_query = "domain_query"
@@ -19,6 +23,8 @@ class EventType(str, enum.Enum):
 
 
 class Event(Base):
+    """Bảng events lưu nhật ký sử dụng ứng dụng/tên miền đã tối giản theo chuẩn riêng tư NT2."""
+
     __tablename__ = "events"
 
     id = Column(String, primary_key=True, default=gen_uuid)
@@ -36,4 +42,4 @@ class Event(Base):
     type = Column(Enum(EventType), nullable=False, index=True)
     subject = Column(String(255), nullable=True)  # tên app hoặc tên miền cấp hai (eTLD+1)
     duration_sec = Column(Integer, default=0, nullable=False)
-    policy_id = Column(String, nullable=True)
+    policy_id = Column(String, nullable=True)  # mã policy đang áp dụng lúc phát sinh sự kiện

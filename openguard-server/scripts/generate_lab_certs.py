@@ -15,6 +15,13 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 
 def _write_key(path: Path, key: rsa.RSAPrivateKey) -> None:
+    """Ghi khóa riêng RSA ra tệp PEM định dạng PKCS8 không mã hóa mật khẩu.
+
+    Ví dụ Input:
+        path=Path("certs/ca.key"), key=rsa.generate_private_key(...)
+    Ví dụ Output:
+        None (tệp khóa riêng được ghi xuống đĩa)
+    """
     path.write_bytes(
         key.private_bytes(
             encoding=serialization.Encoding.PEM,
@@ -25,6 +32,13 @@ def _write_key(path: Path, key: rsa.RSAPrivateKey) -> None:
 
 
 def _write_cert(path: Path, cert: x509.Certificate) -> None:
+    """Ghi chứng chỉ số X.509 ra tệp định dạng PEM.
+
+    Ví dụ Input:
+        path=Path("certs/ca.crt"), cert=x509.Certificate(...)
+    Ví dụ Output:
+        None (tệp chứng chỉ được ghi xuống đĩa)
+    """
     path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
 
 
@@ -34,7 +48,13 @@ def generate_lab_certs(
     extra_dns: list[str] | None = None,
     validity_days: int = 365,
 ) -> dict[str, str]:
-    """Sinh ca.key/ca.crt và server.key/server.crt có SAN localhost + 127.0.0.1."""
+    """Sinh ca.key/ca.crt và server.key/server.crt có SAN localhost + 127.0.0.1.
+
+    Ví dụ Input:
+        out_dir=Path("certs"), extra_ips=["192.168.1.10"], validity_days=365
+    Ví dụ Output:
+        {"ca_key": "certs/ca.key", "ca_cert": "certs/ca.crt", "server_sha256": "..."}
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
 
@@ -157,6 +177,13 @@ def generate_lab_certs(
 
 
 def main() -> None:
+    """Điểm vào CLI phân tích tham số dòng lệnh và sinh cặp chứng chỉ TLS Lab.
+
+    Ví dụ Input:
+        CLI args: --out-dir ./certs --ip 192.168.1.10
+    Ví dụ Output:
+        None (in đường dẫn và mã SHA-256 fingerprint ra stdout)
+    """
     parser = argparse.ArgumentParser(description="Sinh TLS certs cho môi trường Lab OpenGuard Kids")
     parser.add_argument(
         "--out-dir",

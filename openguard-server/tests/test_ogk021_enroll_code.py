@@ -141,3 +141,35 @@ def test_create_enrollment_code_validation_idor_csrf_and_rbac(enroll_code_env):
         ).status_code
         == 403
     )
+
+
+def test_create_enrollment_code_reuses_unexpired_code(enroll_code_env):
+    client, session_factory, ids = enroll_code_env
+
+    login_res = client.post(
+        "/auth/login",
+        json={"email": "pa021@example.com", "password": "StrongPass123!"},
+    )
+    csrf_headers = {"X-CSRF-Token": login_res.json()["csrf_token"]}
+
+    first = client.post(
+        "/enroll/create-code",
+        json={"child_id": ids["child_a"], "consent_confirmed": True},
+        headers=csrf_headers,
+    )
+    assert first.status_code == 200
+    second = client.post(
+        "/enroll/create-code",
+        json={"child_id": ids["child_a"], "consent_confirmed": True},
+        headers=csrf_headers,
+    )
+    assert second.status_code == 200
+    assert second.json()["code"] == first.json()["code"]
+    assert second.json()["expires_at"] == first.json()["expires_at"]
+
+    db = session_factory()
+    try:
+        count = db.query(EnrollmentCode).filter(EnrollmentCode.child_id == ids["child_a"]).count()
+        assert count == 1
+    finally:
+        db.close()

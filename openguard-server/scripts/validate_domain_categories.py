@@ -1,4 +1,4 @@
-"""Validate ``data/domain_categories.csv`` (count >= 200, 6 required categories, safe)."""
+"""Kiểm tra tính hợp lệ của ``data/domain_categories.csv`` (>= 200 domain, đủ 6 nhóm)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import csv
 from collections import Counter
 from pathlib import Path
 
+# Số lượng tên miền tối thiểu bắt buộc phải có cho từng nhóm phân loại nội dung.
 MINIMUM_PER_CATEGORY = {
     "education": 45,
     "entertainment": 35,
@@ -14,10 +15,18 @@ MINIMUM_PER_CATEGORY = {
     "inappropriate": 35,
     "uncategorized": 25,
 }
+# Danh sách từ khóa nhạy cảm tuyệt đối không được phép xuất hiện trong tệp dữ liệu mẫu.
 FORBIDDEN_FRAGMENTS = ("porn", "xxx", "sex", "hentai", "xnxx", "xvideos")
 
 
 def validate_csv(csv_path: Path | None = None) -> dict:
+    """Đọc và kiểm tra định dạng, trùng lặp, từ khóa cấm và số lượng từng nhóm trong CSV.
+
+    Ví dụ Input:
+        csv_path=Path("data/domain_categories.csv")
+    Ví dụ Output:
+        {"total": 210, "counts": {"education": 46, "entertainment": 36, ...}}
+    """
     path = csv_path or (Path(__file__).resolve().parents[1] / "data" / "domain_categories.csv")
     if not path.is_file():
         raise FileNotFoundError(f"Không tìm thấy {path}")

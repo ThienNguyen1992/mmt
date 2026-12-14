@@ -1,4 +1,4 @@
-"""90-day data retention service purging expired Events, AuditLogs, and ChildRequests."""
+"""Dịch vụ tự động dọn dẹp dữ liệu quá hạn 90 ngày (Event, AuditLog, ChildRequest)."""
 
 from __future__ import annotations
 
@@ -10,8 +10,10 @@ from sqlalchemy.orm import Session
 from app.database import SessionLocal
 from app.models.audit import AuditLog
 from app.models.child_request import ChildRequest
+from app.models.device_alert import DeviceAlert
 from app.models.event import Event
 
+# Số ngày lưu trữ dữ liệu tối đa mặc định trước khi tự động xóa vĩnh viễn.
 DEFAULT_RETENTION_DAYS = 90
 
 
@@ -20,7 +22,14 @@ def purge_expired_records(
     retention_days: int = DEFAULT_RETENTION_DAYS,
     now: datetime | None = None,
 ) -> dict[str, int]:
-    """Delete Events, AuditLogs, and ChildRequests older than ``retention_days``."""
+    """Xóa các bản ghi Event, AuditLog, ChildRequest và DeviceAlert cũ hơn retention_days ngày.
+
+    Ví dụ Input:
+        db=Session(), retention_days=90, now=datetime(2026, 5, 1, tzinfo=timezone.utc)
+    Ví dụ Output:
+        {"events_deleted": 120, "audit_logs_deleted": 5, "child_requests_deleted": 2,
+         "device_alerts_deleted": 1}
+    """
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=int(retention_days))
 
     deleted_events = db.query(Event).filter(Event.ts < cutoff).delete(synchronize_session=False)
@@ -32,11 +41,17 @@ def purge_expired_records(
         .filter(ChildRequest.created_at < cutoff)
         .delete(synchronize_session=False)
     )
+    deleted_alerts = (
+        db.query(DeviceAlert)
+        .filter(DeviceAlert.created_at < cutoff)
+        .delete(synchronize_session=False)
+    )
     db.commit()
     return {
         "events_deleted": int(deleted_events),
         "audit_logs_deleted": int(deleted_audits),
         "child_requests_deleted": int(deleted_requests),
+        "device_alerts_deleted": int(deleted_alerts),
     }
 
 
@@ -45,7 +60,13 @@ async def run_retention_loop(
     retention_days: int = DEFAULT_RETENTION_DAYS,
     interval_sec: float = 24 * 3600,
 ) -> None:
-    """Periodic 24-hour background retention job started during FastAPI lifespan."""
+    """Vòng lặp nền chạy định kỳ mỗi 24 giờ trong vòng đời FastAPI để dọn dữ liệu cũ.
+
+    Ví dụ Input:
+        stop_event=asyncio.Event(), retention_days=90, interval_sec=86400
+    Ví dụ Output:
+        None (chạy nền đến khi stop_event được kích hoạt)
+    """
     while not stop_event.is_set():
         db = SessionLocal()
         try:

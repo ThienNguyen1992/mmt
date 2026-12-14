@@ -1,3 +1,5 @@
+"""Hàm mật mã học: mã hóa AES-256-GCM, băm bí mật thiết bị và ký/xác minh Ed25519."""
+
 import base64
 import hashlib
 import os
@@ -10,6 +12,11 @@ from app.config import settings
 
 
 def _get_aes_key() -> bytes:
+    """Lấy khóa AES-256 (32 bytes) từ cấu hình hoặc dẫn xuất SHA-256 trong môi trường dev.
+
+    Ví dụ Input: Không có tham số (đọc settings.aes_gcm_key_b64)
+    Ví dụ Output: b'\\x9f...32 bytes...'
+    """
     if settings.aes_gcm_key_b64:
         key = base64.b64decode(settings.aes_gcm_key_b64)
         if len(key) != 32:
@@ -20,7 +27,11 @@ def _get_aes_key() -> bytes:
 
 
 def encrypt_aes_gcm(plaintext: str) -> str:
-    """Mã hóa chuỗi nhạy cảm bằng AES-256-GCM; trả về base64(nonce_12B + ciphertext_tag)."""
+    """Mã hóa chuỗi nhạy cảm bằng AES-256-GCM; trả về base64(nonce_12B + ciphertext_tag).
+
+    Ví dụ Input: plaintext="Nguyễn Văn An"
+    Ví dụ Output: "vX9m...base64..."
+    """
     key = _get_aes_key()
     nonce = os.urandom(12)
     ct = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), None)
@@ -28,7 +39,11 @@ def encrypt_aes_gcm(plaintext: str) -> str:
 
 
 def decrypt_aes_gcm(token_b64: str) -> str:
-    """Giải mã token base64(nonce_12B + ciphertext_tag) về plaintext."""
+    """Giải mã token base64(nonce_12B + ciphertext_tag) về chuỗi văn bản gốc.
+
+    Ví dụ Input: token_b64="vX9m...base64..."
+    Ví dụ Output: "Nguyễn Văn An"
+    """
     key = _get_aes_key()
     raw = base64.b64decode(token_b64.encode("ascii"))
     nonce, ct = raw[:12], raw[12:]
@@ -36,10 +51,20 @@ def decrypt_aes_gcm(token_b64: str) -> str:
 
 
 def hash_device_secret(raw_secret: str) -> str:
+    """Băm chuỗi bí mật của thiết bị bằng SHA-256 ở dạng hex 64 ký tự.
+
+    Ví dụ Input: raw_secret="fp-win11-abc123"
+    Ví dụ Output: "9a3b...64_hex_chars..."
+    """
     return hashlib.sha256(raw_secret.encode("utf-8")).hexdigest()
 
 
 def ensure_ed25519_keypair(priv_path: str, pub_path: str) -> tuple[bytes, bytes]:
+    """Đọc cặp khóa Ed25519 từ đĩa hoặc tự động sinh mới nếu chưa tồn tại.
+
+    Ví dụ Input: priv_path="./certs/priv.pem", pub_path="./certs/pub.pem"
+    Ví dụ Output: (b"-----BEGIN PRIVATE KEY-----...", b"-----BEGIN PUBLIC KEY-----...")
+    """
     priv_file = settings.resolve_path(priv_path)
     pub_file = settings.resolve_path(pub_path)
     priv_file.parent.mkdir(parents=True, exist_ok=True)
@@ -64,6 +89,11 @@ def ensure_ed25519_keypair(priv_path: str, pub_path: str) -> tuple[bytes, bytes]
 
 
 def sign_ed25519(message: bytes, priv_pem: bytes) -> str:
+    """Ký dữ liệu nhị phân bằng khóa riêng Ed25519 và mã hóa chữ ký dạng Base64.
+
+    Ví dụ Input: message=b'{"quota":90}', priv_pem=b"-----BEGIN PRIVATE KEY-----..."
+    Ví dụ Output: "kP2x...base64_sig..."
+    """
     priv = serialization.load_pem_private_key(priv_pem, password=None)
     if not isinstance(priv, Ed25519PrivateKey):
         raise TypeError("Private key không phải Ed25519")
@@ -72,6 +102,11 @@ def sign_ed25519(message: bytes, priv_pem: bytes) -> str:
 
 
 def verify_ed25519(message: bytes, signature_b64: str, pub_pem: bytes) -> bool:
+    """Xác minh chữ ký số Ed25519 bằng khóa công khai PEM, trả về True nếu hợp lệ.
+
+    Ví dụ Input: message=b'{"quota":90}', signature_b64="kP2x...", pub_pem=b"-----BEGIN..."
+    Ví dụ Output: True
+    """
     try:
         pub = serialization.load_pem_public_key(pub_pem)
         if not isinstance(pub, Ed25519PublicKey):

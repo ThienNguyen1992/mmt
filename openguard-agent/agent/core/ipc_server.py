@@ -1,12 +1,16 @@
-import html
+"""HTTP IPC server nội bộ tại localhost để giao tiếp an toàn giữa Service và Tray UI."""
+
 import json
+import math
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from shared.network_constants import IPC_PORT
 
+from agent.core.dns_proxy.domain_matcher import normalize_reported_domain
 from agent.core.event_queue import enqueue_event
 from agent.core.local_store import get_connection
 from agent.core.logger import get_logger
@@ -15,13 +19,59 @@ from agent.core.notifier import pop_pending_notifications
 logger = get_logger("ipc_server")
 _last_tray_heartbeat = {"ts": 0.0}
 
+# Số trang web tối đa trả về cho màn hình "Hôm nay em đã dùng gì?" (mỗi nhóm có hạn mức riêng).
+TODAY_SITES_LIMIT = 50
+# Số mục mỗi trang cho phần lịch sử trên trang minh bạch.
+PAGE_SIZE = 10
+
+
+def _local_day_bounds_utc(now: datetime | None = None) -> tuple[str, str]:
+    """Trả về [đầu ngày, cuối ngày) theo giờ máy, đổi sang UTC để so với cột `ts`.
+
+    Sự kiện được lưu bằng UTC; "hôm nay" của trẻ phải tính theo đồng hồ máy của trẻ.
+
+    Ví dụ Input: now=datetime(2026, 12, 14, 9, 0, tzinfo=+07:00)
+    Ví dụ Output: ("2026-12-13 17:00:00", "2026-12-14 17:00:00")
+    """
+    local = (now or datetime.now()).astimezone()
+    start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    end = start + timedelta(days=1)
+    fmt = "%Y-%m-%d %H:%M:%S"
+    return (
+        start.astimezone(timezone.utc).strftime(fmt),
+        end.astimezone(timezone.utc).strftime(fmt),
+    )
+
+
+def _format_local_time(ts: str, with_date: bool = False) -> str:
+    """Đổi mốc thời gian ISO (UTC) sang giờ máy, dạng "HH:MM" hoặc "HH:MM dd/mm/yyyy".
+
+    Ví dụ Input: ts="2026-12-14T05:19:50+00:00", with_date=False
+    Ví dụ Output: "12:19" (nếu máy ở UTC+7)
+    """
+    try:
+        moment = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        moment = moment.astimezone()
+    except (TypeError, ValueError):
+        return str(ts)
+    return moment.strftime("%H:%M %d/%m/%Y" if with_date else "%H:%M")
+
 
 def get_last_tray_heartbeat() -> float:
+    """Trả về Unix timestamp lần cuối nhận được tín hiệu heartbeat từ Tray UI.
+
+    Ví dụ Output: 1734012345.12 (hoặc 0.0 nếu chưa từng nhận heartbeat)
+    """
     return _last_tray_heartbeat["ts"]
 
 
 def handle_diagnostics_request() -> dict:
-    """Chẩn đoán mạng qua IPC (mở rộng đầy đủ ở OGK-095/098 E10)."""
+    """Chẩn đoán mạng qua IPC (ARP, Ping gateway/WAN, kiểm tra cổng TCP máy chủ).
+
+    Ví dụ Output: {"status": "healthy", "gateway_ip": "192.168.1.1", ...}
+    """
     try:
         from agent.core.network_diag import run_full_diagnostics
 
@@ -31,6 +81,11 @@ def handle_diagnostics_request() -> dict:
 
 
 def _verify_token(token: str) -> bool:
+    """Xác thực chuỗi X-IPC-Token nhận được từ Tray UI thông qua `ipc_token`.
+
+    Ví dụ Input: token="abc123..."
+    Ví dụ Output: True (hợp lệ) hoặc False
+    """
     try:
         from agent.core.ipc_token import verify_ipc_token
 
@@ -40,12 +95,24 @@ def _verify_token(token: str) -> bool:
 
 
 class IPCHandler(BaseHTTPRequestHandler):
+    """Bộ xử lý HTTP request nội bộ phục vụ trạng thái, thông báo và báo lỗi từ Tray UI."""
+
     runtime = None  # được gắn trên class con bởi IPCServer
 
     def log_message(self, format, *args):  # noqa: A002
+        """Tắt ghi log HTTP mặc định ra stdout nhằm tránh lỗi trong Windows Service.
+
+        Ví dụ Input: format="%s %s %s", args=("GET", "/status", "200")
+        Ví dụ Output: None
+        """
         pass  # tránh ghi stdout trong Windows Service
 
     def _send_json(self, code: int, body: dict) -> None:
+        """Gửi phản hồi JSON UTF-8 kèm HTTP status code và header Content-Length.
+
+        Ví dụ Input: code=200, body={"ok": True, "data": {}}
+        Ví dụ Output: None
+        """
         raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -54,6 +121,11 @@ class IPCHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _check_auth(self, allow_query_token: bool = False) -> bool:
+        """Kiểm tra xác thực `X-IPC-Token` (hoặc `?token=` nếu cho phép); trả 401 nếu sai.
+
+        Ví dụ Input: allow_query_token=True
+        Ví dụ Output: True (được phép truy cập) hoặc False (đã trả lỗi 401)
+        """
         token = self.headers.get("X-IPC-Token", "")
         if not token and allow_query_token:
             qs = parse_qs(urlparse(self.path).query)
@@ -64,6 +136,9 @@ class IPCHandler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self) -> None:  # noqa: N802
+        """Xử lý các endpoint GET: `/transparency`, `/status`, `/notifications`, `/today-usage`,
+        và `/diagnostics`.
+        """
         parsed = urlparse(self.path)
         path = parsed.path
         if path == "/transparency":
@@ -86,6 +161,9 @@ class IPCHandler(BaseHTTPRequestHandler):
             self._send_json(404, {"ok": False, "error": "Không tìm thấy endpoint IPC"})
 
     def do_POST(self) -> None:  # noqa: N802
+        """Xử lý các endpoint POST: `/tray/heartbeat`, `/request-extra-time`,
+        và `/report-wrong-block`.
+        """
         if not self._check_auth():
             return
         length = int(self.headers.get("Content-Length", "0"))
@@ -103,6 +181,7 @@ class IPCHandler(BaseHTTPRequestHandler):
                 idle_sec=body.get("idle_sec"),
                 fg_process=body.get("foreground_process"),
                 session_locked=body.get("session_locked"),
+                user_is_admin=body.get("user_is_admin"),
             )
             self._send_json(
                 200,
@@ -113,7 +192,11 @@ class IPCHandler(BaseHTTPRequestHandler):
                 },
             )
         elif path == "/request-extra-time":
-            minutes = int(body.get("minutes", 15))
+            try:
+                minutes = min(max(int(body.get("minutes", 15)), 1), 240)
+            except (TypeError, ValueError):
+                self._send_json(400, {"ok": False, "error": "Số phút không hợp lệ"})
+                return
             enqueue_event(
                 "unlock_request",
                 subject=f"extra_time_{minutes}min",
@@ -122,7 +205,12 @@ class IPCHandler(BaseHTTPRequestHandler):
             )
             self._send_json(200, {"ok": True, "submitted": True})
         elif path == "/report-wrong-block":
-            domain = str(body.get("subject", "")).strip()
+            domain = normalize_reported_domain(body.get("subject"))
+            if not domain:
+                self._send_json(
+                    400, {"ok": False, "error": "Tên miền không hợp lệ (ví dụ: hocmai.vn)"}
+                )
+                return
             enqueue_event(
                 "unlock_request",
                 subject=f"wrong_block:{domain}",
@@ -134,42 +222,186 @@ class IPCHandler(BaseHTTPRequestHandler):
             self._send_json(404, {"ok": False, "error": "Không tìm thấy endpoint IPC"})
 
     def _query_today_usage(self) -> dict:
+        """Truy vấn hoạt động trong ngày từ `pending_events`, mỗi nhóm có hạn mức RIÊNG.
+
+        Trước đây một truy vấn chung ``LIMIT 10`` xếp theo số giây khiến tên miền (0 giây) và
+        lượt chặn bị ứng dụng chen mất khi bé dùng từ 10 ứng dụng trở lên. Nay tách 3 nhóm:
+        ứng dụng (theo thời lượng), trang web đã vào và mục bị chặn (theo số lần).
+
+        Ví dụ Output: {"items": [{"type": "app_stop", "subject": "chrome.exe", "total_sec": 600}]}
+        """
+        today = "date(ts, 'localtime') = date('now', 'localtime')"
+        select = "SELECT type, subject, SUM(duration_sec) AS total_sec, COUNT(*) AS cnt"
         with get_connection() as conn:
-            rows = conn.execute("""
-                SELECT type, subject, SUM(duration_sec) AS total_sec, COUNT(*) AS cnt
-                FROM pending_events
-                WHERE date(ts, 'localtime') = date('now', 'localtime')
-                GROUP BY type, subject
-                ORDER BY total_sec DESC, cnt DESC LIMIT 10
+            rows = conn.execute(f"""
+                SELECT * FROM (
+                    {select} FROM pending_events
+                    WHERE {today} AND type IN ('app_start', 'app_stop', 'app_usage')
+                    GROUP BY type, subject ORDER BY total_sec DESC, cnt DESC LIMIT 30)
+                UNION ALL
+                SELECT * FROM (
+                    {select} FROM pending_events
+                    WHERE {today} AND type = 'domain_query'
+                    GROUP BY type, subject ORDER BY cnt DESC LIMIT {TODAY_SITES_LIMIT})
+                UNION ALL
+                SELECT * FROM (
+                    {select} FROM pending_events
+                    WHERE {today} AND type IN ('blocked_app', 'blocked_domain')
+                    GROUP BY type, subject ORDER BY cnt DESC LIMIT 30)
                 """).fetchall()
         return {"items": [dict(r) for r in rows]}
 
+    def _query_today_sites(self, page: int = 1) -> dict:
+        """Đếm lượt vào từng trang web trong NGÀY HÔM NAY (giờ máy), có phân trang.
+
+        Ví dụ Output: {"page": 1, "pages": 2, "total": 14,
+                       "items": [{"name": "bing.com", "count": 20, "last": "2026-12-14T..."}]}
+        """
+        start, end = _local_day_bounds_utc()
+        with get_connection() as conn:
+            total = conn.execute(
+                "SELECT COUNT(DISTINCT subject) AS n FROM pending_events "
+                "WHERE type='domain_query' AND datetime(ts) >= ? AND datetime(ts) < ?",
+                (start, end),
+            ).fetchone()["n"]
+            pages = max(1, math.ceil(int(total or 0) / PAGE_SIZE))
+            page = min(max(1, int(page)), pages)
+            rows = conn.execute(
+                """
+                SELECT subject, COUNT(*) AS cnt, MAX(ts) AS last_ts
+                FROM pending_events
+                WHERE type='domain_query' AND datetime(ts) >= ? AND datetime(ts) < ?
+                GROUP BY subject
+                ORDER BY cnt DESC, datetime(last_ts) DESC, subject ASC
+                LIMIT ? OFFSET ?
+                """,
+                (start, end, PAGE_SIZE, (page - 1) * PAGE_SIZE),
+            ).fetchall()
+        return {
+            "page": page,
+            "pages": pages,
+            "total": int(total or 0),
+            "items": [
+                {
+                    "name": r["subject"],
+                    "count": int(r["cnt"]),
+                    "last": r["last_ts"],
+                    "last_label": _format_local_time(r["last_ts"], with_date=False),
+                }
+                for r in rows
+            ],
+        }
+
+    def _query_today_blocked(self, page: int = 1, all_time: bool = False) -> dict:
+        """Lấy từng lượt bị chặn, mới nhất trước, có phân trang.
+
+        ``all_time=False`` chỉ lấy NGÀY HÔM NAY (giờ máy); ``all_time=True`` lấy toàn bộ lịch sử
+        và ghi kèm ngày tháng ở nhãn.
+
+        Ví dụ Output: {"page": 1, "pages": 2, "total": 16,
+                       "items": [{"name": "dotabuff.com", "subject": "dotabuff.com",
+                                  "label": "Trang web · 17:39"}]}
+        """
+        from agent.core.app_display import resolve_local_display_name
+
+        if all_time:
+            where = "type IN ('blocked_app', 'blocked_domain')"
+            params: tuple = ()
+        else:
+            start, end = _local_day_bounds_utc()
+            where = (
+                "type IN ('blocked_app', 'blocked_domain') "
+                "AND datetime(ts) >= ? AND datetime(ts) < ?"
+            )
+            params = (start, end)
+        with get_connection() as conn:
+            total = conn.execute(
+                f"SELECT COUNT(*) AS n FROM pending_events WHERE {where}", params
+            ).fetchone()["n"]
+            pages = max(1, math.ceil(int(total or 0) / PAGE_SIZE))
+            page = min(max(1, int(page)), pages)
+            rows = conn.execute(
+                f"SELECT ts, type, subject FROM pending_events WHERE {where} "
+                "ORDER BY datetime(ts) DESC, rowid DESC LIMIT ? OFFSET ?",
+                (*params, PAGE_SIZE, (page - 1) * PAGE_SIZE),
+            ).fetchall()
+        items = []
+        for r in rows:
+            subject = str(r["subject"] or "")
+            is_app = r["type"] == "blocked_app"
+            items.append(
+                {
+                    "subject": subject,
+                    "name": resolve_local_display_name(subject) if is_app else subject,
+                    "label": f"{'Ứng dụng' if is_app else 'Trang web'} · "
+                    f"{_format_local_time(r['ts'], with_date=all_time)}",
+                }
+            )
+        return {"page": page, "pages": pages, "total": int(total or 0), "items": items}
+
+    def _query_policy_history(self, page: int = 1) -> dict:
+        """Lấy lịch sử đổi luật của bố mẹ (toàn bộ thời gian), mới nhất trước, 10 mục/trang.
+
+        Ví dụ Output: {"page": 1, "pages": 1, "total": 3,
+                       "items": [{"when": "17:39 13/12/2026",
+                                  "changes": [("⏰", "Ngày thường ...")]}]}
+        """
+        from agent.core.local_store import list_policy_history
+        from agent.tray.kid_text import summarize_policy_change
+
+        device_id = getattr(self.runtime, "device_id", "") or ""
+        rows = list_policy_history(device_id) if device_id else []
+        parsed: list[tuple[dict, dict]] = []
+        for row in rows:
+            try:
+                content = json.loads(row["content_json"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(content, dict):
+                parsed.append((row, content))
+
+        total = len(parsed)
+        pages = max(1, math.ceil(total / PAGE_SIZE))
+        page = min(max(1, int(page)), pages)
+        start = (page - 1) * PAGE_SIZE
+        items = []
+        for idx in range(start, min(start + PAGE_SIZE, total)):
+            row, content = parsed[idx]
+            old = parsed[idx + 1][1] if idx + 1 < total else None
+            changes = summarize_policy_change(old, content)
+            if not changes:
+                continue
+            items.append(
+                {
+                    "when": _format_local_time(row["applied_at"], with_date=True),
+                    "changes": changes,
+                }
+            )
+        return {"page": page, "pages": pages, "total": total, "items": items}
+
     def _serve_transparency_html(self) -> None:
-        usage = self._query_today_usage()["items"]
-        status = self.runtime.get_status_snapshot()
-        rows_html = "".join(
-            f"<tr><td>{html.escape(str(r['type']))}</td>"
-            f"<td>{html.escape(str(r['subject'] or '-'))}</td>"
-            f"<td>{round((r['total_sec'] or 0) / 60, 1)} phút ({r['cnt']} lần)</td></tr>"
-            for r in usage
-        )
-        empty_row = "<tr><td colspan=3>Chưa có dữ liệu hôm nay</td></tr>"
-        page = (
-            "<!DOCTYPE html><html lang='vi'><head><meta charset='utf-8'>"
-            "<title>Hôm nay em đã dùng gì — OpenGuard Kids</title>"
-            "<style>body{font-family:sans-serif;max-width:720px;margin:24px auto;"
-            "padding:0 16px;background:#f8fafc}"
-            ".card{background:#fff;padding:16px;border-radius:10px;"
-            "box-shadow:0 1px 4px rgba(0,0,0,.08)}"
-            "table{width:100%;border-collapse:collapse}"
-            "th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}</style>"
-            "</head><body><div class='card'><h2>Hôm nay em đã dùng gì?</h2>"
-            f"<p>Thời gian còn lại hôm nay: <b>{status['quota_remaining_min']} phút</b></p>"
-            "<p><i>Lưu ý minh bạch (NT2): Chỉ lưu tên ứng dụng, tên miền cấp hai "
-            "và thời lượng — KHÔNG lưu nội dung tin nhắn, URL chi tiết hay ảnh màn hình.</i></p>"
-            "<table><thead><tr><th>Hoạt động</th><th>Ứng dụng / Trang web</th>"
-            f"<th>Tổng</th></tr></thead><tbody>{rows_html or empty_row}</tbody></table>"
-            "</div></body></html>"
+        """Kết xuất trang "Hôm nay em đã dùng gì?" cho trẻ (tiếng Việt, có hình minh họa)."""
+        from agent.tray.kid_text import render_today_page
+
+        qs = parse_qs(urlparse(self.path).query)
+
+        def page_of(name: str) -> int:
+            try:
+                return max(1, int((qs.get(name) or ["1"])[0]))
+            except (TypeError, ValueError):
+                return 1
+
+        token = (qs.get("token") or [""])[0] or self.headers.get("X-IPC-Token", "")
+        history = {
+            "token": token,
+            "sites": self._query_today_sites(page_of("sites_page")),
+            "blocked": self._query_today_blocked(page_of("blocked_page"), all_time=True),
+            "policy": self._query_policy_history(page_of("policy_page")),
+        }
+        page = render_today_page(
+            self._query_today_usage()["items"],
+            self.runtime.get_status_snapshot(),
+            history=history,
         ).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -179,7 +411,14 @@ class IPCHandler(BaseHTTPRequestHandler):
 
 
 class IPCServer:
+    """Vỏ bọc ThreadingHTTPServer chạy IPC nội bộ trên 127.0.0.1."""
+
     def __init__(self, runtime, port: int = IPC_PORT):
+        """Khởi tạo HTTP server IPC gắn với `runtime` tại cổng loopback chỉ định.
+
+        Ví dụ Input: runtime=agent_runtime, port=50555
+        Ví dụ Output: None
+        """
         self.runtime = runtime
         handler_cls = type("BoundIPCHandler", (IPCHandler,), {"runtime": runtime})
         self._httpd = ThreadingHTTPServer(("127.0.0.1", port), handler_cls)
@@ -187,6 +426,7 @@ class IPCServer:
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
+        """Khởi động luồng daemon lắng nghe kết nối IPC HTTP."""
         self._thread = threading.Thread(
             target=self._httpd.serve_forever,
             daemon=True,
@@ -196,5 +436,6 @@ class IPCServer:
         logger.info("IPC HTTP server lắng nghe tại http://127.0.0.1:%s", self.port)
 
     def stop(self) -> None:
+        """Ngừng vòng lặp phục vụ và đóng socket của IPC HTTP server."""
         self._httpd.shutdown()
         self._httpd.server_close()
