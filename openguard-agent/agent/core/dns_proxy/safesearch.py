@@ -30,6 +30,8 @@ SAFESEARCH_TARGETS: dict[str, tuple[str, list[str]]] = {
 }
 
 
+# Các bước thực hiện:
+# 1. Chuẩn hóa qname và kiểm tra xem có nằm trong bảng ánh xạ SAFESEARCH_TARGETS hay không.
 def is_safesearch_domain(qname: str) -> bool:
     """Kiểm tra tên miền truy vấn có thuộc danh sách ép buộc SafeSearch hay không.
 
@@ -39,6 +41,10 @@ def is_safesearch_domain(qname: str) -> bool:
     return normalize_domain(qname) in SAFESEARCH_TARGETS
 
 
+# Các bước thực hiện:
+# 1. Chuẩn hóa query.qname và tra cứu cặp (cname_target, ip_list) trong SAFESEARCH_TARGETS; trả về None nếu không có.
+# 2. Nếu truy vấn là AAAA hoặc HTTPS, trả về gói NODATA để chặn lách SafeSearch qua IPv6/HTTP3.
+# 3. Nếu truy vấn là A, đóng gói và trả về phản hồi CNAME+A trỏ tới máy chủ SafeSearch.
 def build_safesearch_response(query: DNSMessage, ttl: int = 300) -> bytes | None:
     """Trả về gói CNAME+A cho truy vấn A SafeSearch, hoặc NODATA cho AAAA/HTTPS để chống lách.
 

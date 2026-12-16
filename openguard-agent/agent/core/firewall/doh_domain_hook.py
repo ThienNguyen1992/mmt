@@ -6,6 +6,9 @@ from agent.core.dns_proxy.blocklist_loader import DOH_BOOTSTRAP_DOMAINS
 from agent.core.dns_proxy.domain_matcher import normalize_domain
 
 
+# Các bước:
+# 1. Chuẩn hóa tên miền `qname` qua `normalize_domain`; trả về False nếu rỗng.
+# 2. Kiểm tra xem tên miền có trùng hoặc là tên miền con của bất kỳ mục nào trong `DOH_BOOTSTRAP_DOMAINS` không.
 def is_doh_bootstrap_domain(qname: str) -> bool:
     """Trả về True nếu ``qname`` trùng hoặc là tên miền con của máy chủ DoH công cộng đã biết.
 
@@ -18,6 +21,9 @@ def is_doh_bootstrap_domain(qname: str) -> bool:
     return any(normalized == dom or normalized.endswith(f".{dom}") for dom in DOH_BOOTSTRAP_DOMAINS)
 
 
+# Các bước:
+# 1. Sao chép `domain_rules` và bổ sung nhóm `"doh"` vào `blocked_categories` nếu chưa tồn tại.
+# 2. Chuẩn hóa tập `custom_blocked_domains` hiện có và chèn thêm các tên miền từ `DOH_BOOTSTRAP_DOMAINS` còn thiếu.
 def inject_doh_domain_blocks(domain_rules: dict | None) -> dict:
     """Trả về bản sao của ``domain_rules`` đã bổ sung nhóm ``doh`` và các tên miền bootstrap DoH.
 

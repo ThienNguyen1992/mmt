@@ -49,24 +49,14 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 
 | Method | Path | Auth | CSRF | Rate Limit | Mô tả & Trạng thái |
 |---|---|---|---|---|---|
-| `POST` | `/auth/register` | Public | Không | `5/minute` | Đăng ký phụ huynh (`Argon2id`, password ≥ 10 ký tự) — **Đã triển khai** |
 | `POST` | `/auth/login` | Public | Không | `10/minute` | Đăng nhập tạo cookie `ogk_session` 12h + khóa 15p sau 5 lần sai (`423`) |
 | `POST` | `/auth/logout` | Cookie | Có | — | Đánh dấu `Session.revoked = True` & xóa cookie `ogk_session` |
-| `POST` | `/auth/child-view` | Cookie (`parent`) | Có | `10/minute` | Tạo phiên `role="child-view"` giới hạn theo `child_id` (NT5) |
 
 ### Chi tiết Schema `/auth`
-- **`POST /auth/register`** (`201 Created`):
-  - Request (`RegisterRequest`): `{"email": "user@example.com", "password": ">=10 chars"}`
-  - Response (`RegisterResponse`): `{"id": "<uuid>", "email": "user@example.com", "role": "parent"}`
-  - Lỗi: `409` (trùng email), `422` (email sai định dạng / mật khẩu < 10 ký tự), `429` (vượt rate limit).
 - **`POST /auth/login`** (`200 OK`):
   - Request (`LoginRequest`): `{"email": "...", "password": "..."}`
   - Response: `{"message": "...", "parent_id": "<uuid>", "role": "parent|admin", "csrf_token": "<token>"}` + `Set-Cookie: ogk_session=...; HttpOnly; Secure; SameSite=Lax; Max-Age=43200`.
   - Lỗi: `401` (sai thông tin), `423` (khóa tạm 15 phút sau 5 lần sai), `429`.
-- **`POST /auth/child-view`** (`200 OK`):
-  - Request (`ChildViewLoginRequest`): `{"child_id": "<uuid>"}`
-  - Response: `{"message": "...", "role": "child-view", "child_id": "<uuid>"}`.
-  - Lỗi: `403` (nếu caller là `child-view`), `404` (trẻ không thuộc phụ huynh).
 
 ---
 
@@ -99,6 +89,7 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 |---|---|---|---|---|
 | `POST` | `/policy/{device_id}` | Cookie (`parent`) | Có | Tạo version mới (`PolicyContent`), ký Ed25519 bằng Private Key, ghi `AuditLog` với IP thực |
 | `GET` | `/policy/{device_id}` | Device Bearer JWT | Không | Agent tải policy mới nhất kèm chữ ký `signature` Ed25519 (`device.id == device_id`) |
+| `GET` | `/policy/{device_id}/history` | Cookie (`parent`) | Không | Phụ huynh xem lịch sử thay đổi policy tóm tắt (10 mục/trang, mới nhất trước) |
 | `POST` | `/policy/heartbeat/{device_id}` | Device Bearer JWT | Không | Agent báo cáo trạng thái mỗi 60s, Server cập nhật `last_seen_at` & báo có bản policy mới hay không |
 | `POST` | `/policy/disconnect/{device_id}` | Device Bearer JWT | Không | Agent báo ngắt kết nối tức thì (vd bị tắt Windows Service) và ghi cảnh báo `DeviceAlert` |
 

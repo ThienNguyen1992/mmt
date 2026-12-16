@@ -37,6 +37,9 @@ class CacheEntry:
 class UpstreamResolver:
     """Chuyển tiếp truy vấn DNS hợp lệ ra upstream hoặc DoH kèm bộ nhớ đệm LRU an toàn luồng."""
 
+    # Các bước thực hiện:
+    # 1. Lưu danh sách máy chủ upstream (mặc định UPSTREAM_SERVERS), timeout, doh_client, upstream_port và max_cache_size.
+    # 2. Khởi tạo bộ nhớ đệm OrderedDict và khóa threading.Lock.
     def __init__(
         self,
         servers: list[str] | None = None,
@@ -58,6 +61,10 @@ class UpstreamResolver:
         self._cache: OrderedDict[tuple[str, int], CacheEntry] = OrderedDict()
         self._lock = threading.Lock()
 
+    # Các bước thực hiện:
+    # 1. Chuẩn hóa khóa (qname, qtype) và tra cứu trong _cache dưới khóa _lock.
+    # 2. Nếu không thấy hoặc đã quá hạn expire_at thì xóa mục (nếu có) và trả về None.
+    # 3. Đưa mục lên cuối OrderedDict (LRU) và trả về gói phản hồi đã thay txn_id.
     def get_cached(self, qname: str, qtype: int, txn_id: int) -> bytes | None:
         """Tìm phản hồi DNS còn hạn trong cache LRU và thay thế Transaction ID khớp truy vấn.
 
@@ -75,6 +82,9 @@ class UpstreamResolver:
             self._cache.move_to_end(key)
             return set_transaction_id(entry.raw_response, txn_id)
 
+    # Các bước thực hiện:
+    # 1. Phân tích raw_response để lấy min_ttl (mặc định 60 nếu lỗi parse) và kẹp trong khoảng 5..MAX_CACHE_TTL_SEC.
+    # 2. Dưới khóa _lock, lưu CacheEntry vào _cache, đẩy lên cuối LRU và loại bỏ phần tử cũ nhất nếu vượt max_cache_size.
     def store_cache(self, qname: str, qtype: int, raw_response: bytes) -> None:
         """Lưu gói phản hồi DNS vào cache LRU theo TTL nhỏ nhất (giới hạn 5s..MAX_CACHE_TTL_SEC).
 
@@ -93,6 +103,8 @@ class UpstreamResolver:
             while len(self._cache) > self.max_cache_size:
                 self._cache.popitem(last=False)
 
+    # Các bước thực hiện:
+    # 1. Xóa toàn bộ các phần tử trong _cache dưới khóa _lock.
     def clear_cache(self) -> None:
         """Xóa toàn bộ các mục DNS đang lưu trong bộ nhớ đệm LRU.
 
@@ -102,6 +114,10 @@ class UpstreamResolver:
         with self._lock:
             self._cache.clear()
 
+    # Các bước thực hiện:
+    # 1. Kiểm tra query_bytes >= 12 byte và tách 2 byte Transaction ID (req_id).
+    # 2. Nếu có doh_client, gửi qua DoH trước; nếu hợp lệ thì gán lại Transaction ID khớp req_id và trả về.
+    # 3. Lần lượt gửi UDP tới từng server trong self.servers, kiểm tra độ dài và req_id; nếu cờ TC bật thì gọi _forward_tcp lấy phản hồi đầy đủ.
     def forward(self, query_bytes: bytes) -> bytes | None:
         """Chuyển tiếp gói truy vấn DNS qua DoH (nếu có) hoặc UDP/53 (tự fallback TCP/53 khi TC=1).
 
@@ -136,6 +152,10 @@ class UpstreamResolver:
                 logger.warning("Upstream %s lỗi: %s", server, exc)
         return None
 
+    # Các bước thực hiện:
+    # 1. Mở kết nối TCP tới (server, upstream_port) và gửi gói truy vấn có tiền tố độ dài 2 byte.
+    # 2. Đọc 2 byte độ dài phản hồi rồi đọc lặp cho đến khi đủ resp_len byte (hoặc kết nối đóng).
+    # 3. Trả về bytes nếu nhận đủ resp_len, ngược lại trả về None.
     def _forward_tcp(self, server: str, query_bytes: bytes) -> bytes | None:
         """Gửi truy vấn DNS qua kết nối TCP (RFC 1035 có tiền tố độ dài 2 byte) khi UDP bị cắt ngắn.
 

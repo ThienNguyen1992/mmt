@@ -48,6 +48,9 @@ class OGKAgentService(_ServiceBase):
     _svc_display_name_ = "OpenGuard Kids Agent Service"
     _svc_description_ = "Dịch vụ đồng hành bảo vệ và quản lý thời gian sử dụng máy tính cho trẻ em."
 
+    # Các bước:
+    # 1. Gọi hàm khởi tạo lớp cha `ServiceFramework`.
+    # 2. Tạo sự kiện Win32 `hWaitStop` (nếu có `win32event`) và đặt `self.runtime = None`.
     def __init__(self, args):
         """Khởi tạo thực thể Windows Service và tạo đối tượng sự kiện chờ dừng hWaitStop.
 
@@ -61,6 +64,9 @@ class OGKAgentService(_ServiceBase):
         )
         self.runtime: AgentRuntime | None = None
 
+    # Các bước:
+    # 1. Báo trạng thái `SERVICE_STOP_PENDING` cho SCM, ghi nhận dừng sạch và thông báo ngắt kết nối lên Server.
+    # 2. Dừng `self.runtime` (nếu có) và kích hoạt sự kiện `self.hWaitStop`.
     def SvcStop(self):  # noqa: N802
         """Xử lý tín hiệu dừng từ Windows Service Manager, báo Server và dừng AgentRuntime.
 
@@ -78,6 +84,9 @@ class OGKAgentService(_ServiceBase):
         if self.hWaitStop is not None:
             win32event.SetEvent(self.hWaitStop)
 
+    # Các bước:
+    # 1. Kiểm tra giới hạn số lần tự khởi động lại bằng `_record_service_start()`; nếu vượt ngưỡng thì báo Server và thoát.
+    # 2. Ghi EventLog, khởi tạo và chạy `AgentRuntime`, chờ sự kiện `hWaitStop` rồi đánh dấu tắt sạch và dừng runtime.
     def SvcDoRun(self):  # noqa: N802
         """Khởi chạy vòng đời chính của service sau khi kiểm tra ngưỡng tự khởi động lại.
 
@@ -106,6 +115,8 @@ class OGKAgentService(_ServiceBase):
         self.runtime.stop()
 
 
+# Các bước:
+# 1. Ghép `agent_config.DATA_DIR` với tên tệp `service_recovery_state.json` và trả về đường dẫn.
 def _recovery_state_path() -> str:
     """Trả về đường dẫn tệp JSON lưu bộ đếm số lần service khởi động lại bất thường.
 
@@ -115,6 +126,10 @@ def _recovery_state_path() -> str:
     return os.path.join(agent_config.DATA_DIR, "service_recovery_state.json")
 
 
+# Các bước:
+# 1. Đảm bảo thư mục dữ liệu tồn tại và đọc trạng thái từ `service_recovery_state.json` (nếu có).
+# 2. Nếu lần trước còn `running` trong cửa sổ `RESTART_RESET_WINDOW_SEC`, tăng bộ đếm `unclean_restarts`.
+# 3. Nếu vượt quá `MAX_AUTO_RESTARTS` thì ghi `running=False` và trả về False; ngược lại ghi `running=True` và trả về True.
 def _record_service_start(now: float | None = None) -> bool:
     """Cho phép tối đa MAX_AUTO_RESTARTS lần tự bật lại sau khi bị kill; quá giới hạn thì dừng.
 
@@ -147,6 +162,9 @@ def _record_service_start(now: float | None = None) -> bool:
     return True
 
 
+# Các bước:
+# 1. Đảm bảo thư mục dữ liệu tồn tại qua `ensure_app_data_dir()`.
+# 2. Ghi tệp `service_recovery_state.json` với `running=False` và `unclean_restarts=0`.
 def _mark_service_clean_stop() -> None:
     """Ghi trạng thái tắt sạch vào ``service_recovery_state.json`` để đặt lại bộ đếm restart.
 
@@ -159,6 +177,9 @@ def _mark_service_clean_stop() -> None:
         json.dump({"running": False, "unclean_restarts": 0, "last_ts": time.time()}, f)
 
 
+# Các bước:
+# 1. Nạp cấu hình thiết bị; nếu chưa có `device_id` hoặc chưa `enrolled` thì trả về False.
+# 2. Dựng URL Server, cấu hình chứng chỉ xác thực/pinning và gọi `send_disconnect_notice` với timeout 3s.
 def _notify_server_disconnect(reason: str, detail: str | None = None) -> bool:
     """Thông báo nhanh cho Server khi Agent dừng hẳn (SvcStop hoặc quá số lần tự bật lại).
 
@@ -195,6 +216,9 @@ def _notify_server_disconnect(reason: str, detail: str | None = None) -> bool:
         return False
 
 
+# Các bước:
+# 1. Khởi tạo và bật `AgentRuntime()`.
+# 2. Chờ tín hiệu dừng trong vòng lặp console cho tới khi nhấn Ctrl+C, sau đó gọi `runtime.stop()`.
 def run_console() -> None:
     """Chạy AgentRuntime trực tiếp ở chế độ console tương tác cho đến khi nhấn Ctrl+C.
 
@@ -213,6 +237,8 @@ def run_console() -> None:
         runtime.stop()
 
 
+# Các bước:
+# 1. Import và gọi `harden_agent_directories()` để thiết lập quyền ACL bảo vệ thư mục Agent.
 def _handle_setup_acl() -> None:
     """Thiết lập quyền truy cập ACL bảo vệ các thư mục dữ liệu của Agent.
 
@@ -224,6 +250,8 @@ def _handle_setup_acl() -> None:
     harden_agent_directories()
 
 
+# Các bước:
+# 1. Import và gọi `install_and_start_service()` để cài đặt và khởi chạy Windows Service.
 def _handle_install() -> None:
     """Cài đặt và khởi chạy Windows Service OGKAgent thông qua ``install_service``.
 
@@ -235,6 +263,8 @@ def _handle_install() -> None:
     install_and_start_service()
 
 
+# Các bước:
+# 1. Import và gọi `uninstall_service()` để dừng và gỡ bỏ Windows Service.
 def _handle_uninstall() -> None:
     """Dừng và gỡ cài đặt Windows Service OGKAgent khỏi hệ thống.
 
@@ -246,6 +276,9 @@ def _handle_uninstall() -> None:
     uninstall_service()
 
 
+# Các bước:
+# 1. Phân tích các cờ `--code`, `--host`, `--port`, `--ca-cert`, `--pinned-cert`, `--device-name` từ `args`.
+# 2. Gọi `run_enroll_mode(...)` và trả về mã thoát.
 def _handle_enroll(args: list[str]) -> int:
     """Phân tích tham số dòng lệnh ``--enroll`` và thực hiện ghép nối thiết bị với Server.
 
@@ -274,6 +307,9 @@ def _handle_enroll(args: list[str]) -> int:
     )
 
 
+# Các bước:
+# 1. Đọc danh sách đối số và điều phối các chế độ `--enroll`, `--setup-acl`, `--install`, `--uninstall`, `console`.
+# 2. Kiểm tra `pywin32`; nếu chạy không đối số thì khởi chạy ServiceCtrlDispatcher, ngược lại chuyển cho `HandleCommandLine`.
 def main(argv: list[str] | None = None) -> int:
     """Điểm vào CLI/SCM của tiến trình OGKAgent (hỗ trợ install, enroll, console, service).
 

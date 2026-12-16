@@ -261,3 +261,42 @@ def test_admin_unlocks_parent_locked_by_bruteforce(admin_rbac_env):
     limiter.reset()
     with TestClient(app, base_url="https://testserver") as c:
         _login(c, DEMO_PARENT_EMAIL, DEMO_PARENT_PASSWORD)
+
+
+def test_admin_list_parents_pagination(admin_rbac_env):
+    with TestClient(app, base_url="https://testserver") as admin_client:
+        csrf = _login(admin_client, DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD)["csrf_token"]
+        for i in range(11):
+            r = admin_client.post(
+                "/admin/parents",
+                headers={"X-CSRF-Token": csrf},
+                json={"email": f"page.parent.{i}@example.com", "password": "ParentPass123!"},
+            )
+            assert r.status_code == 201, r.text
+
+        p1 = admin_client.get("/admin/parents?page=1&page_size=10").json()
+        assert (p1["page"], p1["pages"], p1["total"], len(p1["items"])) == (1, 2, 12, 10)
+
+        p2 = admin_client.get("/admin/parents?page=2&page_size=10").json()
+        assert (p2["page"], p2["pages"], p2["total"], len(p2["items"])) == (2, 2, 12, 2)
+
+
+def test_admin_cannot_create_duplicate_child_name_for_same_parent(admin_rbac_env):
+    with TestClient(app, base_url="https://testserver") as admin_client:
+        csrf = _login(admin_client, DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD)["csrf_token"]
+        parents = admin_client.get("/admin/parents").json()["items"]
+        parent_id = parents[0]["id"]
+
+        r1 = admin_client.post(
+            "/admin/children",
+            headers={"X-CSRF-Token": csrf},
+            json={"parent_id": parent_id, "name": "Bé Trân", "age_group": "12-15"},
+        )
+        assert r1.status_code == 201
+
+        r2 = admin_client.post(
+            "/admin/children",
+            headers={"X-CSRF-Token": csrf},
+            json={"parent_id": parent_id, "name": "  bé trân ", "age_group": "12-15"},
+        )
+        assert r2.status_code == 409

@@ -18,7 +18,7 @@ from app.core.dashboard_auth import (
 from app.core.deps import get_current_parent
 from app.database import get_db
 from app.models.audit import AuditLog
-from app.models.child import Child
+from app.models.child import Child, has_duplicate_child_name
 from app.models.child_request import ChildRequest
 from app.models.device import Device
 from app.models.device_alert import DeviceAlert
@@ -33,6 +33,8 @@ ONLINE_THRESHOLD_SEC = 120
 router = APIRouter(tags=["dashboard"])
 
 
+# Bước 1: Trả về False nếu last_seen_at là None
+# Bước 2: Chuẩn hóa last_seen_at sang UTC và kiểm tra khoảng cách tới now <= ONLINE_THRESHOLD_SEC.
 def _is_device_online(last_seen_at: datetime | None, now: datetime) -> bool:
     """Kiểm tra thiết bị có đang online dựa vào dấu thời gian heartbeat gần nhất.
 
@@ -47,30 +49,35 @@ def _is_device_online(last_seen_at: datetime | None, now: datetime) -> bool:
     return (now - seen).total_seconds() <= ONLINE_THRESHOLD_SEC
 
 
+# Web
+# Bước 1: Truy vấn Parent theo viewer.parent_id
+# Bước 2: Trả về parent_id, email, role và csrf_token hiện tại.
 @router.get("/auth/me")
 def api_me(
     request: Request,
     db: Session = Depends(get_db),
     viewer: SessionModel = Depends(get_current_viewer),
 ):
-    """Trả về thông tin người dùng hiện tại (phụ huynh hoặc child-view) và CSRF token.
+    """Trả về thông tin tài khoản đang đăng nhập (admin hoặc phụ huynh) và CSRF token.
 
     Ví dụ Input:
-        viewer=SessionModel(parent_id="p-1", role="parent", child_id=None)
+        viewer=SessionModel(parent_id="p-1", role="parent")
     Ví dụ Output:
         {"parent_id": "p-1", "email": "p@example.com", "role": "parent", "csrf_token": "..."}
     """
-    print(f"api_me: viewer={viewer}")
     parent = db.query(Parent).filter(Parent.id == viewer.parent_id).first()
     return {
         "parent_id": viewer.parent_id,
         "email": parent.email if parent else "",
         "role": viewer.role,
-        "child_id": viewer.child_id,
         "csrf_token": get_form_csrf(request),
     }
 
 
+# Web
+# Bước 1: Kiểm tra viewer thuộc tài khoản role="parent" (403 nếu không)
+# Bước 2: Lấy danh sách trẻ, đánh dấu hết hạn các ChildRequest quá hạn và đếm yêu cầu chờ còn lại
+# Bước 3: Tổng hợp thiết bị đang hoạt động, trạng thái trực tuyến và cảnh báo chưa xác nhận.
 @router.get("/children/overview")
 def api_overview(
     db: Session = Depends(get_db),
@@ -89,23 +96,41 @@ def api_overview(
             status_code=403, detail="Chỉ tài khoản phụ huynh mới được xem tổng quan trẻ"
         )
     now = datetime.now(timezone.utc)
-    query = db.query(Child).filter(Child.parent_id == viewer.parent_id)
-    if viewer.role == "child-view" and viewer.child_id:
-        query = query.filter(Child.id == viewer.child_id)
-    children = query.order_by(Child.created_at).all()
+    children = (
+        db.query(Child)
+        .filter(Child.parent_id == viewer.parent_id)
+        .order_by(Child.created_at)
+        .all()
+    )
     child_ids = [c.id for c in children]
 
     pending_requests_count = 0
-    if child_ids and viewer.role != "child-view":
-        pending_requests_count = (
+    if child_ids:
+        from app.routers.requests import is_extra_time_expired, local_today_str
+
+        today_str = local_today_str()
+        pending_rows = (
             db.query(ChildRequest)
             .filter(ChildRequest.child_id.in_(child_ids), ChildRequest.status == "pending")
-            .count()
+            .all()
         )
+        expired_any = False
+        for req in pending_rows:
+            if is_extra_time_expired(req, today_str):
+                req.status = "expired"
+                expired_any = True
+            else:
+                pending_requests_count += 1
+        if expired_any:
+            db.commit()
 
     items = []
     for child in children:
-        devices = db.query(Device).filter(Device.child_id == child.id).all()
+        devices = (
+            db.query(Device)
+            .filter(Device.child_id == child.id, Device.is_active == True)  # noqa: E712
+            .all()
+        )
         items.append(
             {
                 "id": child.id,
@@ -128,7 +153,9 @@ def api_overview(
         "alerts": _fetch_unread_alerts(db, child_ids),
     }
 
-
+# Bước 1: Trả về rỗng nếu child_ids trống
+# Bước 2: Truy vấn tối đa 20 DeviceAlert chưa xác nhận thuộc thiết bị đang hoạt động
+# Bước 3: Chuẩn hóa thời gian created_at sang UTC và định dạng danh sách kết quả.
 def _fetch_unread_alerts(db: Session, child_ids: list[str]) -> list[dict]:
     """Truy vấn tối đa 20 cảnh báo thiết bị chưa xác nhận thuộc danh sách trẻ chỉ định.
 
@@ -146,6 +173,7 @@ def _fetch_unread_alerts(db: Session, child_ids: list[str]) -> list[dict]:
         .filter(
             DeviceAlert.child_id.in_(child_ids),
             DeviceAlert.acknowledged == False,  # noqa: E712
+            Device.is_active == True,  # noqa: E712
         )
         .order_by(DeviceAlert.created_at.desc())
         .limit(20)
@@ -172,7 +200,9 @@ def _fetch_unread_alerts(db: Session, child_ids: list[str]) -> list[dict]:
         )
     return result
 
-
+# Web
+# Bước 1: Lấy danh sách child_id thuộc viewer.parent_id
+# Bước 2: Gọi _fetch_unread_alerts và trả về danh sách cảnh báo chưa đọc.
 @router.get("/devices/alerts")
 def api_list_device_alerts(
     db: Session = Depends(get_db),
@@ -185,13 +215,15 @@ def api_list_device_alerts(
     Ví dụ Output:
         {"alerts": [{"id": "a-1", "device_name": "PC-BeAn", ...}]}
     """
-    query = db.query(Child.id).filter(Child.parent_id == viewer.parent_id)
-    if viewer.role == "child-view" and viewer.child_id:
-        query = query.filter(Child.id == viewer.child_id)
-    child_ids = [row[0] for row in query.all()]
+    child_ids = [
+        row[0]
+        for row in db.query(Child.id).filter(Child.parent_id == viewer.parent_id).all()
+    ]
     return {"alerts": _fetch_unread_alerts(db, child_ids)}
 
-
+# Web
+# Bước 1: Tìm DeviceAlert khớp alert_id và thuộc con của phụ huynh (404 nếu không thấy)
+# Bước 2: Đánh dấu acknowledged=True, ghi acknowledged_at và commit DB.
 @router.post("/devices/alerts/{alert_id}/ack", dependencies=[Depends(csrf_protect)])
 def api_ack_device_alert(
     alert_id: str,
@@ -219,6 +251,10 @@ def api_ack_device_alert(
     return {"status": "acknowledged", "alert_id": alert.id}
 
 
+# Web
+# Bước 1: Kiểm tra đăng nhập phụ huynh (401) và xác thực CSRF token (403)
+# Bước 2: Đọc JSON body, kiểm tra tên trẻ không rỗng (422) và không trùng (409)
+# Bước 3: Tạo bản ghi Child mới, ghi AuditLog, commit và trả về thông tin trẻ.
 @router.post("/children", status_code=201)
 async def api_create_child(
     request: Request,
@@ -243,6 +279,8 @@ async def api_create_child(
     cleaned_name = str(body.get("name", "")).strip()
     if not cleaned_name:
         raise HTTPException(status_code=422, detail="Tên trẻ không được rỗng")
+    if has_duplicate_child_name(db, parent.id, cleaned_name):
+        raise HTTPException(status_code=409, detail="Hồ sơ trẻ với tên này đã tồn tại")
     raw_age = str(body.get("age_group", "6-11"))
     normalized_age = raw_age if raw_age in ("6-11", "12-15") else "6-11"
 
@@ -266,6 +304,9 @@ async def api_create_child(
     return {"id": child.id, "name": child.name, "age_group": child.age_group}
 
 
+# Web
+# Bước 1: Kiểm tra đăng nhập phụ huynh (401) và quyền sở hữu thiết bị (404)
+# Bước 2: Lấy policy mới nhất hoặc mặc định từ PolicyContent và trả về thông tin policy.
 @router.get("/devices/{device_id}/policy")
 def api_get_device_policy(
     device_id: str,

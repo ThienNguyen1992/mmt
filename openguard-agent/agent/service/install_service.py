@@ -1,5 +1,6 @@
 """Trình cài đặt, cấu hình khôi phục SCM và gỡ bỏ Windows Service OGKAgent."""
 
+import os
 import subprocess
 import sys
 
@@ -10,6 +11,9 @@ logger = get_logger("install_service")
 SERVICE_NAME = "OGKAgent"
 
 
+# Các bước:
+# 1. Chạy lệnh `sc failure` cấu hình tự khởi động lại sau 10 giây (tối đa 3 lần, reset sau 86400s); ném RuntimeError nếu lỗi.
+# 2. Chạy `sc failureflag <service_name> 1` và ghi log xác nhận hoàn tất.
 def configure_recovery_actions(
     service_name: str = SERVICE_NAME,
     runner=subprocess.run,
@@ -40,6 +44,9 @@ def configure_recovery_actions(
     logger.info("Đã cấu hình Service Recovery 10s (tối đa 3 lần) cho %s", service_name)
 
 
+# Các bước:
+# 1. Gọi `win32serviceutil.HandleCommandLine` để cài đặt `OGKAgentService` với chế độ khởi động `auto`.
+# 2. Cấu hình chính sách khôi phục SCM qua `configure_recovery_actions` rồi khởi chạy service bằng lệnh `start`.
 def install_and_start_service(service_name: str = SERVICE_NAME) -> None:
     """Cài đặt OGKAgent dưới tài khoản LocalSystem, gắn SCM recovery và khởi chạy ngay.
 
@@ -61,6 +68,9 @@ def install_and_start_service(service_name: str = SERVICE_NAME) -> None:
     )
 
 
+# Các bước:
+# 1. Thử gửi lệnh `stop` tới `OGKAgentService` (ghi log nếu service không đang chạy).
+# 2. Gọi `win32serviceutil.HandleCommandLine` với tham số `remove` để gỡ service.
 def uninstall_service(service_name: str = SERVICE_NAME) -> None:
     """Dừng và gỡ cài đặt Windows Service OGKAgent bằng quyền Admin bình thường.
 
@@ -83,3 +93,78 @@ def uninstall_service(service_name: str = SERVICE_NAME) -> None:
         OGKAgentService,
         argv=[sys.argv[0], "remove"],
     )
+
+
+# Các bước:
+# 1. Kiểm tra hệ điều hành phải là Windows (`win32`) và thử kiểm tra `is_session_zero()`.
+# 2. Nếu tiến trình đang đóng gói (`sys.frozen`), chạy `sc query` để xác nhận service đã đăng ký với SCM.
+def is_installed_service(service_name: str = SERVICE_NAME) -> bool:
+    """Kiểm tra tiến trình hiện tại có đang chạy dưới dạng Windows Service đã cài đặt hay không.
+
+    Ví dụ Input: service_name="OGKAgent"
+    Ví dụ Output: True (nếu chạy trong Session 0 hoặc từ OGKAgent.exe đã đăng ký SCM)
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        from agent.core.session_lock_monitor import is_session_zero
+
+        if is_session_zero():
+            return True
+    except Exception:
+        pass
+    if not getattr(sys, "frozen", False):
+        return False
+    try:
+        res = subprocess.run(
+            ["sc", "query", service_name],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+# Các bước:
+# 1. Kiểm tra `is_installed_service`; nếu không phải chế độ Windows Service thì bỏ qua và trả về False.
+# 2. Tạo chuỗi lệnh `cmd.exe /c` tách rời (dừng Tray/Service, xóa service, xóa registry/task và thư mục cài đặt) rồi chạy bằng `spawner`.
+def trigger_self_uninstall(service_name: str = SERVICE_NAME, spawner=subprocess.Popen) -> bool:
+    """Khởi chạy tiến trình nền tách rời để gỡ bỏ OGKAgent Service, Tray UI và thư mục cài đặt.
+
+    Chỉ thực thi khi đang chạy dưới dạng Windows Service đã cài đặt trên Windows.
+
+    Ví dụ Input: service_name="OGKAgent"
+    Ví dụ Output: True (nếu đã phát lệnh tự gỡ) hoặc False (nếu đang chạy dev/test)
+    """
+    if not is_installed_service(service_name):
+        logger.info("Bỏ qua self-uninstall vì không chạy ở chế độ Windows Service đã cài đặt.")
+        return False
+
+    cmd_script = (
+        "ping -n 3 127.0.0.1 >nul & "
+        "taskkill /F /IM OGKAgentTray.exe >nul 2>&1 & "
+        f"sc stop {service_name} >nul 2>&1 & "
+        "ping -n 2 127.0.0.1 >nul & "
+        f"sc delete {service_name} >nul 2>&1 & "
+        'reg delete "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" '
+        "/v OpenGuardKidsTray /f >nul 2>&1 & "
+        'schtasks /Delete /TN "OpenGuardKids_Tray" /F >nul 2>&1 & '
+        'schtasks /Delete /TN "OpenGuardKids_Runtime" /F >nul 2>&1 & '
+        "taskkill /F /IM OGKAgent.exe >nul 2>&1 & "
+        'rmdir /S /Q "%ProgramFiles%\\OpenGuardKids" >nul 2>&1'
+    )
+    creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
+        subprocess, "CREATE_NO_WINDOW", 0
+    )
+    spawner(
+        ["cmd.exe", "/c", cmd_script],
+        creationflags=creationflags,
+        close_fds=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+    )
+    logger.info("Đã kích hoạt tiến trình tự gỡ cài đặt %s.", service_name)
+    return True

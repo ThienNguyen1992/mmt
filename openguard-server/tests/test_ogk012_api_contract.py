@@ -43,7 +43,8 @@ def test_openapi_docs_match_api_contract_and_no_api_prefix_drift():
     contract_text = CONTRACT_PATH.read_text(encoding="utf-8")
     paths = openapi.get("paths", {})
     assert "/health" in paths
-    assert "/auth/register" in paths
+    assert "/auth/register" not in paths
+    assert "/admin/parents" in paths
     assert "/events/batch" in paths
 
     for path, methods in paths.items():

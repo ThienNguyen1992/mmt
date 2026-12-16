@@ -8,8 +8,11 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 import app.models  # noqa: F401 (ensure models registered on Base.metadata)
+from app.config import settings
 from app.core.rate_limit import limiter
-from app.database import Base, engine
+from app.core.security import hash_password
+from app.database import Base, SessionLocal, engine
+from app.models.parent import Parent
 from app.routers import (
     admin,
     audit,
@@ -26,6 +29,25 @@ from app.routers import (
 from app.services.retention_service import run_retention_loop
 
 
+def ensure_default_admin() -> None:
+    """Tạo tài khoản admin mặc định từ biến môi trường nếu chưa tồn tại."""
+    email = (settings.admin_email or "").strip()
+    password = settings.admin_password or ""
+    if not email or not password:
+        return
+    with SessionLocal() as db:
+        existing = db.query(Parent).filter(Parent.email == email).first()
+        if existing is None:
+            db.add(
+                Parent(
+                    email=email,
+                    password_hash=hash_password(password),
+                    role="admin",
+                )
+            )
+            db.commit()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Quản lý vòng đời khởi tạo bảng CSDL và tác vụ nền dọn dẹp dữ liệu quá hạn.
@@ -34,6 +56,11 @@ async def lifespan(app: FastAPI):
     Ví dụ Output: AsyncContextManager chạy trong suốt thời gian server hoạt động
     """
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(child_requests)").fetchall()]
+        if cols and "requested_date" not in cols:
+            conn.exec_driver_sql("ALTER TABLE child_requests ADD COLUMN requested_date VARCHAR(10)")
+    ensure_default_admin()
     stop_event = asyncio.Event()
     retention_task = asyncio.create_task(run_retention_loop(stop_event))
     try:
@@ -74,3 +101,16 @@ def health():
     Ví dụ Output: {"status": "ok"}
     """
     return {"status": "ok"}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(
+        "app.main:app",
+        host="0.0.0.0",
+        port=8443,
+        ssl_keyfile="certs/server.key",
+        ssl_certfile="certs/server.crt",
+        reload=True,
+    )

@@ -110,7 +110,27 @@ def test_audit_readonly_for_child_view_and_privacy_delete_all_triggers_agent_wip
     assert len(exp.json()["audit_logs"]) == 1
 
     # Switch temporarily to child-view -> read-only /audit works, delete-all forbidden (401/403)!
-    client.post("/auth/child-view", json={"child_id": cid}, headers={"X-CSRF-Token": csrf_tok})
+    from datetime import datetime, timedelta, timezone
+    from app.core.security import generate_session_token
+    from app.models.misc import Session as SessionModel
+
+    cv_tok = generate_session_token()
+    db2 = TestingSession()
+    try:
+        ch = db2.query(Child).filter(Child.id == cid).one()
+        db2.add(
+            SessionModel(
+                parent_id=ch.parent_id,
+                child_id=cid,
+                role="child-view",
+                session_token=cv_tok,
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+        )
+        db2.commit()
+    finally:
+        db2.close()
+    client.cookies.set("ogk_session", cv_tok)
     audit_res = client.get(f"/audit?child_id={cid}")
     assert audit_res.status_code == 200
     assert audit_res.json()["items"][0]["action"] == "create_child"
@@ -119,6 +139,7 @@ def test_audit_readonly_for_child_view_and_privacy_delete_all_triggers_agent_wip
     )
 
     # Re-login as parent -> missing CSRF returns 403 -> valid delete-all wipes data
+    client.cookies.clear()
     login_p = client.post(
         "/auth/login", json={"email": "p-078@example.com", "password": "Pass123!"}
     )

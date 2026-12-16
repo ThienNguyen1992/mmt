@@ -64,12 +64,9 @@ export const api = {
   me: () => apiRequest("/auth/me"),
   login: (email, password) =>
     apiRequest("/auth/login", { method: "POST", body: { email, password } }),
-  register: (email, password) =>
-    apiRequest("/auth/register", { method: "POST", body: { email, password } }),
   logout: () => apiRequest("/auth/logout", { method: "POST" }),
-  enableChildView: (child_id) =>
-    apiRequest("/auth/child-view", { method: "POST", body: { child_id } }),
-  adminListParents: () => apiRequest("/admin/parents"),
+  adminListParents: (page = 1, page_size = 10) =>
+    apiRequest(`/admin/parents?page=${page}&page_size=${page_size}`),
   adminCreateParent: (email, password) =>
     apiRequest("/admin/parents", { method: "POST", body: { email, password } }),
   adminUnlockParent: (parent_id) =>
@@ -86,6 +83,10 @@ export const api = {
     apiRequest("/enroll/create-code", {
       method: "POST",
       body: { child_id, parent_consent_confirmed },
+    }),
+  revokeDevice: (device_id) =>
+    apiRequest(`/enroll/revoke/${device_id}`, {
+      method: "POST",
     }),
   sendCommand: (device_id, type, extra = {}) =>
     apiRequest(`/commands/send/${device_id}`, {
@@ -112,12 +113,16 @@ export const api = {
   },
   wipeChildData: (child_id) =>
     apiRequest(`/privacy/${child_id}/delete-all`, { method: "POST" }),
-  listRequests: () => apiRequest("/requests/api"),
+  listRequests: () =>
+    apiRequest(`/requests/api?tz_offset_min=${-new Date().getTimezoneOffset()}`),
   respondRequest: (request_id, action, parent_note = "") =>
-    apiRequest(`/requests/${request_id}/respond`, {
-      method: "POST",
-      body: { action, parent_note },
-    }),
+    apiRequest(
+      `/requests/${request_id}/respond?tz_offset_min=${-new Date().getTimezoneOffset()}`,
+      {
+        method: "POST",
+        body: { action, parent_note },
+      }
+    ),
   listAudit: (child_id = "") =>
     apiRequest(child_id ? `/audit?child_id=${encodeURIComponent(child_id)}` : "/audit"),
 };

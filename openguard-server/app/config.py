@@ -102,6 +102,10 @@ class Settings(BaseSettings):
     # Cờ Secure cho Cookie: bắt buộc True ở prod/lab để cookie chỉ truyền qua kết nối HTTPS
     cookie_secure: bool = True
 
+    # --- 9. Tài khoản Admin khởi tạo mặc định ---
+    admin_email: str = "admin.demo@example.com"
+    admin_password: str = "AdminDemo123!"
+
     @model_validator(mode="after")
     def _validate_security_settings(self) -> "Settings":
         """Kiểm tra tính hợp lệ của các khóa bảo mật và cấu hình bắt buộc theo môi trường.

@@ -19,7 +19,8 @@ class ChildRequest(Base):
     request_type = Column(String, nullable=False)  # "extra_time" | "wrong_block"
     subject = Column(String, nullable=False)  # vd "extra_time_15min" hoặc domain "hocmai.vn"
     requested_minutes = Column(Integer, nullable=True)  # số phút xin thêm nếu có
-    # Trạng thái xử lý: "pending" | "approved" | "rejected"
+    requested_date = Column(String(10), nullable=True)  # ngày địa phương lúc gửi (YYYY-MM-DD)
+    # Trạng thái xử lý: "pending" | "approved" | "rejected" | "expired"
     status = Column(String, default="pending", nullable=False)
     parent_note = Column(Text, nullable=True)  # ghi chú phản hồi từ phụ huynh
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)

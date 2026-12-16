@@ -15,11 +15,23 @@ def test_download_agent_bundle_requires_auth_and_returns_valid_zip():
     unauth = client.get("/enroll/agent-bundle")
     assert unauth.status_code == 401
 
-    reg = client.post(
-        "/auth/register",
-        json={"email": "bundle.parent@example.com", "password": "BundlePassword123!"},
-    )
-    assert reg.status_code in (201, 409)
+    from app.core.security import hash_password
+    from app.database import SessionLocal
+    from app.models.parent import Parent
+
+    db = SessionLocal()
+    try:
+        if not db.query(Parent).filter(Parent.email == "bundle.parent@example.com").first():
+            db.add(
+                Parent(
+                    email="bundle.parent@example.com",
+                    password_hash=hash_password("BundlePassword123!"),
+                    role="parent",
+                )
+            )
+            db.commit()
+    finally:
+        db.close()
     login = client.post(
         "/auth/login",
         json={"email": "bundle.parent@example.com", "password": "BundlePassword123!"},

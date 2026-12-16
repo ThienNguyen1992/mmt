@@ -29,6 +29,10 @@ RULE_WATCH_INTERVAL_SEC = 2.0
 class DNSProxyWorker:
     """Điều phối khởi chạy/dừng DNSProxyServer và trỏ/khôi phục DNS của card mạng Windows."""
 
+    # Các bước thực hiện:
+    # 1. Lưu runtime, host, port, configure_os_dns, tạo DNSPolicyBridge và DNSProxyServer cho IPv4.
+    # 2. Nếu listen_ipv6 bật (mặc định theo configure_os_dns), tạo thêm DNSProxyServer cho ::1 dùng chung resolver/sinkhole/policy_bridge.
+    # 3. Khởi tạo các hàm callback (_flush_fn, _browser_policy_fn) và biến theo dõi card mạng/luồng theo dõi luật.
     def __init__(
         self,
         runtime: Any,
@@ -80,6 +84,10 @@ class DNSProxyWorker:
         self._watch_thread: threading.Thread | None = None
         self._last_rules_key: str | None = None
 
+    # Các bước thực hiện:
+    # 1. Nếu configure_os_dns=True, thử khôi phục backup DNS từ phiên chạy trước nếu còn sót.
+    # 2. Khởi chạy listener IPv4 và thử khởi chạy listener IPv6 (bỏ qua server_v6 nếu bind lỗi).
+    # 3. Nếu configure_os_dns=True, tìm card mạng đang hoạt động để trỏ DNS về loopback, tắt DoH trình duyệt, xóa cache DNS Windows và bật luồng theo dõi luật.
     def start(self) -> None:
         """Khôi phục backup DNS cũ (nếu có), bật DNSProxyServer và trỏ DNS card mạng về loopback.
 
@@ -116,6 +124,9 @@ class DNSProxyWorker:
             self._flush_fn()
             self._start_rule_watcher()
 
+    # Các bước thực hiện:
+    # 1. Chọn hàm cấu hình DoH trình duyệt (_browser_policy_fn hoặc mặc định configure_browser_doh_policies).
+    # 2. Gọi hàm với tham số disabled và ghi warning nếu phát sinh ngoại lệ.
     def _set_browser_doh(self, disabled: bool) -> None:
         """Tắt/bật lại DoH (Secure DNS) của Chrome/Edge để trình duyệt không né DNS Proxy.
 
@@ -132,6 +143,9 @@ class DNSProxyWorker:
         except Exception as exc:
             logger.warning("Không cập nhật được policy DoH của trình duyệt: %s", exc)
 
+    # Các bước thực hiện:
+    # 1. Lấy domain_rules, cờ fail_mode từ server và trạng thái khóa máy từ bridge.
+    # 2. Tuần tự hóa thành chuỗi JSON đã sắp xếp khóa để so sánh thay đổi.
     def _rules_key(self) -> str:
         """Tạo khóa đại diện cho luật lọc tên miền và trạng thái khóa máy hiện tại.
 
@@ -141,6 +155,10 @@ class DNSProxyWorker:
         rules, fail_mode = self.server._get_domain_rules()
         return json.dumps([rules, bool(fail_mode), self.bridge.is_locked()], sort_keys=True)
 
+    # Các bước thực hiện:
+    # 1. Lấy khóa luật hiện tại qua _rules_key (trả về False nếu lỗi).
+    # 2. Nếu là lần đầu (_last_rules_key is None) thì lưu mốc và trả về False; nếu giống mốc cũ thì trả về False.
+    # 3. Cập nhật _last_rules_key, gọi _flush_fn() xóa cache DNS Windows và trả về True.
     def check_rules_changed(self) -> bool:
         """Xóa cache DNS Windows khi luật chặn, Fail-Mode hoặc trạng thái khóa máy thay đổi.
 
@@ -162,6 +180,9 @@ class DNSProxyWorker:
         self._flush_fn()
         return True
 
+    # Các bước thực hiện:
+    # 1. Xóa cờ dừng _watch_stop và gọi check_rules_changed() để ghi nhận mốc luật ban đầu.
+    # 2. Khởi chạy luồng nền daemon _loop định kỳ gọi check_rules_changed() mỗi RULE_WATCH_INTERVAL_SEC giây.
     def _start_rule_watcher(self) -> None:
         """Chạy luồng nền theo dõi thay đổi luật chặn để xóa cache DNS ngay khi cần.
 
@@ -171,6 +192,8 @@ class DNSProxyWorker:
         self._watch_stop.clear()
         self.check_rules_changed()
 
+        # Các bước thực hiện:
+        # 1. Chờ theo chu kỳ RULE_WATCH_INTERVAL_SEC và gọi check_rules_changed() cho đến khi _watch_stop được bật.
         def _loop() -> None:
             while not self._watch_stop.wait(RULE_WATCH_INTERVAL_SEC):
                 self.check_rules_changed()
@@ -178,6 +201,8 @@ class DNSProxyWorker:
         self._watch_thread = threading.Thread(target=_loop, name="dns-rule-watch", daemon=True)
         self._watch_thread.start()
 
+    # Các bước thực hiện:
+    # 1. Gọi stop() trên listener IPv4 và trên listener IPv6 (nếu có).
     def _stop_servers(self) -> None:
         """Dừng cả listener IPv4 và IPv6 của DNS Proxy.
 
@@ -188,6 +213,9 @@ class DNSProxyWorker:
         if self.server_v6 is not None:
             self.server_v6.stop()
 
+    # Các bước thực hiện:
+    # 1. Dừng luồng theo dõi luật (_watch_stop, join _watch_thread) và tắt các máy chủ DNS qua _stop_servers.
+    # 2. Nếu configure_os_dns=True, khôi phục DNS gốc cho card mạng (hoặc từ backup), bật lại DoH trình duyệt và xóa cache DNS Windows.
     def stop(self) -> None:
         """Dừng DNSProxyServer và khôi phục lại máy chủ DNS gốc cho card mạng Windows.
 

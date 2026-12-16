@@ -41,13 +41,19 @@ def pipeline_client(db_session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 def test_e2e_enroll_ed25519_policy_idempotent_event_batch_and_report(pipeline_client) -> None:
     client, db = pipeline_client
 
-    # 1. Parent registers & logs in
-    reg = client.post(
-        "/auth/register",
-        json={"email": "e2e-081@example.com", "password": "StrongPassword123!"},
+    # 1. Parent created in DB & logs in
+    from app.core.security import hash_password
+    from app.models.parent import Parent
+
+    p = Parent(
+        email="e2e-081@example.com",
+        password_hash=hash_password("StrongPassword123!"),
+        role="parent",
     )
-    assert reg.status_code == 201
-    parent_id = reg.json()["id"]
+    db.add(p)
+    db.commit()
+    db.refresh(p)
+    parent_id = p.id
 
     login = client.post(
         "/auth/login",

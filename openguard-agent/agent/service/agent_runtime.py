@@ -21,6 +21,10 @@ logger = get_logger("agent_runtime")
 class AgentRuntime:
     """Bộ điều phối vòng đời Agent chạy trong Windows Service OGKAgent hoặc console."""
 
+    # Các bước:
+    # 1. Nạp cấu hình cục bộ và lưu thông tin thiết bị, trẻ, URL server và đường dẫn chứng chỉ.
+    # 2. Khởi tạo cờ dừng, trạng thái khóa, phút thưởng thêm và các biến telemetry từ Tray.
+    # 3. Khởi tạo PolicyEnforcer, thành phần tùy chọn OfflineTracker/FailMode và danh sách worker.
     def __init__(self, start_network: bool = True, start_dns: bool | None = None):
         """Khởi tạo AgentRuntime, nạp cấu hình cục bộ và chuẩn bị các thành phần giám sát.
 
@@ -64,6 +68,9 @@ class AgentRuntime:
         self.dns_proxy_worker = None
         self.tray_watchdog = None
 
+    # Các bước:
+    # 1. Import động module theo `module_name` và lấy thuộc tính `attr_name`.
+    # 2. Gọi khởi tạo đối tượng và trả về; trả về None nếu ImportError.
     @staticmethod
     def _init_optional(module_name: str, attr_name: str):
         """Khởi tạo động một thành phần tùy chọn nếu module tồn tại, ngược lại trả về None.
@@ -77,6 +84,9 @@ class AgentRuntime:
         except ImportError:
             return None
 
+    # Các bước:
+    # 1. Kiểm tra nếu `offline_tracker` là None thì trả về None.
+    # 2. Import FailModeEvaluator và khởi tạo với `self.offline_tracker` (trả về None nếu ImportError).
     def _init_fail_mode(self):
         """Khởi tạo bộ đánh giá FailMode khi đã có ``offline_tracker``.
 
@@ -92,6 +102,11 @@ class AgentRuntime:
         except ImportError:
             return None
 
+    # Các bước:
+    # 1. Khởi tạo schema SQLite cục bộ và siết quyền ACL cho thư mục Agent.
+    # 2. Xoay vòng token IPC và khởi chạy IPCServer (bỏ qua nếu không có module).
+    # 3. Nếu `start_network` và có `device_id` thì bật các worker mạng; luôn bật worker thực thi.
+    # 4. Nếu `start_watchdog` thì bật TrayWatchdog và chạy dọn dẹp dữ liệu cũ.
     def start(self) -> None:
         """Khởi tạo DB, siết ACL, bật IPC Server và toàn bộ các worker mạng/thực thi.
 
@@ -127,6 +142,9 @@ class AgentRuntime:
             self.tray_watchdog.start()
         self._start_housekeeping()
 
+    # Các bước:
+    # 1. Import `refresh_access_token` từ `sync_client`.
+    # 2. Gọi làm mới token với `server_base_url` cùng cấu hình xác thực/pinning chứng chỉ.
     def _refresh_token(self) -> str:
         """Làm mới access token với máy chủ thông qua ``sync_client``.
 
@@ -141,6 +159,10 @@ class AgentRuntime:
             pinned_cert_path=self.pinned_cert_path,
         )
 
+    # Các bước:
+    # 1. Khởi tạo và chạy HeartbeatWorker kèm các callback cập nhật policy, lệnh và thu hồi thiết bị.
+    # 2. Khởi tạo và chạy EventSyncWorker để đồng bộ sự kiện lên Server.
+    # 3. Khởi tạo và chạy CommandListener (WSS) để nhận lệnh tức thời từ phụ huynh, thêm cả 3 vào `self.workers`.
     def _start_network_workers(self) -> None:
         """Khởi chạy các worker đồng bộ mạng: Heartbeat, EventSync và CommandListener WSS.
 
@@ -160,6 +182,7 @@ class AgentRuntime:
             offline_tracker=self.offline_tracker,
             on_policy_updated=self._on_policy_updated,
             on_command=self._handle_pending_command,
+            on_device_revoked=self.handle_device_removed,
         )
         hb.start()
         self.workers.append(hb)
@@ -192,6 +215,9 @@ class AgentRuntime:
         cmd.start()
         self.workers.append(cmd)
 
+    # Các bước:
+    # 1. Nếu có `self.screen_time`, đặt lại bộ đếm thời gian sử dụng về 0.
+    # 2. Nếu thiết bị đang bị khóa do `quota_exceeded` thì mở khóa ngay.
     def _on_policy_updated(self, _content: dict) -> None:
         """Khi phụ huynh cập nhật Policy mới, tính lại hạn mức từ 0 theo số phút mới.
 
@@ -203,6 +229,9 @@ class AgentRuntime:
         if self._lock_flag and self._lock_reason == "quota_exceeded":
             self.unlock_device()
 
+    # Các bước:
+    # 1. Đọc loại lệnh `type` từ `cmd` và điều phối khóa, mở khóa, cộng phút hoặc xóa dữ liệu cục bộ.
+    # 2. Với các lệnh thông báo (`notify`, `policy_updated`, `request_rejected`), đẩy thông báo qua `notifier`.
     def _handle_pending_command(self, cmd: dict) -> None:
         """Xử lý lệnh điều khiển từ xa nhận được qua heartbeat hoặc hàng đợi máy chủ.
 
@@ -226,6 +255,9 @@ class AgentRuntime:
             except ImportError:
                 pass
 
+    # Các bước:
+    # 1. Khởi tạo và chạy ScreenTimeCounter và AppControllerWorker, thêm vào `self.workers`.
+    # 2. Nếu `self.start_dns` bật, khởi chạy DNSProxyWorker và ghi log cảnh báo nếu cổng 53 lỗi.
     def _start_enforcement_workers(self) -> None:
         """Khởi chạy các worker thực thi giám sát: ScreenTime, AppController và DNSProxyWorker.
 
@@ -257,6 +289,9 @@ class AgentRuntime:
                 )
                 self.dns_proxy_worker = None
 
+    # Các bước:
+    # 1. Gọi `purge_synced_events(older_than_days=7)` để xóa sự kiện đã đồng bộ quá 7 ngày.
+    # 2. Ghi log cảnh báo nếu quá trình dọn dẹp gặp ngoại lệ.
     def _start_housekeeping(self) -> None:
         """Dọn dẹp các sự kiện đã đồng bộ quá 7 ngày khỏi cơ sở dữ liệu cục bộ.
 
@@ -268,6 +303,9 @@ class AgentRuntime:
         except Exception as exc:
             logger.warning("Housekeeping purge_synced_events lỗi: %s", exc)
 
+    # Các bước:
+    # 1. Duyệt qua ScreenTimeCounter, AppControllerWorker và DNSProxyWorker.
+    # 2. Gọi `stop()` trên từng worker đang tồn tại và ghi log cảnh báo nếu có lỗi.
     def stop_enforcement_only(self) -> None:
         """Dùng cho TrayWatchdog (NT1/F5): dừng giám sát nếu Tray tắt, giữ IPC để log/restart.
 
@@ -281,6 +319,9 @@ class AgentRuntime:
                 except Exception as exc:
                     logger.warning("Lỗi dừng worker %s: %s", type(w).__name__, exc)
 
+    # Các bước:
+    # 1. Đặt cờ `_stop_event` và dừng các worker thực thi thông qua `stop_enforcement_only()`.
+    # 2. Lần lượt gọi `stop()` trên toàn bộ `self.workers`, `tray_watchdog` và `ipc_server`.
     def stop(self) -> None:
         """Dừng toàn bộ worker, watchdog và IPC server của AgentRuntime.
 
@@ -299,6 +340,8 @@ class AgentRuntime:
                 except Exception as exc:
                     logger.warning("Lỗi dừng %s: %s", type(w).__name__, exc)
 
+    # Các bước:
+    # 1. Chờ `self._stop_event` được kích hoạt trong tối đa `timeout` giây và trả về kết quả bool.
     def wait(self, timeout: float | None = None) -> bool:
         """Chờ sự kiện dừng của runtime trong khoảng ``timeout`` giây.
 
@@ -307,6 +350,9 @@ class AgentRuntime:
         """
         return self._stop_event.wait(timeout=timeout)
 
+    # Các bước:
+    # 1. Cập nhật thời gian rảnh, tiến trình foreground, trạng thái khóa phiên và quyền admin từ Tray.
+    # 2. Ghi nhận mốc thời gian monotonic `self._user_telemetry_at` để đánh giá độ mới dữ liệu.
     def update_tray_telemetry(
         self,
         idle_sec: float | None,
@@ -325,6 +371,9 @@ class AgentRuntime:
         self._user_is_admin = user_is_admin if isinstance(user_is_admin, bool) else None
         self._user_telemetry_at = time.monotonic()
 
+    # Các bước:
+    # 1. Kiểm tra telemetry từ Tray có còn mới trong ngưỡng `TRAY_TELEMETRY_MAX_AGE_SEC` không.
+    # 2. Nếu còn mới và `_user_is_admin` là True, thêm `FLAG_CHILD_ACCOUNT_IS_ADMIN` vào danh sách cờ trả về.
     def get_security_flags(self) -> list[str]:
         """Danh sách cờ an ninh gửi kèm heartbeat để Server cảnh báo phụ huynh.
 
@@ -342,6 +391,9 @@ class AgentRuntime:
             flags.append(FLAG_CHILD_ACCOUNT_IS_ADMIN)
         return flags
 
+    # Các bước:
+    # 1. Bật `_lock_flag` và lưu lý do khóa `_lock_reason`.
+    # 2. Đẩy thông báo `lock_screen` cho UI (nếu có `notifier`) và ghi log trạng thái khóa.
     def lock_device(self, reason: str) -> None:
         """Chuyển thiết bị sang trạng thái khóa và đẩy thông báo màn hình khóa cho trẻ.
 
@@ -361,6 +413,9 @@ class AgentRuntime:
             pass
         logger.info("Thiết bị chuyển sang trạng thái LOCKED: %s", reason)
 
+    # Các bước:
+    # 1. Tắt `_lock_flag`, xóa `_lock_reason` và cộng dồn `extra_minutes` hợp lệ vào `_extra_minutes_today`.
+    # 2. Nếu có `self.screen_time`, gọi `grant_unlock_window(mins)` và ghi log mở khóa.
     def unlock_device(self, extra_minutes: int = 0) -> None:
         """Mở khóa thiết bị theo lệnh phụ huynh và cấp thêm thời gian nới lỏng nếu có.
 
@@ -376,6 +431,9 @@ class AgentRuntime:
             self.screen_time.grant_unlock_window(mins)
         logger.info("Thiết bị được MỞ KHÓA theo lệnh phụ huynh (extra_minutes=%s)", mins)
 
+    # Các bước:
+    # 1. Cộng thêm `minutes` vào `_extra_minutes_today` và tự mở khóa nếu đang bị khóa do `quota_exceeded`.
+    # 2. Gửi thông báo `override_granted` tới giao diện người dùng qua `notifier`.
     def add_extra_minutes(self, minutes: int) -> None:
         """Cộng thêm số phút sử dụng trong ngày và tự mở khóa nếu đang bị khóa do hết giờ.
 
@@ -395,6 +453,9 @@ class AgentRuntime:
         except ImportError:
             pass
 
+    # Các bước:
+    # 1. Xóa toàn bộ dữ liệu cục bộ bằng `clear_all_local_data()`.
+    # 2. Nếu có `self.screen_time`, gọi `reset_counters()` để đặt lại bộ đếm.
     def wipe_local_data(self) -> None:
         """Xóa sạch dữ liệu cục bộ và đặt lại bộ đếm thời gian sử dụng.
 
@@ -405,6 +466,35 @@ class AgentRuntime:
         if self.screen_time:
             self.screen_time.reset_counters()
 
+    # Các bước:
+    # 1. Kiểm tra cờ `_device_removed` để tránh chạy lặp lại; nếu chưa thì đánh dấu và ghi log cảnh báo.
+    # 2. Mở khóa thiết bị (nếu đang khóa), dừng runtime và xóa sạch dữ liệu cục bộ.
+    # 3. Gọi `trigger_self_uninstall()` để gỡ bỏ dịch vụ và tệp cài đặt.
+    def handle_device_removed(self) -> None:
+        """Dừng toàn bộ thực thi, xóa dữ liệu cục bộ và tự gỡ cài đặt khi thiết bị bị xóa trên Dashboard.
+
+        Ví dụ Input: Không có tham số.
+        Ví dụ Output: None
+        """
+        if getattr(self, "_device_removed", False):
+            return
+        self._device_removed = True
+        logger.warning(
+            "Thiết bị đã bị xóa khỏi Dashboard — mở khóa, dừng giám sát, xóa dữ liệu và tự gỡ cài đặt."
+        )
+        if self._lock_flag:
+            self.unlock_device()
+        self.stop()
+        self.wipe_local_data()
+        try:
+            from agent.service.install_service import trigger_self_uninstall
+
+            trigger_self_uninstall()
+        except Exception as exc:
+            logger.warning("Không thể kích hoạt tự gỡ cài đặt: %s", exc)
+
+    # Các bước:
+    # 1. Trả về giá trị hiện tại của `self._lock_flag`.
     def is_locked(self) -> bool:
         """Trả về True nếu thiết bị đang ở trạng thái khóa thực thi.
 
@@ -413,6 +503,9 @@ class AgentRuntime:
         """
         return self._lock_flag
 
+    # Các bước:
+    # 1. Lấy nội dung chính sách hiện tại từ `self.enforcer.get_content()`.
+    # 2. Nếu có `self.fail_mode`, đánh giá và trả về kết quả từ `fail_mode.evaluate(content)`, ngược lại trả về bản sao dict.
     def get_effective_policy(self) -> dict:
         """Lấy nội dung chính sách hiệu lực sau khi đánh giá điều kiện FailMode ngoại tuyến.
 
@@ -424,6 +517,9 @@ class AgentRuntime:
             return self.fail_mode.evaluate(content)
         return dict(content or {})
 
+    # Các bước:
+    # 1. Lấy chính sách hiệu lực, tính số phút còn lại và số ngày/trạng thái ngoại tuyến.
+    # 2. Đọc bộ đếm sử dụng từ SQLite, số sự kiện chờ đồng bộ, cờ khóa và cờ an ninh rồi trả về dict snapshot.
     def get_status_snapshot(self) -> dict:
         """Tổng hợp ảnh chụp trạng thái thiết bị hiện tại cho Heartbeat và Tray IPC.
 
@@ -457,6 +553,9 @@ class AgentRuntime:
         }
 
 
+# Các bước:
+# 1. Phân tích tham số dòng lệnh (`--no-dns`) để quyết định bật/tắt DNSProxyWorker.
+# 2. Khởi tạo và bật `AgentRuntime`, chờ tín hiệu dừng cho tới khi nhận Ctrl+C rồi gọi `rt.stop()`.
 def main(argv: list[str] | None = None) -> None:
     """Chạy AgentRuntime trực tiếp trong console (hữu ích cho dev và demo Hyper-V VM).
 

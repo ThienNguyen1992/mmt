@@ -19,8 +19,9 @@ function formatRequestSubject(req, t) {
 }
 
 export default function RequestsPage() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [items, setItems] = useState([]);
+  const [statusFilter, setStatusFilter] = useState("all");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
@@ -35,6 +36,7 @@ export default function RequestsPage() {
     pending: { label: t("statusPending"), cls: "badge-pending" },
     approved: { label: t("statusApproved"), cls: "badge-ok" },
     rejected: { label: t("statusRejected"), cls: "badge-deny" },
+    expired: { label: t("statusExpired"), cls: "badge-offline" },
     denied: { label: t("statusDenied"), cls: "badge-deny" },
   };
 
@@ -64,14 +66,37 @@ export default function RequestsPage() {
   }
 
   const pendingCount = items.filter((r) => r.status === "pending").length;
+  const visibleItems =
+    statusFilter === "all" ? items : items.filter((r) => r.status === statusFilter);
 
   return (
     <div className="card">
-      <div className="card-head">
-        <h3>{t("recentRequests")}</h3>
-        <p className="muted-sm">
-          {t("requestsSummary", { total: items.length, pending: pendingCount })}
-        </p>
+      <div className="card-head card-head-split">
+        <div className="card-head-info">
+          <h3>{t("recentRequests")}</h3>
+          <p className="muted-sm">
+            {t("requestsSummary", { total: items.length, pending: pendingCount })}
+          </p>
+        </div>
+        <div className="audit-filter" role="group">
+          {[
+            ["all", t("reqFilterAll")],
+            ["pending", t("statusPending")],
+            ["approved", t("statusApproved")],
+            ["rejected", t("statusRejected")],
+            ["expired", t("statusExpired")],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={`btn btn-sm ${statusFilter === key ? "btn-secondary" : "btn-ghost"}`}
+              aria-pressed={statusFilter === key}
+              onClick={() => setStatusFilter(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {err && <div className="alert alert-error">{err}</div>}
@@ -84,19 +109,20 @@ export default function RequestsPage() {
               <th>{t("typeCol")}</th>
               <th>{t("subjectDomainCol")}</th>
               <th>{t("minutesCol")}</th>
+              <th>{t("reqDateCol")}</th>
               <th>{t("statusCol")}</th>
               <th>{t("actionsCol")}</th>
             </tr>
           </thead>
           <tbody>
-            {items.length === 0 ? (
+            {visibleItems.length === 0 ? (
               <tr>
-                <td colSpan={5} className="empty-cell">
+                <td colSpan={6} className="empty-cell">
                   {t("noRequestsYet")}
                 </td>
               </tr>
             ) : (
-              items.map((r) => {
+              visibleItems.map((r) => {
                 const status = statusMap[r.status] || {
                   label: r.status,
                   cls: "badge-offline",
@@ -108,6 +134,13 @@ export default function RequestsPage() {
                     <td>
                       {r.requested_minutes
                         ? `${r.requested_minutes} ${t("minUnit")}`
+                        : "—"}
+                    </td>
+                    <td>
+                      {r.created_at
+                        ? new Date(r.created_at).toLocaleString(
+                            lang === "vi" ? "vi-VN" : "en-US"
+                          )
                         : "—"}
                     </td>
                     <td>

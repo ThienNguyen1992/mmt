@@ -28,6 +28,8 @@ MULTI_PART_TLDS = frozenset(
 )
 
 
+# Các bước thực hiện:
+# 1. Cắt khoảng trắng hai đầu, bỏ dấu chấm ở cuối và chuyển toàn bộ chuỗi sang chữ thường.
 def normalize_domain(name: str) -> str:
     """Chuẩn hóa tên miền bằng cách cắt khoảng trắng, bỏ dấu chấm cuối và chuyển chữ thường.
 
@@ -37,6 +39,10 @@ def normalize_domain(name: str) -> str:
     return name.strip().rstrip(".").lower()
 
 
+# Các bước thực hiện:
+# 1. Chuẩn hóa qname và tách thành danh sách nhãn theo dấu chấm (bỏ nhãn rỗng).
+# 2. Nếu có tối đa 2 nhãn thì trả về nguyên qname.
+# 3. Kiểm tra 2 nhãn cuối có thuộc MULTI_PART_TLDS không; nếu có và đủ >= 3 nhãn thì trả về 3 nhãn cuối, ngược lại trả về 2 nhãn cuối.
 def extract_registrable_domain(qname: str) -> str:
     """Rút gọn tên miền về mức có thể đăng ký (eTLD+1) phục vụ ghi log NT2/F3.
 
@@ -53,6 +59,10 @@ def extract_registrable_domain(qname: str) -> str:
     return last_two
 
 
+# Các bước thực hiện:
+# 1. Chuẩn hóa chuỗi đầu vào và tách bỏ phần scheme (nếu có "://").
+# 2. Cắt bỏ đường dẫn, query string, fragment, thông tin user@ và cổng :port.
+# 3. Lần lượt bỏ tiền tố "*." hoặc "www." ở đầu nếu phần còn lại vẫn chứa dấu chấm.
 def normalize_rule_domain(rule: str) -> str:
     """Chuẩn hóa luật phụ huynh nhập: bỏ scheme/đường dẫn/cổng, ``*.`` và ``www.`` ở đầu.
 
@@ -70,6 +80,10 @@ def normalize_rule_domain(rule: str) -> str:
     return r
 
 
+# Các bước thực hiện:
+# 1. Chuẩn hóa qname và rule_domain; trả về False nếu một trong hai rỗng.
+# 2. Nếu rule_domain không chứa dấu chấm, kiểm tra nó có khớp với nhãn nào trước TLD của qname không.
+# 3. Ngược lại kiểm tra qname trùng khớp hoàn toàn hoặc là tên miền con (kết thúc bằng "." + r).
 def domain_matches(qname: str, rule_domain: str) -> bool:
     """Kiểm tra ``qname`` khớp luật: trùng hẳn, là tên miền con, hoặc khớp từ khóa không đuôi.
 
@@ -97,6 +111,10 @@ class DomainMatcher:
     custom_blocked: set[str] = field(default_factory=set)
     custom_allowed: set[str] = field(default_factory=set)
 
+    # Các bước thực hiện:
+    # 1. Chuẩn hóa qname và khởi tạo kết quả khớp tốt nhất cùng độ dài lớn nhất.
+    # 2. Duyệt từng cặp (domain, category) trong category_map; nếu domain_matches đúng và dài hơn best_len thì cập nhật.
+    # 3. Trả về category của luật khớp dài nhất (hoặc None).
     def classify(self, qname: str) -> Optional[str]:
         """Tìm nhóm nội dung của tên miền theo quy tắc khớp dài nhất (longest-match).
 
@@ -111,6 +129,10 @@ class DomainMatcher:
                 best_match, best_len = category, len(domain)
         return best_match
 
+    # Các bước thực hiện:
+    # 1. Chuẩn hóa qname và kiểm tra danh sách custom_allowed trước; nếu khớp trả về allow.
+    # 2. Kiểm tra danh sách custom_blocked; nếu khớp trả về block.
+    # 3. Phân loại qname qua classify (mặc định "uncategorized"); nếu thuộc blocked_categories thì trả về block, ngược lại trả về allow.
     def decide(self, qname: str) -> tuple[str, Optional[str], str]:
         """Ra quyết định ``(action, category, reason)`` theo ưu tiên: allow > block > category.
 
@@ -133,6 +155,10 @@ class DomainMatcher:
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$")
 
 
+# Các bước thực hiện:
+# 1. Chuyển đầu vào thành chuỗi, cắt khoảng trắng; trả về "" nếu rỗng.
+# 2. Thêm tiền tố "//" nếu chưa có "://" để urlsplit tách đúng hostname, bắt ValueError nếu URL lỗi.
+# 3. Chuẩn hóa hostname (bỏ dấu chấm cuối, chữ thường) và kiểm tra khớp biểu thức _DOMAIN_RE.
 def normalize_reported_domain(raw: object) -> str:
     """Rút hostname từ chuỗi trẻ nhập (có thể là URL) để subject không chứa URL đầy đủ (NT2).
 

@@ -36,6 +36,11 @@ from app.services.policy_service import create_new_policy_version, get_latest_po
 router = APIRouter(prefix="/policy", tags=["policy"])
 
 
+# Web
+# Cập nhật policy mới cho thiết bị từ phụ huynh:
+# 1. Kiểm tra thiết bị thuộc tài khoản phụ huynh hiện tại (không có trả 404).
+# 2. Lấy policy mới nhất làm giá trị cũ, gọi create_new_policy_version tạo phiên bản mới đã ký (chưa commit).
+# 3. Ghi AuditLog hành động update_policy kèm IP client, commit và refresh bản ghi policy mới rồi trả về PolicyResponse.
 @router.post("/{device_id}", response_model=PolicyResponse, dependencies=[Depends(csrf_protect)])
 def update_policy(
     device_id: str,
@@ -89,6 +94,11 @@ def update_policy(
     )
 
 
+# Web
+# Lấy lịch sử thay đổi policy có phân trang cho phụ huynh:
+# 1. Kiểm tra quyền sở hữu thiết bị của phụ huynh (không có trả 404) và truy vấn các Policy của thiết bị theo version giảm dần.
+# 2. Parse content_json dạng dict, so sánh từng phiên bản với phiên bản liền trước qua summarize_policy_change để lọc các bản có thay đổi.
+# 3. Tính tổng số trang, cắt lát theo page/page_size và trả về PolicyHistoryResponse.
 @router.get("/{device_id}/history", response_model=PolicyHistoryResponse)
 def get_policy_history(
     device_id: str,
@@ -152,6 +162,10 @@ def get_policy_history(
     )
 
 
+# Agent
+# Trả về policy mới nhất cho thiết bị Agent:
+# 1. Kiểm tra device_id khớp với token thiết bị đang xác thực (lệch trả 403).
+# 2. Gọi get_latest_policy lấy bản ghi mới nhất (chưa có trả 404) và trả về PolicyResponse.
 @router.get("/{device_id}", response_model=PolicyResponse)
 def get_policy(
     device_id: str,
@@ -189,6 +203,9 @@ SECURITY_ALERT_MESSAGES = {
 }
 
 
+# Ghi nhận cảnh báo an ninh cho thiết bị khi chưa có bản ghi trùng đang chờ xác nhận:
+# 1. Tra cứu mẫu thông điệp trong SECURITY_ALERT_MESSAGES theo flag (bỏ qua nếu không hợp lệ).
+# 2. Kiểm tra DeviceAlert chưa acknowledged cùng device_id và alert_type; nếu chưa tồn tại thì thêm mới vào session DB.
 def _raise_security_alert(db: Session, device: Device, flag: str) -> None:
     """Tạo cảnh báo an ninh cho phụ huynh nếu chưa có cảnh báo cùng loại đang chờ xác nhận.
 
@@ -223,6 +240,11 @@ def _raise_security_alert(db: Session, device: Device, flag: str) -> None:
     )
 
 
+# Agent
+# Xử lý tín hiệu heartbeat định kỳ từ Agent:
+# 1. Kiểm tra device_id khớp với token thiết bị (lệch trả 403).
+# 2. Cập nhật last_seen_at theo UTC, tạo cảnh báo an ninh cho các security_flags gửi lên rồi commit.
+# 3. Lấy phiên bản policy mới nhất, đối chiếu với policy_version của client và trả về HeartbeatResponse kèm pending_commands.
 @router.post("/heartbeat/{device_id}", response_model=HeartbeatResponse)
 def heartbeat(
     device_id: str,
@@ -263,6 +285,11 @@ _DISCONNECT_ALERT_MESSAGES = {
 }
 
 
+# Agent
+# Ghi nhận sự kiện Agent ngắt kết nối tức thì:
+# 1. Kiểm tra device_id khớp với token thiết bị (lệch trả 403) và ánh xạ reason sang thông điệp cảnh báo.
+# 2. Đặt last_seen_at về None, tạo và flush DeviceAlert chưa xác nhận cho thiết bị.
+# 3. Nếu tìm thấy hồ sơ Child tương ứng thì ghi thêm AuditLog với actor_role="agent", sau đó commit và trả về DisconnectResponse.
 @router.post("/disconnect/{device_id}", response_model=DisconnectResponse)
 def report_disconnect(
     device_id: str,

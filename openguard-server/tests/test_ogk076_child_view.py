@@ -92,11 +92,29 @@ def test_child_view_displays_shared_usage_svg_and_readonly_audit(child_view_env)
     finally:
         db.close()
 
-    login_res = client.post(
-        "/auth/login", json={"email": "p-076@example.com", "password": "Pass123!"}
-    )
-    csrf_tok = login_res.json()["csrf_token"]
-    client.post("/auth/child-view", json={"child_id": cid}, headers={"X-CSRF-Token": csrf_tok})
+    from datetime import datetime, timedelta, timezone
+    from app.core.csrf import generate_csrf_token
+    from app.core.security import generate_session_token
+    from app.models.misc import Session as SessionModel
+
+    cv_tok = generate_session_token()
+    db2 = TestingSession()
+    try:
+        ch = db2.query(Child).filter(Child.id == cid).one()
+        db2.add(
+            SessionModel(
+                parent_id=ch.parent_id,
+                child_id=cid,
+                role="child-view",
+                session_token=cv_tok,
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+        )
+        db2.commit()
+    finally:
+        db2.close()
+    client.cookies.set("ogk_session", cv_tok)
+    csrf_tok = generate_csrf_token(cv_tok)
 
     apps_res = client.get(f"/reports/{cid}/top-apps")
     assert apps_res.status_code == 200

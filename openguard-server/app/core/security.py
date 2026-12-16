@@ -32,6 +32,7 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
     return pwd_context.verify(plain_password, password_hash)
 
 
+# Done
 def generate_session_token() -> str:
     """Sinh chuỗi session token ngẫu nhiên an toàn 48 bytes (URL-safe).
 

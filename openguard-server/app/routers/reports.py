@@ -1,4 +1,4 @@
-"""Router báo cáo thống kê sử dụng an toàn chống IDOR, hỗ trợ cả child-view (/reports)."""
+"""Router báo cáo thống kê sử dụng an toàn chống IDOR (/reports)."""
 
 from __future__ import annotations
 
@@ -16,8 +16,11 @@ from app.services import report_service
 router = APIRouter(prefix="/reports", tags=["reports"])
 
 
+# Kiểm tra quyền xem báo cáo của một trẻ:
+# 1. Từ chối tài khoản có role "admin" bằng lỗi 403.
+# 2. Truy vấn Child khớp child_id và parent_id của viewer (không thấy trả 404) rồi trả về đối tượng Child.
 def authorize_child_report_access(child_id: str, viewer: SessionModel, db: Session) -> Child:
-    """Kiểm tra quyền truy cập báo cáo trẻ theo phiên parent (404) hoặc child-view (403).
+    """Kiểm tra quyền truy cập báo cáo trẻ thuộc tài khoản phụ huynh (chặn admin 403, sai chủ 404).
 
     Ví dụ Input:
         child_id="child-1", viewer=SessionModel(role="parent", parent_id="p-1"), db=Session()
@@ -28,13 +31,6 @@ def authorize_child_report_access(child_id: str, viewer: SessionModel, db: Sessi
         raise HTTPException(
             status_code=403, detail="Tài khoản quản trị không có quyền xem báo cáo của trẻ"
         )
-    if viewer.role == "child-view":
-        if viewer.child_id != child_id:
-            raise HTTPException(status_code=403, detail="Chỉ được xem báo cáo của chính mình")
-        child = db.query(Child).filter(Child.id == child_id).first()
-        if not child:
-            raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ trẻ")
-        return child
 
     child = (
         db.query(Child).filter(Child.id == child_id, Child.parent_id == viewer.parent_id).first()
@@ -44,6 +40,10 @@ def authorize_child_report_access(child_id: str, viewer: SessionModel, db: Sessi
     return child
 
 
+# Web
+# Lấy báo cáo tổng hợp theo ngày của trẻ:
+# 1. Kiểm tra quyền truy cập hồ sơ trẻ qua authorize_child_report_access.
+# 2. Gọi report_service lấy tóm tắt ngày, thời lượng theo ứng dụng và phân bố 24 giờ rồi trả về kết quả.
 @router.get("/{child_id}/daily")
 def report_daily(
     child_id: str,
@@ -70,6 +70,10 @@ def report_daily(
     }
 
 
+# Web
+# Lấy xu hướng sử dụng thiết bị theo ngày trong khoảng num_days:
+# 1. Kiểm tra quyền truy cập hồ sơ trẻ qua authorize_child_report_access.
+# 2. Gọi report_service.get_weekly_trend và trả về child_id kèm danh sách trend.
 @router.get("/{child_id}/weekly")
 def report_weekly(
     child_id: str,
@@ -94,6 +98,10 @@ def report_weekly(
     }
 
 
+# Web
+# Lấy danh sách ứng dụng dùng nhiều nhất của trẻ:
+# 1. Kiểm tra quyền truy cập hồ sơ trẻ qua authorize_child_report_access.
+# 2. Gọi report_service.get_top_apps theo num_days và limit rồi trả về child_id kèm items.
 @router.get("/{child_id}/top-apps")
 def report_top_apps(
     child_id: str,
@@ -116,6 +124,10 @@ def report_top_apps(
     }
 
 
+# Web
+# Lấy danh sách tên miền truy cập nhiều nhất của trẻ:
+# 1. Kiểm tra quyền truy cập hồ sơ trẻ qua authorize_child_report_access.
+# 2. Gọi report_service.get_top_domains theo num_days và limit rồi trả về child_id kèm items.
 @router.get("/{child_id}/top-domains")
 def report_top_domains(
     child_id: str,
@@ -138,6 +150,10 @@ def report_top_domains(
     }
 
 
+# Web
+# Lấy thống kê tên miền và ứng dụng bị chặn của trẻ:
+# 1. Kiểm tra quyền truy cập hồ sơ trẻ qua authorize_child_report_access.
+# 2. Gọi get_blocked_domains_summary và get_blocked_apps_summary từ report_service rồi trả về kết quả.
 @router.get("/{child_id}/blocked")
 def report_blocked(
     child_id: str,
@@ -160,6 +176,10 @@ def report_blocked(
     }
 
 
+# Web
+# Lấy ma trận khung giờ hoạt động của trẻ:
+# 1. Kiểm tra quyền truy cập hồ sơ trẻ qua authorize_child_report_access.
+# 2. Gọi report_service.get_activity_slots theo days, slot_min, tz_offset_min và trả về kèm child_id.
 @router.get("/{child_id}/activity-slots")
 def report_activity_slots(
     child_id: str,

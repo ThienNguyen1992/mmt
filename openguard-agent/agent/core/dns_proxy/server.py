@@ -32,6 +32,9 @@ from agent.core.safety_allowlist import is_always_allowed_domain
 logger = get_logger("dns.server")
 
 
+# Các bước thực hiện:
+# 1. Kiểm tra raw là list/tuple/set; nếu không trả về tập rỗng.
+# 2. Chuẩn hóa từng phần tử bằng normalize_rule_domain và loại bỏ các chuỗi rỗng.
 def _clean_rules(raw: object) -> set[str]:
     """Chuẩn hóa danh sách luật tên miền của phụ huynh và bỏ các mục rỗng.
 
@@ -46,6 +49,9 @@ def _clean_rules(raw: object) -> set[str]:
 class DNSProxyServer:
     """Máy chủ UDP DNS Proxy đa luồng (ThreadPool) lắng nghe trên loopback (127.0.0.1:53)."""
 
+    # Các bước thực hiện:
+    # 1. Lưu cấu hình host, port, resolver, sinkhole, policy_bridge, block_doh và nạp bảng phân loại tên miền.
+    # 2. Khởi tạo các biến trạng thái nội bộ (_sock, bound_port, _stop_event, _thread, _executor).
     def __init__(
         self,
         host: str = "127.0.0.1",
@@ -77,6 +83,8 @@ class DNSProxyServer:
         self._thread: threading.Thread | None = None
         self._executor: ThreadPoolExecutor | None = None
 
+    # Các bước thực hiện:
+    # 1. Gọi policy_bridge.is_locked() nếu có policy_bridge, ngược lại trả về False.
     def _is_locked(self) -> bool:
         """Kiểm tra trạng thái khóa thiết bị thông qua ``policy_bridge``.
 
@@ -87,6 +95,9 @@ class DNSProxyServer:
             return bool(self.policy_bridge.is_locked())
         return False
 
+    # Các bước thực hiện:
+    # 1. Nếu có policy_bridge, lấy chính sách hiệu lực, trích xuất domain_rules và cờ fail_mode_active.
+    # 2. Nếu không có policy_bridge thì trả về ({}, False).
     def _get_domain_rules(self) -> tuple[dict, bool]:
         """Lấy từ điển ``domain_rules`` hiện hành và cờ ``fail_mode_active``.
 
@@ -99,6 +110,8 @@ class DNSProxyServer:
             return dict(content.get("domain_rules") or {}), bool(eff.get("fail_mode_active"))
         return {}, False
 
+    # Các bước thực hiện:
+    # 1. Khởi tạo DomainMatcher với category_map, danh sách nhóm bị chặn, custom_blocked và custom_allowed đã làm sạch.
     def _build_matcher(self, domain_rules: dict) -> DomainMatcher:
         """Dựng đối tượng ``DomainMatcher`` từ cấu hình ``domain_rules`` hiện tại.
 
@@ -112,6 +125,10 @@ class DNSProxyServer:
             custom_allowed=_clean_rules(domain_rules.get("custom_allowed_domains")),
         )
 
+    # Các bước thực hiện:
+    # 1. Lấy từ điển custom_block_reasons từ domain_rules và chuẩn hóa các cặp khóa-giá trị khác rỗng.
+    # 2. Kiểm tra lần lượt qname và các tên miền cha theo từng nhãn trong từ điển đã chuẩn hóa.
+    # 3. Nếu chưa khớp, thử tra cứu theo mức eTLD+1 của host và trả về kết quả (hoặc None).
     def _lookup_custom_block_reason(self, domain_rules: dict, qname: str) -> str | None:
         """Tìm lý do tùy chỉnh phụ huynh nhập cho ``qname`` trong ``custom_block_reasons``.
 
@@ -138,6 +155,8 @@ class DNSProxyServer:
         etld1 = extract_registrable_domain(host)
         return normalized.get(etld1)
 
+    # Các bước thực hiện:
+    # 1. Nếu policy_bridge hỗ trợ record_domain_query, rút gọn qname về eTLD+1 và ghi nhận truy vấn hợp lệ.
     def _record_allow(self, qname: str) -> None:
         """Ghi nhận sự kiện truy vấn tên miền hợp lệ mức eTLD+1 qua ``policy_bridge``.
 
@@ -147,6 +166,8 @@ class DNSProxyServer:
         if self.policy_bridge is not None and hasattr(self.policy_bridge, "record_domain_query"):
             self.policy_bridge.record_domain_query(extract_registrable_domain(qname))
 
+    # Các bước thực hiện:
+    # 1. Nếu policy_bridge hỗ trợ record_blocked_domain, rút gọn qname về eTLD+1 và ghi nhận tên miền bị chặn.
     def _record_block(self, qname: str) -> None:
         """Ghi nhận sự kiện tên miền bị chặn mức eTLD+1 qua ``policy_bridge``.
 
@@ -156,6 +177,10 @@ class DNSProxyServer:
         if self.policy_bridge is not None and hasattr(self.policy_bridge, "record_blocked_domain"):
             self.policy_bridge.record_blocked_domain(extract_registrable_domain(qname))
 
+    # Các bước thực hiện:
+    # 1. Kiểm tra cache qua resolver.get_cached; nếu có thì trả về ngay.
+    # 2. Gọi resolver.forward chuyển tiếp tới upstream; nếu None thì trả về gói SERVFAIL.
+    # 3. Lưu phản hồi vào cache qua resolver.store_cache và trả về kết quả.
     def _forward_and_cache(self, raw_query: bytes, qname: str, qtype: int, txn_id: int) -> bytes:
         """Tra cứu cache DNS trước, nếu hụt thì chuyển tiếp upstream và lưu cache.
 
@@ -171,6 +196,12 @@ class DNSProxyServer:
         self.resolver.store_cache(qname, qtype, upstream_resp)
         return upstream_resp
 
+    # Các bước thực hiện:
+    # 1. Phân tích raw_query bằng parse_query; nếu lỗi định dạng thì ghi warning và trả về b"".
+    # 2. Cho qua ngay các tên miền thuộc danh sách miễn chặn/khẩn cấp (always_allowed / emergency).
+    # 3. Chặn các tên miền khởi tạo DoH nếu block_doh=True, hoặc chặn toàn bộ nếu thiết bị đang khóa.
+    # 4. Đánh giá bằng DomainMatcher; ưu tiên custom_blocked/fail_mode_active trước, sau đó kiểm tra SafeSearch nếu bật, rồi mới áp dụng quyết định block còn lại.
+    # 5. Nếu được phép thì ghi nhận allow và chuyển tiếp qua _forward_and_cache.
     def resolve(self, raw_query: bytes) -> bytes:
         """Đánh giá gói truy vấn DNS theo thứ tự: NT6 > DoH > khóa > SafeSearch > Rule > Upstream.
 
@@ -234,6 +265,10 @@ class DNSProxyServer:
         self._record_allow(query.qname)
         return self._forward_and_cache(raw_query, query.qname, query.qtype, query.txn_id)
 
+    # Các bước thực hiện:
+    # 1. Kiểm tra nếu luồng lắng nghe đang chạy thì bỏ qua; tạo socket UDP (IPv4 hoặc IPv6) và tắt SIO_UDP_CONNRESET nếu có.
+    # 2. Bind socket vào (host, port) (ném RuntimeError nếu lỗi), đặt timeout 0.5s và lưu bound_port.
+    # 3. Khởi tạo ThreadPoolExecutor (32 worker) và luồng nền _serve_loop rồi khởi chạy.
     def start(self) -> None:
         """Bind socket UDP và khởi chạy luồng lắng nghe kèm ThreadPool xử lý gói tin DNS.
 
@@ -267,6 +302,10 @@ class DNSProxyServer:
         self._thread.start()
         logger.info("DNSProxyServer đang lắng nghe tại %s:%s", self.host, self.bound_port)
 
+    # Các bước thực hiện:
+    # 1. Lặp cho đến khi _stop_event được bật: nhận gói UDP tối đa 4096 byte từ _sock.recvfrom.
+    # 2. Bỏ qua timeout/ConnectionResetError/WinError 10054; thoát vòng lặp nếu có OSError khác.
+    # 3. Đẩy từng gói tin nhận được vào _executor để _handle_packet xử lý.
     def _serve_loop(self) -> None:
         """Vòng lặp nhận gói tin UDP DNS đến và đẩy sang ThreadPool để xử lý bất đồng bộ.
 
@@ -289,6 +328,9 @@ class DNSProxyServer:
                 break
             self._executor.submit(self._handle_packet, data, client_addr)
 
+    # Các bước thực hiện:
+    # 1. Gọi self.resolve(data) để tạo gói phản hồi (bắt mọi ngoại lệ và ghi log lỗi).
+    # 2. Nếu có phản hồi và socket còn mở, gửi trả về client_addr qua _sock.sendto.
     def _handle_packet(self, data: bytes, client_addr: tuple[str, int]) -> None:
         """Phân giải một gói tin DNS nhận được và gửi phản hồi lại địa chỉ client.
 
@@ -306,6 +348,9 @@ class DNSProxyServer:
             except OSError:
                 pass
 
+    # Các bước thực hiện:
+    # 1. Bật _stop_event và đóng socket UDP nếu đang mở.
+    # 2. Chờ luồng _serve_loop kết thúc (tối đa 2 giây) và tắt ThreadPoolExecutor.
     def stop(self) -> None:
         """Dừng vòng lặp UDP, đóng socket và giải phóng ThreadPoolExecutor của DNS Proxy.
 

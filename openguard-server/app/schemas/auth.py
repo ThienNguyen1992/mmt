@@ -1,4 +1,4 @@
-"""Schema Pydantic cho các yêu cầu và phản hồi xác thực tài khoản phụ huynh / child-view."""
+"""Schema Pydantic cho các yêu cầu và phản hồi xác thực tài khoản phụ huynh."""
 
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
 
@@ -27,12 +27,6 @@ class LoginRequest(BaseModel):
 
     email: EmailStr
     password: str
-
-
-class ChildViewLoginRequest(BaseModel):
-    """Dữ liệu chuyển sang phiên xem chỉ đọc dành cho trẻ em theo child_id."""
-
-    child_id: str
 
 
 class RegisterResponse(BaseModel):

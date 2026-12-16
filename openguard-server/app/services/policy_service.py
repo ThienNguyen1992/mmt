@@ -9,6 +9,9 @@ from app.models.policy import Policy
 from app.schemas.policy import PolicyContent
 
 
+# Chuẩn hóa nội dung PolicyContent hoặc dict thành chuỗi JSON tất định để ký/xác thực:
+# 1. Chuyển PolicyContent sang dict bằng model_dump() nếu cần.
+# 2. Tuần tự hóa JSON với sort_keys=True, không khoảng trắng thừa và giữ nguyên Unicode.
 def canonical_policy_json(content: PolicyContent | dict) -> str:
     """Chuẩn hóa PolicyContent thành JSON tất định để ký và xác thực chữ ký Ed25519.
 
@@ -21,6 +24,8 @@ def canonical_policy_json(content: PolicyContent | dict) -> str:
     return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+# Lấy bản ghi Policy mới nhất của một thiết bị:
+# 1. Lọc bảng Policy theo device_id, sắp xếp version giảm dần và trả về bản ghi đầu tiên (hoặc None).
 def get_latest_policy(db: Session, device_id: str) -> Policy | None:
     """Lấy bản ghi Policy có số phiên bản cao nhất của một thiết bị.
 
@@ -37,6 +42,8 @@ def get_latest_policy(db: Session, device_id: str) -> Policy | None:
     )
 
 
+# Lấy toàn bộ lịch sử phiên bản Policy của một thiết bị:
+# 1. Lọc bảng Policy theo device_id, sắp xếp version tăng dần và trả về danh sách.
 def get_policy_history(db: Session, device_id: str) -> list[Policy]:
     """Trả về toàn bộ lịch sử các phiên bản Policy của thiết bị theo thứ tự tăng dần.
 
@@ -50,6 +57,10 @@ def get_policy_history(db: Session, device_id: str) -> list[Policy]:
     )
 
 
+# Tạo phiên bản Policy mới cho thiết bị và ký số Ed25519:
+# 1. Lấy phiên bản mới nhất hiện có để tính next_version (mặc định 1 nếu chưa có).
+# 2. Chuẩn hóa content thành JSON tất định và ký bằng sign_policy.
+# 3. Thêm bản ghi Policy mới vào session; commit và refresh nếu commit=True, ngược lại chỉ flush.
 def create_new_policy_version(
     db: Session,
     device_id: str,

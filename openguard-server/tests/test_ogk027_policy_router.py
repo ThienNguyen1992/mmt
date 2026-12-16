@@ -174,17 +174,31 @@ def test_post_policy_idor_and_child_view_blocked(policy_env):
     )
 
     # child-view blocked -> 403
-    login_a = client.post(
-        "/auth/login",
-        json={"email": "pa027@example.com", "password": "StrongPass123!"},
-    )
-    csrf_a = {"X-CSRF-Token": login_a.json()["csrf_token"]}
-    cv = client.post(
-        "/auth/child-view",
-        json={"child_id": ids["child_a"]},
-        headers=csrf_a,
-    )
-    csrf_cv = {"X-CSRF-Token": cv.json()["csrf_token"]}
+    from datetime import datetime, timedelta, timezone
+    from app.core.csrf import generate_csrf_token
+    from app.core.security import generate_session_token
+    from app.models.child import Child
+    from app.models.misc import Session as SessionModel
+
+    _, session_factory, _ = policy_env
+    tok = generate_session_token()
+    db = session_factory()
+    try:
+        child = db.query(Child).filter(Child.id == ids["child_a"]).one()
+        db.add(
+            SessionModel(
+                parent_id=child.parent_id,
+                child_id=child.id,
+                role="child-view",
+                session_token=tok,
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    client.cookies.set("ogk_session", tok)
+    csrf_cv = {"X-CSRF-Token": generate_csrf_token(tok)}
     assert (
         client.post(
             f"/policy/{ids['dev_a']}",

@@ -19,8 +19,7 @@ export default function AdminPage() {
   const { t, lang } = useI18n();
   const [parents, setParents] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [okMsg, setOkMsg] = useState("");
+  const [toast, setToast] = useState(null);
 
   const [parentEmail, setParentEmail] = useState("");
   const [parentPassword, setParentPassword] = useState("");
@@ -31,44 +30,50 @@ export default function AdminPage() {
   const [childAgeGroup, setChildAgeGroup] = useState("6-11");
   const [creatingChild, setCreatingChild] = useState(false);
   const [unlockingId, setUnlockingId] = useState("");
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [total, setTotal] = useState(0);
 
-  const loadParents = useCallback(async () => {
+  const loadParents = useCallback(async (targetPage = page) => {
     try {
-      const res = await api.adminListParents();
+      const res = await api.adminListParents(targetPage, 10);
       const list = res.items || [];
       setParents(list);
+      setPage(res.page || 1);
+      setPages(res.pages || 1);
+      setTotal(res.total ?? list.length);
       setSelectedParentId((prev) =>
         prev && list.some((p) => p.id === prev) ? prev : list[0]?.id || ""
       );
     } catch (err) {
-      setError(err.message);
+      setToast({ kind: "error", text: err.message });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [page]);
 
   useEffect(() => {
     loadParents();
   }, [loadParents]);
 
-  function resetMessages() {
-    setError("");
-    setOkMsg("");
-  }
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   async function handleCreateParent(e) {
     e.preventDefault();
-    resetMessages();
     setCreatingParent(true);
     try {
       const created = await api.adminCreateParent(parentEmail.trim(), parentPassword);
       setParentEmail("");
       setParentPassword("");
-      setOkMsg(t("adminParentCreated", { email: created.email }));
+      setToast({ kind: "ok", text: t("adminParentCreated", { email: created.email }) });
       await loadParents();
       setSelectedParentId(created.id);
     } catch (err) {
-      setError(err.message);
+      setToast({ kind: "error", text: err.message });
     } finally {
       setCreatingParent(false);
     }
@@ -77,10 +82,9 @@ export default function AdminPage() {
   async function handleCreateChild(e) {
     e.preventDefault();
     if (!selectedParentId) {
-      setError(t("adminPickParentFirst"));
+      setToast({ kind: "error", text: t("adminPickParentFirst") });
       return;
     }
-    resetMessages();
     setCreatingChild(true);
     try {
       const created = await api.adminCreateChild(
@@ -90,30 +94,30 @@ export default function AdminPage() {
       );
       setChildName("");
       const owner = parents.find((p) => p.id === selectedParentId);
-      setOkMsg(
-        t("adminChildCreated", {
+      setToast({
+        kind: "ok",
+        text: t("adminChildCreated", {
           name: created.name,
           age: created.age_group,
           email: owner ? owner.email : created.parent_id,
-        })
-      );
+        }),
+      });
       await loadParents();
     } catch (err) {
-      setError(err.message);
+      setToast({ kind: "error", text: err.message });
     } finally {
       setCreatingChild(false);
     }
   }
 
   async function handleUnlock(parent) {
-    resetMessages();
     setUnlockingId(parent.id);
     try {
       await api.adminUnlockParent(parent.id);
-      setOkMsg(t("adminUnlocked", { email: parent.email }));
+      setToast({ kind: "ok", text: t("adminUnlocked", { email: parent.email }) });
       await loadParents();
     } catch (err) {
-      setError(err.message);
+      setToast({ kind: "error", text: err.message });
     } finally {
       setUnlockingId("");
     }
@@ -125,14 +129,20 @@ export default function AdminPage() {
 
   return (
     <div className="page">
-      {error && (
-        <div className="alert alert-error" role="alert">
-          {error}
-        </div>
-      )}
-      {okMsg && (
-        <div className="alert alert-ok" role="status">
-          {okMsg}
+      {toast && (
+        <div
+          className={`toast-float ${toast.kind === "error" ? "toast-error" : "toast-ok"}`}
+          role={toast.kind === "error" ? "alert" : "status"}
+        >
+          <span>{toast.text}</span>
+          <button
+            type="button"
+            className="toast-close"
+            onClick={() => setToast(null)}
+            aria-label="Close"
+          >
+            ×
+          </button>
         </div>
       )}
 
@@ -259,9 +269,12 @@ export default function AdminPage() {
       </div>
 
       <section className="card">
-        <div className="card-head">
-          <h3>{t("adminListTitle")}</h3>
-          <p className="muted-sm">{t("adminListHint")}</p>
+        <div className="card-head card-head-split">
+          <div className="card-head-info">
+            <h3>{t("adminListTitle")}</h3>
+            <p className="muted-sm">{t("adminListHint")}</p>
+          </div>
+          <span className="chip">{total}</span>
         </div>
         {loading ? (
           <p className="muted-sm">{t("adminLoading")}</p>
@@ -272,7 +285,7 @@ export default function AdminPage() {
                 <tr>
                   <th>{t("adminColParent")}</th>
                   <th>{t("adminColCreated")}</th>
-                  <th>{t("adminColStatus")}</th>
+                  <th className="col-status">{t("adminColStatus")}</th>
                   <th>{t("adminColChildren")}</th>
                 </tr>
               </thead>
@@ -295,9 +308,9 @@ export default function AdminPage() {
                         </div>
                       </td>
                       <td>{new Date(p.created_at).toLocaleDateString(locale)}</td>
-                      <td>
+                      <td className="col-status">
                         {p.locked ? (
-                          <div className="row-actions" style={{ gap: 8 }}>
+                          <div className="row-actions col-status-actions">
                             <span className="badge badge-deny">{t("adminStatusLocked")}</span>
                             <button
                               type="button"
@@ -316,13 +329,23 @@ export default function AdminPage() {
                         {!p.children || p.children.length === 0 ? (
                           <span className="muted-xs">{t("adminNoChildren")}</span>
                         ) : (
-                          <div className="row-actions" style={{ flexWrap: "wrap", gap: 6 }}>
-                            {p.children.map((c) => (
-                              <span key={c.id} className="chip chip-violet">
-                                {c.name} · {c.age_group} ·{" "}
-                                {t("adminDevices", { n: c.device_count || 0 })}
-                              </span>
-                            ))}
+                          <div className="admin-children-wrap">
+                            {p.children.map((c) => {
+                              const devCount = c.device_count || 0;
+                              return (
+                                <span key={c.id} className="admin-child-pill">
+                                  <span className="admin-child-name">{c.name}</span>
+                                  <span className="admin-child-age">{c.age_group}</span>
+                                  <span
+                                    className={`admin-child-dev ${
+                                      devCount > 0 ? "has-dev" : "no-dev"
+                                    }`}
+                                  >
+                                    {t("adminDevices", { n: devCount })}
+                                  </span>
+                                </span>
+                              );
+                            })}
                           </div>
                         )}
                       </td>
@@ -331,6 +354,29 @@ export default function AdminPage() {
                 )}
               </tbody>
             </table>
+          </div>
+        )}
+        {pages > 1 && (
+          <div className="pager-bar">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={page <= 1 || loading}
+              onClick={() => loadParents(Math.max(1, page - 1))}
+            >
+              {t("pagerPrev")}
+            </button>
+            <span className="muted-xs">
+              {t("pagerPageOf", { page, pages })}
+            </span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={page >= pages || loading}
+              onClick={() => loadParents(Math.min(pages, page + 1))}
+            >
+              {t("pagerNext")}
+            </button>
           </div>
         )}
       </section>

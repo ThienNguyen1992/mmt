@@ -10,6 +10,9 @@ from app.models.child import Child
 from app.models.misc import Session as SessionModel
 
 
+# Ghi một bản ghi AuditLog mới vào cơ sở dữ liệu:
+# 1. Khởi tạo đối tượng AuditLog với thông tin phụ huynh, trẻ, vai trò, hành động, IP và giá trị cũ/mới rồi thêm vào session.
+# 2. Nếu commit=True thì commit giao dịch và refresh bản ghi trước khi trả về.
 def record_audit_log(
     db: Session,
     parent_id: str,
@@ -46,31 +49,23 @@ def record_audit_log(
     return entry
 
 
+# Truy vấn danh sách nhật ký kiểm toán trong phạm vi tài khoản phụ huynh:
+# 1. Lọc AuditLog theo parent_id của viewer.
+# 2. Nếu có child_id thì kiểm tra quyền sở hữu Child (không thấy trả 404) và lọc thêm theo child_id.
+# 3. Sắp xếp theo created_at giảm dần, giới hạn theo limit và trả về danh sách.
 def list_audit_logs_for_viewer(
     db: Session,
     viewer: SessionModel,
     child_id: str | None = None,
     limit: int = 100,
 ) -> list[AuditLog]:
-    """Trả về danh sách nhật ký kiểm toán giới hạn đúng phạm vi phụ huynh hoặc child-view.
+    """Trả về danh sách nhật ký kiểm toán giới hạn đúng phạm vi phụ huynh.
 
     Ví dụ Input:
         db=Session(), viewer=SessionModel(role="parent", parent_id="p-1"), limit=50
     Ví dụ Output:
         [AuditLog(id="log-2", action="create_child"), AuditLog(id="log-1", ...)]
     """
-    if viewer.role == "child-view":
-        if child_id and child_id != viewer.child_id:
-            raise HTTPException(status_code=403, detail="Chỉ được xem nhật ký của chính mình")
-        target_child_id = viewer.child_id
-        return (
-            db.query(AuditLog)
-            .filter(AuditLog.child_id == target_child_id)
-            .order_by(AuditLog.created_at.desc())
-            .limit(limit)
-            .all()
-        )
-
     q = db.query(AuditLog).filter(AuditLog.parent_id == viewer.parent_id)
     if child_id:
         owned = (

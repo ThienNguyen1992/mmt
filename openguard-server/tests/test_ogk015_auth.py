@@ -28,19 +28,55 @@ def test_setup():
             db.close()
 
     app.dependency_overrides[get_db] = override_get_db
-    with TestClient(app) as client:
+    with TestClient(app, base_url="https://testserver") as client:
         yield client, TestingSessionLocal
     app.dependency_overrides.clear()
     Base.metadata.drop_all(bind=test_engine)
 
 
-def test_register_success_argon2id(test_setup):
+def _admin_csrf(client, session_factory):
+    from app.config import settings
+    from app.core.security import hash_password
+
+    db = session_factory()
+    try:
+        if not db.query(Parent).filter(Parent.email == settings.admin_email).first():
+            db.add(
+                Parent(
+                    email=settings.admin_email,
+                    password_hash=hash_password(settings.admin_password),
+                    role="admin",
+                )
+            )
+            db.commit()
+    finally:
+        db.close()
+
+    res = client.post(
+        "/auth/login",
+        json={"email": settings.admin_email, "password": settings.admin_password},
+    )
+    assert res.status_code == 200
+    return {"X-CSRF-Token": res.json()["csrf_token"]}
+
+
+def test_public_register_disabled(test_setup):
+    client, _ = test_setup
+    res = client.post(
+        "/auth/register",
+        json={"email": "phuhuynh@example.com", "password": "PasswordStrong123"},
+    )
+    assert res.status_code == 404
+
+
+def test_admin_create_parent_success_argon2id(test_setup):
     client, session_factory = test_setup
+    headers = _admin_csrf(client, session_factory)
     payload = {
         "email": "phuhuynh@example.com",
         "password": "PasswordStrong123",
     }
-    res = client.post("/auth/register", json=payload)
+    res = client.post("/admin/parents", json=payload, headers=headers)
     assert res.status_code == 201
     data = res.json()
     assert data["email"] == payload["email"]
@@ -59,38 +95,38 @@ def test_register_success_argon2id(test_setup):
         db.close()
 
 
-def test_register_password_too_short(test_setup):
-    client, _ = test_setup
-    # Mật khẩu 9 ký tự (< 10)
+def test_admin_create_parent_password_too_short(test_setup):
+    client, session_factory = test_setup
+    headers = _admin_csrf(client, session_factory)
     payload = {
         "email": "short@example.com",
         "password": "Short1234",
     }
-    res = client.post("/auth/register", json=payload)
+    res = client.post("/admin/parents", json=payload, headers=headers)
     assert res.status_code == 422
 
 
-def test_register_duplicate_email(test_setup):
-    client, _ = test_setup
+def test_admin_create_parent_duplicate_email(test_setup):
+    client, session_factory = test_setup
+    headers = _admin_csrf(client, session_factory)
     payload = {
         "email": "duplicate@example.com",
         "password": "ValidPassword123",
     }
-    # Lần 1: Thành công
-    res1 = client.post("/auth/register", json=payload)
+    res1 = client.post("/admin/parents", json=payload, headers=headers)
     assert res1.status_code == 201
 
-    # Lần 2: Trùng email -> 409 Conflict
-    res2 = client.post("/auth/register", json=payload)
+    res2 = client.post("/admin/parents", json=payload, headers=headers)
     assert res2.status_code == 409
     assert res2.json()["detail"] == "Email đã được đăng ký"
 
 
-def test_register_invalid_email(test_setup):
-    client, _ = test_setup
+def test_admin_create_parent_invalid_email(test_setup):
+    client, session_factory = test_setup
+    headers = _admin_csrf(client, session_factory)
     payload = {
         "email": "khong-phai-email",
         "password": "ValidPassword123",
     }
-    res = client.post("/auth/register", json=payload)
+    res = client.post("/admin/parents", json=payload, headers=headers)
     assert res.status_code == 422

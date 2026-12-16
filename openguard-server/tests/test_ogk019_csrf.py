@@ -61,10 +61,10 @@ def test_validate_csrf_value_unit():
 
 
 def test_csrf_protect_blocks_missing_or_wrong_header_and_allows_valid(csrf_env):
-    client, child_id = csrf_env
+    client, _ = csrf_env
 
     # No session cookie -> 401
-    assert client.post("/auth/child-view", json={"child_id": child_id}).status_code == 401
+    assert client.post("/enroll/create-code", json={"child_id": "x"}).status_code == 401
 
     login_res = client.post(
         "/auth/login",
@@ -74,22 +74,27 @@ def test_csrf_protect_blocks_missing_or_wrong_header_and_allows_valid(csrf_env):
     csrf_token = login_res.json()["csrf_token"]
 
     # Missing X-CSRF-Token -> 403
-    assert client.post("/auth/child-view", json={"child_id": child_id}).status_code == 403
+    assert (
+        client.post(
+            "/enroll/create-code", json={"child_id": "x", "consent_confirmed": True}
+        ).status_code
+        == 403
+    )
 
     # Wrong X-CSRF-Token -> 403
     assert (
         client.post(
-            "/auth/child-view",
-            json={"child_id": child_id},
+            "/enroll/create-code",
+            json={"child_id": "x", "consent_confirmed": True},
             headers={"X-CSRF-Token": "forged-token"},
         ).status_code
         == 403
     )
 
-    # Valid X-CSRF-Token -> 200
+    # Valid X-CSRF-Token -> passes CSRF check (404 because child_id="x" doesn't exist)
     ok_res = client.post(
-        "/auth/child-view",
-        json={"child_id": child_id},
+        "/enroll/create-code",
+        json={"child_id": "x", "consent_confirmed": True},
         headers={"X-CSRF-Token": csrf_token},
     )
-    assert ok_res.status_code == 200
+    assert ok_res.status_code == 404

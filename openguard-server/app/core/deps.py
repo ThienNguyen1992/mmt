@@ -21,7 +21,7 @@ def _as_utc(dt: datetime) -> datetime:
     """
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
-
+# Done
 def get_current_session(request: Request, db: Session = Depends(get_db)) -> SessionModel:
     """Lấy session hợp lệ từ cookie ogk_session (chưa bị thu hồi và chưa hết hạn).
 
@@ -44,12 +44,12 @@ def get_current_session(request: Request, db: Session = Depends(get_db)) -> Sess
         raise HTTPException(status_code=401, detail="Phiên đăng nhập đã hết hạn")
     return db_session
 
-
+# Done 
 def get_current_parent(
     db_session: SessionModel = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> Parent:
-    """Chỉ cho phép vai trò parent — chặn child-view thao tác ghi/quản trị.
+    """Chỉ cho phép vai trò parent — chặn admin thao tác trên dữ liệu trẻ.
 
     Ví dụ Input: db_session=Session(role="parent", parent_id="p-1"), db=<Session>
     Ví dụ Output: Parent(id="p-1", email="ph@example.com")
@@ -58,7 +58,7 @@ def get_current_parent(
         detail = (
             "Tài khoản quản trị không thao tác trên dữ liệu của trẻ"
             if db_session.role == "admin"
-            else "Vai trò child-view chỉ có quyền xem"
+            else "Không có quyền phụ huynh"
         )
         raise HTTPException(status_code=403, detail=detail)
     parent = db.query(Parent).filter(Parent.id == db_session.parent_id).first()
@@ -82,19 +82,6 @@ def get_current_admin(
     if not admin or admin.role != "admin":
         raise HTTPException(status_code=403, detail="Yêu cầu quyền quản trị (admin)")
     return admin
-
-
-def get_current_viewer(
-    db_session: SessionModel = Depends(get_current_session),
-) -> SessionModel:
-    """Cho phép parent hoặc child-view (trả về SessionModel để kiểm tra child_id).
-
-    Ví dụ Input: db_session=Session(role="child-view", child_id="c-1")
-    Ví dụ Output: Session(role="child-view", child_id="c-1")
-    """
-    if db_session.role not in ("parent", "child-view"):
-        raise HTTPException(status_code=403, detail="Không có quyền truy cập")
-    return db_session
 
 
 def get_current_device(
@@ -131,5 +118,9 @@ def get_current_device(
         .first()
     )
     if not device:
-        raise HTTPException(status_code=401, detail="Thiết bị không tồn tại hoặc đã bị gỡ")
+        raise HTTPException(
+            status_code=401,
+            detail="Thiết bị không tồn tại hoặc đã bị gỡ",
+            headers={"X-Device-Revoked": "1"},
+        )
     return device

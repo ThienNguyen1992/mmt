@@ -1,6 +1,9 @@
 """Router tiếp nhận lô sự kiện hoạt động (telemetry) từ thiết bị Agent (/events)."""
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException
+from shared.request_limits import max_extra_time_requests_for_time
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -21,6 +24,12 @@ from app.schemas.event import (
 router = APIRouter(prefix="/events", tags=["events"])
 
 
+# Agent
+# Tiếp nhận lô sự kiện từ thiết bị Agent:
+# 1. Kiểm tra toàn bộ item có device_id và child_id khớp với thiết bị hiện tại (lệch trả 403).
+# 2. Với từng sự kiện, kiểm tra idempotency_key để bỏ qua bản ghi trùng và chèn Event trong savepoint; nếu gặp IntegrityError thì tính là trùng.
+# 3. Nếu là sự kiện unlock_request có subject, phân loại wrong_block hoặc extra_time (kiểm tra giới hạn số lần xin thêm giờ trong ngày) rồi tạo ChildRequest.
+# 4. Commit giao dịch và trả về số lượng sự kiện đã chèn và bị bỏ qua.
 @router.post("/batch", response_model=EventBatchResponse)
 def ingest_event_batch(
     payload: EventBatchRequest,
@@ -71,15 +80,33 @@ def ingest_event_batch(
                     "wrong_block" if item.subject.startswith("wrong_block:") else "extra_time"
                 )
                 subj = item.subject.removeprefix("wrong_block:")
-                db.add(
-                    ChildRequest(
-                        child_id=device.child_id,
-                        device_id=device.id,
-                        request_type=req_type,
-                        subject=subj,
-                        requested_minutes=15 if req_type == "extra_time" else None,
+                ev_dt = item.ts or datetime.now(timezone.utc)
+                local_dt = ev_dt.astimezone() if ev_dt.tzinfo else ev_dt.replace(tzinfo=timezone.utc).astimezone()
+                req_date = local_dt.strftime("%Y-%m-%d")
+                allow_insert = True
+                if req_type == "extra_time":
+                    max_allowed = max_extra_time_requests_for_time(local_dt)
+                    used_today = (
+                        db.query(ChildRequest.id)
+                        .filter(
+                            ChildRequest.child_id == device.child_id,
+                            ChildRequest.request_type == "extra_time",
+                            ChildRequest.requested_date == req_date,
+                        )
+                        .count()
                     )
-                )
+                    allow_insert = used_today < max_allowed
+                if allow_insert:
+                    db.add(
+                        ChildRequest(
+                            child_id=device.child_id,
+                            device_id=device.id,
+                            request_type=req_type,
+                            subject=subj,
+                            requested_minutes=15 if req_type == "extra_time" else None,
+                            requested_date=req_date,
+                        )
+                    )
         except IntegrityError:
             skipped += 1
 
@@ -87,6 +114,11 @@ def ingest_event_batch(
     return EventBatchResponse(inserted=inserted, skipped_duplicates=skipped)
 
 
+# Agent
+# Cập nhật hoặc thêm mới danh bạ tên hiển thị ứng dụng cho thiết bị:
+# 1. Truy vấn các bản ghi AppDisplayName hiện có của thiết bị thành map theo process_name.
+# 2. Duyệt từng item: nếu đã có và display_name thay đổi thì cập nhật; nếu chưa có và chưa vượt MAX_APP_NAMES_PER_DEVICE thì thêm mới, ngược lại bỏ qua.
+# 3. Commit thay đổi và trả về số lượng bản ghi đã thêm mới, cập nhật và bỏ qua.
 @router.post("/app-names", response_model=AppNamesResponse)
 def upsert_app_names(
     payload: AppNamesRequest,

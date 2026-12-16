@@ -45,3 +45,12 @@ class Child(Base):
         Ví dụ Output: None (cập nhật self.name_enc thành chuỗi đã mã hóa Base64)
         """
         self.name_enc = encrypt_aes_gcm(plain)
+
+
+def has_duplicate_child_name(db, parent_id: str, name: str) -> bool:
+    """Kiểm tra phụ huynh đã có hồ sơ trẻ trùng tên (không phân biệt hoa thường) chưa."""
+    target = name.strip().lower()
+    if not target:
+        return False
+    existing = db.query(Child).filter(Child.parent_id == parent_id).all()
+    return any((c.name or "").strip().lower() == target for c in existing)

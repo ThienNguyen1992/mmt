@@ -184,3 +184,80 @@ def test_nt3_extra_time_and_wrong_block_full_approval_loop(requests_env) -> None
         assert len(audits) == 2
     finally:
         db.close()
+
+
+def test_extra_time_expires_next_day_while_wrong_block_stays_valid(requests_env) -> None:
+    from datetime import datetime, timedelta, timezone
+    from shared.request_limits import max_extra_time_requests_for_time
+
+    assert max_extra_time_requests_for_time(datetime(2026, 12, 15, 23, 15)) == 3
+    assert max_extra_time_requests_for_time(datetime(2026, 12, 15, 23, 30)) == 2
+    assert max_extra_time_requests_for_time(datetime(2026, 12, 15, 23, 45)) == 1
+    assert max_extra_time_requests_for_time(datetime(2026, 12, 15, 23, 46)) == 0
+
+    client, TestingSession = requests_env
+    db = TestingSession()
+    try:
+        pa = Parent(
+            email="pa-exp@example.com", password_hash=hash_password("Pass123!"), role="parent"
+        )
+        db.add(pa)
+        db.flush()
+        ca = Child(parent_id=pa.id, age_group="6-11")
+        ca.name = "Be An"
+        db.add(ca)
+        db.flush()
+        dev = Device(child_id=ca.id, fingerprint_enc="fp-exp", name="PC An")
+        db.add(dev)
+        db.flush()
+
+        old_day = (datetime.now().astimezone() - timedelta(days=5)).strftime("%Y-%m-%d")
+        req_old_time = ChildRequest(
+            child_id=ca.id,
+            device_id=dev.id,
+            request_type="extra_time",
+            subject="extra_time_15min",
+            requested_minutes=15,
+            requested_date=old_day,
+            created_at=datetime.now(timezone.utc) - timedelta(days=5),
+        )
+        req_old_wb = ChildRequest(
+            child_id=ca.id,
+            device_id=dev.id,
+            request_type="wrong_block",
+            subject="olm.vn",
+            requested_date=old_day,
+            created_at=datetime.now(timezone.utc) - timedelta(days=5),
+        )
+        db.add_all([req_old_time, req_old_wb])
+        db.commit()
+        old_time_id, old_wb_id = req_old_time.id, req_old_wb.id
+    finally:
+        db.close()
+
+    login_a = client.post(
+        "/auth/login", json={"email": "pa-exp@example.com", "password": "Pass123!"}
+    )
+    csrf_a = login_a.json()["csrf_token"]
+
+    listed = client.get("/requests/api").json()["items"]
+    by_id = {it["id"]: it for it in listed}
+    assert by_id[old_time_id]["status"] == "expired"
+    assert by_id[old_wb_id]["status"] == "pending"
+
+    # Expired extra_time cannot be approved/rejected
+    exp_res = client.post(
+        f"/requests/{old_time_id}/respond",
+        json={"action": "approve"},
+        headers={"X-CSRF-Token": csrf_a},
+    )
+    assert exp_res.status_code == 409
+
+    # Old wrong_block can still be approved 5 days later
+    wb_res = client.post(
+        f"/requests/{old_wb_id}/respond",
+        json={"action": "approve"},
+        headers={"X-CSRF-Token": csrf_a},
+    )
+    assert wb_res.status_code == 200
+    assert wb_res.json()["status"] == "approved"

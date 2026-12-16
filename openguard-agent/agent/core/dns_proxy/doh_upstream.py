@@ -19,6 +19,10 @@ DEFAULT_DOH_HOST_HEADER = "dns.adguard-dns.com"
 class DoHUpstreamClient:
     """Gửi truy vấn DNS thô theo RFC 1035 qua HTTPS POST (TLS 1.2+, TCP/443) chuẩn RFC 8484."""
 
+    # Các bước thực hiện:
+    # 1. Lưu URL đích, Host header và giá trị timeout kiểu float.
+    # 2. Tạo SSLContext mặc định (kèm ca_cert_path nếu được truyền vào).
+    # 3. Giới hạn phiên bản TLS tối thiểu là TLS 1.2.
     def __init__(
         self,
         endpoint_url: str = DEFAULT_DOH_URL,
@@ -41,6 +45,10 @@ class DoHUpstreamClient:
         )
         self._ctx.minimum_version = ssl.TLSVersion.TLSv1_2
 
+    # Các bước thực hiện:
+    # 1. Tạo HTTP POST request tới endpoint_url với dữ liệu query_bytes và các header DNS-over-HTTPS + Host.
+    # 2. Mở kết nối HTTPS qua urllib.request.urlopen với timeout và SSLContext đã cấu hình.
+    # 3. Nếu mã trạng thái HTTP là 200, đọc payload và trả về nếu độ dài >= 12 byte; ngược lại ghi warning nếu lỗi và trả về None.
     def resolve(self, query_bytes: bytes) -> bytes | None:
         """Gửi POST gói tin DNS thô qua TLS 1.2+ và trả về gói tin DNS phản hồi thô.
 

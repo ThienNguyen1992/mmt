@@ -31,6 +31,11 @@ from app.services.audit_service import list_audit_logs_for_viewer, record_audit_
 router = APIRouter(tags=["privacy"])
 
 
+# Web
+# Xóa toàn bộ dữ liệu hoạt động của trẻ theo yêu cầu phụ huynh:
+# 1. Kiểm tra đăng nhập phụ huynh (401), đọc CSRF token từ header/JSON/form và xác thực với session cookie (403).
+# 2. Kiểm tra hồ sơ Child thuộc tài khoản phụ huynh (404), sau đó xóa toàn bộ Event, AppDisplayName, DeviceAlert và ChildRequest của trẻ.
+# 3. Gửi lệnh wipe_local_cache tới tất cả Device của trẻ qua manager, ghi AuditLog rồi commit và trả về số lượng đã xóa.
 @router.post("/privacy/{child_id}/delete-all")
 async def delete_all_child_data(
     child_id: str,
@@ -108,6 +113,10 @@ async def delete_all_child_data(
     }
 
 
+# Web
+# Xuất báo cáo minh bạch dữ liệu của trẻ dưới dạng JSON:
+# 1. Xác thực quyền truy cập báo cáo qua authorize_child_report_access và lấy tối đa 200 AuditLog qua list_audit_logs_for_viewer.
+# 2. Tổng hợp thông tin trẻ, thống kê sử dụng/chặn từ report_service và danh sách audit_logs rồi trả về JSONResponse.
 @router.get("/dashboard/transparency/{child_id}/export.json")
 def export_transparency_json(
     child_id: str,
@@ -117,7 +126,7 @@ def export_transparency_json(
     """Xuất toàn bộ thống kê sử dụng và nhật ký kiểm toán của trẻ dưới dạng JSON (NT5).
 
     Ví dụ Input:
-        child_id="child-1", viewer=SessionModel(role="child-view", child_id="child-1")
+        child_id="child-1", viewer=SessionModel(role="parent", parent_id="p-1")
     Ví dụ Output:
         JSONResponse({"child": {...}, "daily_apps": [...], "audit_logs": [...]})
     """

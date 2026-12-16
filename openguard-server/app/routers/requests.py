@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app.core.csrf import validate_csrf_value
@@ -27,8 +27,52 @@ from app.services.policy_service import create_new_policy_version, get_latest_po
 router = APIRouter(prefix="/requests", tags=["requests"])
 
 
+# Lấy chuỗi ngày YYYY-MM-DD hiện tại theo múi giờ chỉ định:
+# 1. Nếu có tz_offset_min thì tạo timezone lệch phút tương ứng và định dạng thời điểm hiện tại.
+# 2. Nếu không có thì lấy thời điểm hiện tại theo múi giờ cục bộ của máy chủ.
+def local_today_str(tz_offset_min: int | None = None) -> str:
+    """Trả về ngày hiện tại YYYY-MM-DD theo múi giờ client (hoặc giờ máy chủ)."""
+    if tz_offset_min is not None:
+        tz = timezone(timedelta(minutes=int(tz_offset_min)))
+        return datetime.now(tz).strftime("%Y-%m-%d")
+    return datetime.now().astimezone().strftime("%Y-%m-%d")
+
+
+# Lấy chuỗi ngày YYYY-MM-DD của một ChildRequest theo múi giờ:
+# 1. Nếu bản ghi đã lưu requested_date thì trả về trực tiếp.
+# 2. Ngược lại chuẩn hóa created_at về UTC nếu thiếu tzinfo rồi chuyển sang tz_offset_min (hoặc giờ cục bộ) và định dạng YYYY-MM-DD.
+def request_local_date(req: ChildRequest, tz_offset_min: int | None = None) -> str:
+    """Lấy ngày YYYY-MM-DD lúc gửi yêu cầu."""
+    if req.requested_date:
+        return req.requested_date
+    dt = req.created_at
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    if tz_offset_min is not None:
+        return dt.astimezone(timezone(timedelta(minutes=int(tz_offset_min)))).strftime("%Y-%m-%d")
+    return dt.astimezone().strftime("%Y-%m-%d")
+
+
+# Kiểm tra yêu cầu xin thêm giờ đã quá hạn trong ngày hay chưa:
+# 1. Trả về False nếu request_type khác "extra_time" hoặc status khác "pending".
+# 2. So sánh ngày của yêu cầu (request_local_date) nhỏ hơn today_str để xác định hết hạn.
+def is_extra_time_expired(
+    req: ChildRequest, today_str: str, tz_offset_min: int | None = None
+) -> bool:
+    """Chỉ `extra_time` ở trạng thái `pending` từ ngày hôm trước trở về trước mới hết hạn."""
+    if req.request_type != "extra_time" or req.status != "pending":
+        return False
+    return request_local_date(req, tz_offset_min=tz_offset_min) < today_str
+
+
+# Web
+# Liệt kê tối đa 100 yêu cầu gần nhất của các trẻ thuộc phụ huynh:
+# 1. Kiểm tra đăng nhập phụ huynh (401) và truy vấn ChildRequest thuộc parent_id theo created_at giảm dần.
+# 2. Kiểm tra và cập nhật trạng thái thành "expired" (commit nếu có thay đổi) cho các yêu cầu extra_time quá hạn.
+# 3. Trả về danh sách items đã chuẩn hóa ngày theo múi giờ.
 @router.get("/api")
 def list_requests_json(
+    tz_offset_min: int | None = Query(default=None),
     db: Session = Depends(get_db),
     parent: Parent | None = Depends(get_optional_parent),
 ):
@@ -41,6 +85,7 @@ def list_requests_json(
     """
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập phụ huynh")
+    today_str = local_today_str(tz_offset_min)
     rows = (
         db.query(ChildRequest)
         .join(Child, ChildRequest.child_id == Child.id)
@@ -49,6 +94,14 @@ def list_requests_json(
         .limit(100)
         .all()
     )
+    changed = False
+    for r in rows:
+        if is_extra_time_expired(r, today_str, tz_offset_min=tz_offset_min):
+            r.status = "expired"
+            changed = True
+    if changed:
+        db.commit()
+
     return {
         "items": [
             {
@@ -58,6 +111,7 @@ def list_requests_json(
                 "request_type": r.request_type,
                 "subject": r.subject,
                 "requested_minutes": r.requested_minutes,
+                "requested_date": request_local_date(r, tz_offset_min=tz_offset_min),
                 "status": r.status,
                 "parent_note": r.parent_note,
                 "created_at": r.created_at.isoformat(),
@@ -67,10 +121,17 @@ def list_requests_json(
     }
 
 
+# Web
+# Xử lý phản hồi duyệt hoặc từ chối yêu cầu của trẻ:
+# 1. Kiểm tra đăng nhập phụ huynh (401), đọc action/parent_note/csrf_token từ JSON hoặc form và xác thực CSRF (403).
+# 2. Tìm ChildRequest thuộc phụ huynh (404), kiểm tra hết hạn extra_time trong ngày (cập nhật "expired" và trả 409), trạng thái pending (409) và action hợp lệ (422).
+# 3. Cập nhật status/parent_note/responded_at; nếu approve thì gửi lệnh add_minutes + ghi Event (extra_time) hoặc thêm domain vào custom_allowed_domains, tạo policy mới, ghi Event và gửi lệnh policy_updated (wrong_block); nếu reject thì gửi lệnh request_rejected.
+# 4. Ghi AuditLog hành động respond_child_request, commit và trả về kết quả xử lý.
 @router.post("/{request_id}/respond")
 async def respond_child_request(
     request_id: str,
     request: Request,
+    tz_offset_min: int | None = Query(default=None),
     db: Session = Depends(get_db),
     parent: Parent | None = Depends(get_optional_parent),
 ):
@@ -109,6 +170,14 @@ async def respond_child_request(
     )
     if not child_req:
         raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu thuộc gia đình này")
+    today_str = local_today_str(tz_offset_min)
+    if is_extra_time_expired(child_req, today_str, tz_offset_min=tz_offset_min):
+        child_req.status = "expired"
+        db.commit()
+        raise HTTPException(
+            status_code=409,
+            detail="Yêu cầu xin thêm giờ đã hết hạn (chỉ có hiệu lực trong ngày)",
+        )
     if child_req.status != "pending":
         raise HTTPException(status_code=409, detail="Yêu cầu này đã được xử lý trước đó")
     if action not in ("approve", "reject"):

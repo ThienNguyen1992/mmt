@@ -60,6 +60,9 @@ class BypassFinding:
     details: str = ""
 
 
+# Các bước:
+# 1. Duyệt từng dòng trong `output` để tìm các giao diện đang ở trạng thái kết nối (`connected` / `đã kết nối`).
+# 2. Kiểm tra từ khóa `VPN_ADAPTER_KEYWORDS`, tách tên card mạng, loại trùng lặp và trả về danh sách `BypassFinding`.
 def parse_vpn_adapters_output(output: str) -> list[BypassFinding]:
     """Phân tích đầu ra lệnh ``netsh interface show interface`` để tìm card VPN đang kết nối.
 
@@ -93,6 +96,9 @@ def parse_vpn_adapters_output(output: str) -> list[BypassFinding]:
     return findings
 
 
+# Các bước:
+# 1. Chạy `netsh interface show interface` qua `runner`; trả về `[]` nếu mã thoát khác 0.
+# 2. Phân tích đầu ra bằng `parse_vpn_adapters_output(out)` và trả về danh sách phát hiện.
 def scan_vpn_adapters(
     runner: Callable[[list[str]], tuple[int, str, str]] = default_netsh_runner,
 ) -> list[BypassFinding]:
@@ -107,6 +113,9 @@ def scan_vpn_adapters(
     return parse_vpn_adapters_output(out)
 
 
+# Các bước:
+# 1. Chuẩn hóa từng tên tiến trình về chữ thường và đối chiếu với tập `PROXY_PROCESS_NAMES`.
+# 2. Loại trùng lặp và tạo danh sách `BypassFinding(kind="proxy_process", ...)`.
 def parse_proxy_process_names(process_names: list[str]) -> list[BypassFinding]:
     """Lọc danh sách tên tiến trình đang chạy với danh sách VPN/Proxy đã biết.
 
@@ -124,6 +133,9 @@ def parse_proxy_process_names(process_names: list[str]) -> list[BypassFinding]:
     return findings
 
 
+# Các bước:
+# 1. Chạy `tasklist /FO CSV /NH` để lấy danh sách tiến trình đang chạy (trả về `[]` nếu lỗi OSError).
+# 2. Đọc cột tên tiến trình từ CSV và lọc bằng `parse_proxy_process_names`.
 def scan_proxy_processes() -> list[BypassFinding]:
     """Kiểm tra các tiến trình Windows đang chạy bằng lệnh ``tasklist /FO CSV /NH``.
 
@@ -151,6 +163,8 @@ def scan_proxy_processes() -> list[BypassFinding]:
     return parse_proxy_process_names(names)
 
 
+# Các bước:
+# 1. Gọi `scan_vpn_adapters(runner=runner)` và cộng gộp kết quả với `scan_proxy_processes()`.
 def scan_bypass_attempts(
     runner: Callable[[list[str]], tuple[int, str, str]] = default_netsh_runner,
 ) -> list[BypassFinding]:
@@ -165,6 +179,9 @@ def scan_bypass_attempts(
 class VpnProxyMonitor:
     """Luồng nền định kỳ quét VPN/Proxy và chỉ gọi callback khi có phát hiện mới."""
 
+    # Các bước:
+    # 1. Lưu callback `on_detect`, chu kỳ quét `interval_sec` và hàm quét `_scanner`.
+    # 2. Khởi tạo `_stop_event`, `_thread` và tập `_last_keys` để chống báo trùng lặp.
     def __init__(
         self,
         on_detect: Callable[[list[BypassFinding]], None],
@@ -183,6 +200,9 @@ class VpnProxyMonitor:
         self._thread: threading.Thread | None = None
         self._last_keys: set[tuple[str, str]] = set()
 
+    # Các bước:
+    # 1. Gọi `self._scanner()` và lọc các phát hiện mới chưa có trong `self._last_keys`.
+    # 2. Cập nhật `self._last_keys`; nếu có phát hiện mới thì gọi `self.on_detect(new_findings)` và trả về.
     def scan_once(self) -> list[BypassFinding]:
         """Thực hiện một lượt quét và chỉ báo những phát hiện mới chưa thấy ở lần trước.
 
@@ -197,6 +217,8 @@ class VpnProxyMonitor:
             self.on_detect(new_findings)
         return new_findings
 
+    # Các bước:
+    # 1. Xóa cờ `_stop_event` và khởi chạy luồng daemon `self._loop`.
     def start(self) -> None:
         """Khởi chạy luồng nền định kỳ giám sát VPN và Proxy.
 
@@ -207,6 +229,8 @@ class VpnProxyMonitor:
         self._thread = threading.Thread(target=self._loop, daemon=True, name="VpnProxyMonitor")
         self._thread.start()
 
+    # Các bước:
+    # 1. Lặp cho tới khi `_stop_event` được bật: gọi `scan_once()`, bắt ngoại lệ ghi log cảnh báo và chờ `interval_sec`.
     def _loop(self) -> None:
         """Vòng lặp định kỳ gọi ``scan_once`` cho đến khi nhận tín hiệu dừng.
 
@@ -220,6 +244,8 @@ class VpnProxyMonitor:
                 logger.warning("VpnProxyMonitor loi: %s", exc)
             self._stop_event.wait(self.interval_sec)
 
+    # Các bước:
+    # 1. Bật `_stop_event` và chờ luồng nền kết thúc tối đa 3 giây.
     def stop(self) -> None:
         """Dừng luồng nền giám sát VPN/Proxy và chờ luồng kết thúc.
 
@@ -231,6 +257,9 @@ class VpnProxyMonitor:
             self._thread.join(timeout=3.0)
 
 
+# Các bước:
+# 1. Chạy 3 lệnh `netsh advfirewall set allprofiles logging` để bật `droppedconnections`, đặt `filename` và `maxfilesize`.
+# 2. Nếu có lệnh trả về `rc != 0` thì ghi log cảnh báo và trả về False; ngược lại trả về True.
 def enable_firewall_drop_logging(
     runner: Callable[[list[str]], tuple[int, str, str]] = default_netsh_runner,
     log_path: str = DEFAULT_PFIREWALL_LOG_PATH,
@@ -255,6 +284,8 @@ def enable_firewall_drop_logging(
     return True
 
 
+# Các bước:
+# 1. Chạy `netsh advfirewall set allprofiles logging droppedconnections disable` và trả về `rc == 0`.
 def disable_firewall_drop_logging(
     runner: Callable[[list[str]], tuple[int, str, str]] = default_netsh_runner,
 ) -> bool:
@@ -269,6 +300,9 @@ def disable_firewall_drop_logging(
     return rc == 0
 
 
+# Các bước:
+# 1. Duyệt từng dòng trong `text`, bỏ dòng trống/chú thích `#` và chỉ giữ các dòng có hành động `DROP`.
+# 2. Lọc theo `dst_ports` và trích xuất timestamp, protocol, `src_ip`, `dst_ip`, `dst_port`.
 def parse_pfirewall_drop_lines(
     text: str,
     dst_ports: tuple[int, ...] = (53, 853, 443),
@@ -308,6 +342,9 @@ def parse_pfirewall_drop_lines(
     return records
 
 
+# Các bước:
+# 1. Kiểm tra `log_path` tồn tại; đọc tệp và phân tích bằng `parse_pfirewall_drop_lines`.
+# 2. Trả về tối đa `limit` bản ghi cuối cùng (hoặc `[]` nếu thiếu tệp/lỗi đọc).
 def read_recent_dropped_dns_logs(
     log_path: str = DEFAULT_PFIREWALL_LOG_PATH,
     limit: int = 50,

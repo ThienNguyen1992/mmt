@@ -15,6 +15,7 @@ if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
 import app.models  # noqa: E402, F401
+from app.config import settings  # noqa: E402
 from app.core.crypto import hash_device_secret  # noqa: E402
 from app.core.security import hash_password, sign_policy  # noqa: E402
 from app.database import Base, SessionLocal, engine  # noqa: E402
@@ -35,10 +36,10 @@ DEMO_PARENT_EMAIL = "phuhuynh.demo@example.com"
 DEMO_LEGACY_PARENT_EMAIL = "phuhuynh.demo@openguard.local"
 # Mật khẩu mặc định của tài khoản phụ huynh mẫu.
 DEMO_PARENT_PASSWORD = "DemoPassword123!"
-# Tài khoản quản trị mẫu: chỉ tạo/mở khóa phụ huynh và tạo hồ sơ trẻ, không xem dữ liệu trẻ.
-DEMO_ADMIN_EMAIL = "admin.demo@example.com"
-# Mật khẩu mặc định của tài khoản quản trị mẫu (chỉ dùng cho môi trường demo).
-DEMO_ADMIN_PASSWORD = "AdminDemo123!"
+# Tài khoản quản trị mẫu: lấy từ .env / settings.
+DEMO_ADMIN_EMAIL = settings.admin_email
+# Mật khẩu mặc định của tài khoản quản trị mẫu: lấy từ .env / settings.
+DEMO_ADMIN_PASSWORD = settings.admin_password
 
 
 def ensure_admin_account(db) -> Parent:

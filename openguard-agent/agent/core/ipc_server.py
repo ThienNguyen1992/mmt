@@ -192,18 +192,50 @@ class IPCHandler(BaseHTTPRequestHandler):
                 },
             )
         elif path == "/request-extra-time":
+            from shared.request_limits import max_extra_time_requests_for_time
+
             try:
                 minutes = min(max(int(body.get("minutes", 15)), 1), 240)
             except (TypeError, ValueError):
                 self._send_json(400, {"ok": False, "error": "Số phút không hợp lệ"})
+                return
+            local_now = datetime.now().astimezone()
+            max_allowed = max_extra_time_requests_for_time(local_now)
+            start, end = _local_day_bounds_utc()
+            with get_connection() as conn:
+                used_today = int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS n FROM pending_events "
+                        "WHERE type='unlock_request' AND subject LIKE 'extra_time_%' "
+                        "AND datetime(ts) >= ? AND datetime(ts) < ?",
+                        (start, end),
+                    ).fetchone()["n"]
+                    or 0
+                )
+            if used_today >= max_allowed:
+                msg = (
+                    "Đã quá 23:45, không đủ 15 phút trong ngày để xin thêm giờ."
+                    if max_allowed == 0
+                    else f"Hôm nay em đã xin thêm giờ {used_today}/{max_allowed} lần rồi."
+                )
+                self._send_json(429, {"ok": False, "error": msg, "remaining": 0})
                 return
             enqueue_event(
                 "unlock_request",
                 subject=f"extra_time_{minutes}min",
                 device_id=self.runtime.device_id,
                 child_id=self.runtime.child_id,
+                ts=local_now.astimezone(timezone.utc).isoformat(),
             )
-            self._send_json(200, {"ok": True, "submitted": True})
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "submitted": True,
+                    "used_today": used_today + 1,
+                    "max_today": max_allowed,
+                },
+            )
         elif path == "/report-wrong-block":
             domain = normalize_reported_domain(body.get("subject"))
             if not domain:

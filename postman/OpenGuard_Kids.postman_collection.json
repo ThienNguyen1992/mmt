@@ -6,14 +6,46 @@
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "base_url", "value": "https://localhost:8443" },
-    { "key": "csrf_token", "value": "" },
-    { "key": "child_id", "value": "" },
-    { "key": "device_id", "value": "" },
-    { "key": "enroll_code", "value": "" },
-    { "key": "device_token", "value": "" },
-    { "key": "refresh_token", "value": "" },
-    { "key": "request_id", "value": "" }
+    {
+      "key": "base_url",
+      "value": "https://localhost:8443"
+    },
+    {
+      "key": "csrf_token",
+      "value": ""
+    },
+    {
+      "key": "child_id",
+      "value": ""
+    },
+    {
+      "key": "device_id",
+      "value": ""
+    },
+    {
+      "key": "enroll_code",
+      "value": ""
+    },
+    {
+      "key": "device_token",
+      "value": ""
+    },
+    {
+      "key": "refresh_token",
+      "value": ""
+    },
+    {
+      "key": "request_id",
+      "value": ""
+    },
+    {
+      "key": "parent_id",
+      "value": ""
+    },
+    {
+      "key": "alert_id",
+      "value": ""
+    }
   ],
   "item": [
     {
@@ -24,18 +56,6 @@
           "request": {
             "method": "GET",
             "url": "{{base_url}}/health"
-          }
-        },
-        {
-          "name": "POST /auth/register (Phụ huynh mới)",
-          "request": {
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"email\": \"phuhuynh.test@example.com\",\n  \"password\": \"ParentTest123!\"\n}"
-            },
-            "url": "{{base_url}}/auth/register"
           }
         },
         {
@@ -56,7 +76,12 @@
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"phuhuynh.demo@example.com\",\n  \"password\": \"DemoPassword123!\"\n}"
@@ -86,25 +111,15 @@
           }
         },
         {
-          "name": "POST /auth/child-view (Bật chế độ Trẻ em)",
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"child_id\": \"{{child_id}}\"\n}"
-            },
-            "url": "{{base_url}}/auth/child-view"
-          }
-        },
-        {
           "name": "POST /auth/logout",
           "request": {
             "method": "POST",
-            "header": [{ "key": "X-CSRF-Token", "value": "{{csrf_token}}" }],
+            "header": [
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
             "url": "{{base_url}}/auth/logout"
           }
         }
@@ -158,14 +173,54 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
             ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"name\": \"Bé An Postman\",\n  \"age_group\": \"6-11\"\n}"
             },
             "url": "{{base_url}}/children"
+          }
+        },
+        {
+          "name": "GET /devices/alerts (Cảnh báo thiết bị)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const d = pm.response.json();",
+                  "  if (d.items && d.items.length > 0) pm.collectionVariables.set('alert_id', d.items[0].id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/devices/alerts"
+          }
+        },
+        {
+          "name": "POST /devices/alerts/{alert_id}/ack (Xác nhận cảnh báo)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "url": "{{base_url}}/devices/alerts/{{alert_id}}/ack"
           }
         }
       ]
@@ -192,8 +247,14 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -222,7 +283,12 @@
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"code\": \"{{enroll_code}}\",\n  \"fingerprint\": \"postman-lab-hw-fingerprint-001\",\n  \"device_name\": \"Postman-Virtual-PC\"\n}"
@@ -248,7 +314,12 @@
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}"
@@ -260,8 +331,20 @@
           "name": "POST /enroll/revoke/{device_id}",
           "request": {
             "method": "POST",
-            "header": [{ "key": "X-CSRF-Token", "value": "{{csrf_token}}" }],
+            "header": [
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
             "url": "{{base_url}}/enroll/revoke/{{device_id}}"
+          }
+        },
+        {
+          "name": "GET /enroll/agent-bundle (Tải gói cài Agent .zip)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/enroll/agent-bundle?server_host=127.0.0.1"
           }
         }
       ]
@@ -281,8 +364,14 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -295,7 +384,12 @@
           "name": "GET /policy/{device_id} (Agent tải Policy ký Ed25519)",
           "request": {
             "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{device_token}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{device_token}}"
+              }
+            ],
             "url": "{{base_url}}/policy/{{device_id}}"
           }
         },
@@ -304,14 +398,48 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{device_token}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{device_token}}"
+              }
             ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"policy_version\": 1,\n  \"quota_used_min\": 15,\n  \"is_locked\": false,\n  \"offline_since_iso\": null\n}"
             },
             "url": "{{base_url}}/policy/heartbeat/{{device_id}}"
+          }
+        },
+        {
+          "name": "GET /policy/{device_id}/history (Lịch sử thay đổi luật - 10 mục/trang)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/policy/{{device_id}}/history?page=1&page_size=10"
+          }
+        },
+        {
+          "name": "POST /policy/disconnect/{device_id} (Agent báo ngắt kết nối)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{device_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"service_manager_stop\"\n}"
+            },
+            "url": "{{base_url}}/policy/disconnect/{{device_id}}"
           }
         }
       ]
@@ -324,14 +452,41 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{device_token}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{device_token}}"
+              }
             ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"events\": [\n    {\n      \"idempotency_key\": \"postman-evt-001\",\n      \"ts\": \"2026-12-06T09:00:00Z\",\n      \"device_id\": \"{{device_id}}\",\n      \"child_id\": \"{{child_id}}\",\n      \"type\": \"app_stop\",\n      \"subject\": \"chrome.exe\",\n      \"duration_sec\": 300\n    },\n    {\n      \"idempotency_key\": \"postman-evt-002\",\n      \"ts\": \"2026-12-06T09:01:00Z\",\n      \"device_id\": \"{{device_id}}\",\n      \"child_id\": \"{{child_id}}\",\n      \"type\": \"domain_blocked\",\n      \"subject\": \"facebook.com\",\n      \"duration_sec\": 0\n    }\n  ]\n}"
             },
             "url": "{{base_url}}/events/batch"
+          }
+        },
+        {
+          "name": "POST /events/app-names (Agent gửi tên hiển thị ứng dụng)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{device_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"names\": [\n    { \"process_name\": \"r5apex.exe\", \"display_name\": \"Apex Legends\" }\n  ]\n}"
+            },
+            "url": "{{base_url}}/events/app-names"
           }
         }
       ]
@@ -344,8 +499,14 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -359,8 +520,14 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -374,8 +541,14 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -412,8 +585,14 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "X-CSRF-Token", "value": "{{csrf_token}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -466,7 +645,12 @@
           "name": "GET /audit (Nhật ký minh bạch)",
           "request": {
             "method": "GET",
-            "header": [{ "key": "Accept", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
             "url": "{{base_url}}/audit"
           }
         },
@@ -481,8 +665,132 @@
           "name": "POST /privacy/{child_id}/delete-all (Xóa toàn bộ dữ liệu trẻ)",
           "request": {
             "method": "POST",
-            "header": [{ "key": "X-CSRF-Token", "value": "{{csrf_token}}" }],
+            "header": [
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
             "url": "{{base_url}}/privacy/{{child_id}}/delete-all"
+          }
+        },
+        {
+          "name": "GET /reports/{child_id}/activity-slots (Khung giờ hoạt động 7x48)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/reports/{{child_id}}/activity-slots"
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Admin Console",
+      "item": [
+        {
+          "name": "POST /auth/login (Tài khoản Admin Seed)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.csrf_token) pm.collectionVariables.set('csrf_token', data.csrf_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin.demo@example.com\",\n  \"password\": \"AdminDemo123!\"\n}"
+            },
+            "url": "{{base_url}}/auth/login"
+          }
+        },
+        {
+          "name": "GET /admin/parents (Danh sách tài khoản phụ huynh)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const d = pm.response.json();",
+                  "  if (d.items && d.items.length > 0) pm.collectionVariables.set('parent_id', d.items[0].id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/admin/parents?page=1&page_size=10"
+          }
+        },
+        {
+          "name": "POST /admin/parents (Admin tạo phụ huynh mới)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"phuhuynh.new@example.com\",\n  \"password\": \"ParentNew123!\"\n}"
+            },
+            "url": "{{base_url}}/admin/parents"
+          }
+        },
+        {
+          "name": "POST /admin/parents/{parent_id}/unlock (Mở khóa tài khoản phụ huynh)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "url": "{{base_url}}/admin/parents/{{parent_id}}/unlock"
+          }
+        },
+        {
+          "name": "POST /admin/children (Admin tạo hồ sơ trẻ cho phụ huynh)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"parent_id\": \"{{parent_id}}\",\n  \"name\": \"Bé Minh\",\n  \"age_group\": \"6-11\"\n}"
+            },
+            "url": "{{base_url}}/admin/children"
           }
         }
       ]

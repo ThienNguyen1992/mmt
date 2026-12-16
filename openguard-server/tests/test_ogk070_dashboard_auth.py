@@ -70,7 +70,7 @@ def test_auth_me_requires_session_and_returns_role_and_csrf(server_client) -> No
     assert me.json()["csrf_token"]
 
 
-def test_child_view_session_blocked_from_parent_dashboard_and_isolated(server_client) -> None:
+def test_admin_blocked_from_parent_dashboard_and_reports(server_client) -> None:
     client, TestingSession = server_client
     db = TestingSession()
     try:
@@ -79,39 +79,29 @@ def test_child_view_session_blocked_from_parent_dashboard_and_isolated(server_cl
             password_hash=hash_password("StrongPass123!"),
             role="parent",
         )
-        db.add(parent)
+        admin = Parent(
+            email="admin-070@example.com",
+            password_hash=hash_password("StrongPass123!"),
+            role="admin",
+        )
+        db.add_all([parent, admin])
         db.flush()
         child_a = Child(parent_id=parent.id, name_enc="Be A", age_group="6-11")
-        child_b = Child(parent_id=parent.id, name_enc="Be B", age_group="6-11")
-        db.add_all([child_a, child_b])
+        db.add(child_a)
         db.commit()
         child_a_id = child_a.id
-        child_b_id = child_b.id
     finally:
         db.close()
 
     login_res = client.post(
         "/auth/login",
-        json={"email": "parent-070@example.com", "password": "StrongPass123!"},
+        json={"email": "admin-070@example.com", "password": "StrongPass123!"},
     )
     assert login_res.status_code == 200
-    csrf_tok = login_res.json()["csrf_token"]
-
-    cv_res = client.post(
-        "/auth/child-view",
-        json={"child_id": child_a_id},
-        headers={"X-CSRF-Token": csrf_tok},
-    )
-    assert cv_res.status_code == 200
 
     me = client.get("/auth/me")
     assert me.status_code == 200
-    assert me.json()["role"] == "child-view"
-    assert me.json()["child_id"] == child_a_id
+    assert me.json()["role"] == "admin"
 
-    ov = client.get("/children/overview")
-    assert ov.status_code == 200
-    assert [c["id"] for c in ov.json()["children"]] == [child_a_id]
-
-    other = client.get(f"/reports/{child_b_id}/daily")
-    assert other.status_code == 403
+    assert client.get("/children/overview").status_code == 403
+    assert client.get(f"/reports/{child_a_id}/daily").status_code == 403

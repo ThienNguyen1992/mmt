@@ -17,6 +17,7 @@ from app.models.parent import Parent
 SESSION_COOKIE_NAME = "ogk_session"
 
 
+# Done
 def get_optional_session(
     request: Request, db: DBSession = Depends(get_db)
 ) -> Optional[SessionModel]:
@@ -63,11 +64,12 @@ def get_optional_parent(request: Request, db: DBSession = Depends(get_db)) -> Op
     return db.query(Parent).filter(Parent.id == sess.parent_id).first()
 
 
+# Done
 def get_current_viewer(request: Request, db: DBSession = Depends(get_db)) -> SessionModel:
-    """Cho phép phụ huynh hoặc phiên child-view chỉ đọc truy cập dashboard, lỗi 401 nếu thiếu.
+    """Trả về phiên đăng nhập hợp lệ (admin hoặc parent) cho dashboard, lỗi 401 nếu thiếu.
 
     Ví dụ Input: request=<Request>, db=<DBSession>
-    Ví dụ Output: Session(id="...", role="child-view")
+    Ví dụ Output: Session(id="...", role="parent")
     """
     sess = get_optional_session(request, db)
     if not sess:

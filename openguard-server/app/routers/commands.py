@@ -24,6 +24,9 @@ router = APIRouter(prefix="/commands", tags=["commands"])
 ALLOWED_EMERGENCY_COMMANDS = {"lock_now", "unlock", "add_minutes", "wipe_local_cache"}
 
 
+# Bước 1: Lấy JWT từ header Authorization (Bearer) hoặc query param token
+# Bước 2: Giải mã access token và kiểm tra type == "access"
+# Bước 3: Truy vấn Device đang hoạt động khớp payload.sub trong DB.
 def _authenticate_ws(websocket: WebSocket, db: Session) -> Device | None:
     """Xác thực JWT access token của Agent qua header Authorization hoặc query param.
 
@@ -34,12 +37,15 @@ def _authenticate_ws(websocket: WebSocket, db: Session) -> Device | None:
     """
     auth_header = websocket.headers.get("authorization", "")
     token = auth_header.removeprefix("Bearer ").strip() if auth_header.startswith("Bearer ") else ""
+    print(f"Authenticating WebSocket: token={token}, query_params={websocket.query_params}")
+    
     if not token:
         token = websocket.query_params.get("token", "")
     if not token:
         return None
     try:
         payload = decode_access_token(token)
+        print(f"Decoded access token payload: {payload}")
     except PyJWTError:
         return None
     if payload.get("type") != "access":
@@ -51,6 +57,10 @@ def _authenticate_ws(websocket: WebSocket, db: Session) -> Device | None:
     )
 
 
+# Agent
+# Bước 1: Mở phiên DB tạm để xác thực WebSocket và đối chiếu device_id (đóng mã 4401 nếu thất bại)
+# Bước 2: Đăng ký kết nối vào manager và xả các lệnh đang chờ
+# Bước 3: Vòng lặp nhận JSON, phản hồi pong cho ping và ngắt kết nối khi client đóng.
 @router.websocket("/ws/{device_id}")
 async def websocket_endpoint(websocket: WebSocket, device_id: str):
     """Mở kênh WebSocket duy trì kết nối thời gian thực và trả lời ping/pong cho Agent.
@@ -65,11 +75,14 @@ async def websocket_endpoint(websocket: WebSocket, device_id: str):
     db = next(db_gen)
     try:
         device = _authenticate_ws(websocket, db)
+        print(f"WebSocket connected: device_id={device_id}, authenticated={bool(device)}")
     finally:
         try:
             next(db_gen)
         except StopIteration:
             pass
+
+    print(f"Device from DB: {device.id if device else None}, device_id param: {device_id}")
 
     if not device or device.id != device_id:
         await websocket.close(code=4401)
@@ -92,6 +105,10 @@ async def websocket_endpoint(websocket: WebSocket, device_id: str):
         await manager.disconnect(device_id, websocket)
 
 
+# Web
+# Bước 1: Kiểm tra thiết bị thuộc quyền sở hữu phụ huynh (404) và loại lệnh nằm trong ALLOWED_EMERGENCY_COMMANDS (422)
+# Bước 2: Bổ sung minutes mặc định cho lệnh unlock, gắn issued_at và đẩy lệnh qua WebSocket hoặc xếp hàng
+# Bước 3: Ghi AuditLog, commit và trả về trạng thái giao lệnh.
 @router.post("/send/{device_id}", dependencies=[Depends(csrf_protect)])
 async def send_emergency_command(
     device_id: str,

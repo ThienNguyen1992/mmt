@@ -32,6 +32,9 @@ DOH_BOOTSTRAP_IPV6: tuple[str, ...] = (
 )
 
 
+# Các bước:
+# 1. Lọc `DOH_BOOTSTRAP_IPV4` loại trừ `trusted_doh_ip` và tạo rule chặn DoT (TCP/853) cùng rule chặn TCP/UDP 443 IPv4.
+# 2. Nếu `include_ipv6=True`, lọc `DOH_BOOTSTRAP_IPV6` và bổ sung thêm rule chặn TCP/UDP 443 IPv6.
 def build_doh_dot_block_specs(
     trusted_doh_ip: str = DOH_UPSTREAM_HOST,
     include_ipv6: bool = True,
@@ -105,6 +108,8 @@ def build_doh_dot_block_specs(
 class DoHDoTBlocker:
     """Áp dụng và gỡ bỏ các rule Windows Firewall chống vượt rào qua DoT/DoH."""
 
+    # Các bước:
+    # 1. Lưu `FirewallRuleManager`, `trusted_doh_ip`, `include_ipv6` và đặt `_active = False`.
     def __init__(
         self,
         manager: FirewallRuleManager | None = None,
@@ -121,6 +126,9 @@ class DoHDoTBlocker:
         self.include_ipv6 = include_ipv6
         self._active = False
 
+    # Các bước:
+    # 1. Tạo danh sách rule chặn DoT/DoH qua `build_doh_dot_block_specs` và áp dụng bằng `self._mgr.apply(...)`.
+    # 2. Cập nhật `self._active` theo kết quả áp dụng và trả về giá trị bool đó.
     def enable(self) -> bool:
         """Bật toàn bộ các rule chặn DoT/DoH trên Windows Firewall.
 
@@ -136,6 +144,9 @@ class DoHDoTBlocker:
         self._active = ok
         return ok
 
+    # Các bước:
+    # 1. Duyệt toàn bộ rule từ `build_doh_dot_block_specs` và gọi `self._mgr.delete_rule(spec.full_name)`.
+    # 2. Đặt lại `self._active = False`.
     def disable(self) -> None:
         """Gỡ toàn bộ các rule chặn DoT/DoH đã tạo khỏi Windows Firewall.
 

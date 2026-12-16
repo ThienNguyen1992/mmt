@@ -10,21 +10,15 @@ from app.core.csrf import csrf_protect, generate_csrf_token
 from app.core.dashboard_auth import SESSION_COOKIE_NAME
 from app.core.deps import get_current_parent, get_current_session
 from app.core.rate_limit import limiter
-from app.core.security import generate_session_token, hash_password, verify_password
+from app.core.security import generate_session_token, verify_password
 from app.database import get_db
-from app.models.child import Child
 from app.models.misc import Session as SessionModel
 from app.models.parent import Parent
-from app.schemas.auth import (
-    ChildViewLoginRequest,
-    LoginRequest,
-    RegisterRequest,
-    RegisterResponse,
-)
+from app.schemas.auth import LoginRequest
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-
+# Bước 1: Gắn cookie SESSION_COOKIE_NAME chứa session_token vào response với cờ httponly, secure, samesite="lax" và max_age theo cấu hình.
 def _set_session_cookie(response: Response, session_token: str) -> None:
     """Gắn cookie phiên đăng nhập HttpOnly vào HTTP response.
 
@@ -43,31 +37,8 @@ def _set_session_cookie(response: Response, session_token: str) -> None:
     )
 
 
-@router.post("/register", response_model=RegisterResponse, status_code=201)
-@limiter.limit("5/minute")
-def register(request: Request, payload: RegisterRequest, db: Session = Depends(get_db)):
-    """Đăng ký tài khoản phụ huynh mới nếu email chưa tồn tại.
-
-    Ví dụ Input:
-        payload=RegisterRequest(email="parent@example.com", password="Secret123!")
-    Ví dụ Output:
-        RegisterResponse(id="p-1", email="parent@example.com", role="parent", ...)
-    """
-    existing = db.query(Parent).filter(Parent.email == payload.email).first()
-    if existing:
-        raise HTTPException(status_code=409, detail="Email đã được đăng ký")
-
-    parent = Parent(
-        email=payload.email,
-        password_hash=hash_password(payload.password),
-        role="parent",
-    )
-    db.add(parent)
-    db.commit()
-    db.refresh(parent)
-    return RegisterResponse.model_validate(parent)
-
-
+# Bước 1: Trả về None nếu dt là None
+# Bước 2: Giữ nguyên dt nếu đã có tzinfo, ngược lại gắn timezone.utc.
 def _as_utc(dt: datetime | None) -> datetime | None:
     """Chuẩn hóa đối tượng datetime về múi giờ UTC (giữ nguyên None nếu đầu vào rỗng).
 
@@ -81,6 +52,9 @@ def _as_utc(dt: datetime | None) -> datetime | None:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
+# Bước 1: Tăng failed_login_count lên 1
+# Bước 2: Nếu đạt ngưỡng login_max_attempts thì đặt locked_until theo login_lockout_minutes
+# Bước 3: Commit thay đổi vào DB.
 def _register_failed_attempt(parent: Parent, db: Session) -> None:
     """Tăng bộ đếm đăng nhập sai và khóa tạm tài khoản nếu vượt ngưỡng cho phép.
 
@@ -96,7 +70,10 @@ def _register_failed_attempt(parent: Parent, db: Session) -> None:
         )
     db.commit()
 
-
+# Web
+# Bước 1: Tìm tài khoản theo email và kiểm tra trạng thái khóa tạm thời (trả 423 nếu còn hiệu lực)
+# Bước 2: Xác minh mật khẩu (nếu sai thì tăng bộ đếm lỗi và trả 401)
+# Bước 3: Reset bộ đếm lỗi, tạo SessionModel mới, gắn cookie phiên và trả về csrf_token.
 @router.post("/login")
 @limiter.limit("10/minute")
 def login(
@@ -133,6 +110,7 @@ def login(
     db.commit()
 
     session_token = generate_session_token()
+    print(f"Generated session token: {session_token}")  # Debug: In ra session token mới tạo
     expires_at = now + timedelta(hours=settings.session_expire_hours)
     db.add(
         SessionModel(
@@ -145,58 +123,18 @@ def login(
     db.commit()
 
     _set_session_cookie(response, session_token)
+    csrf_token = generate_csrf_token(session_token)
+    print(f"csrf_token ={csrf_token}")  # Debug: In ra thông tin cookie
     return {
         "message": "Đăng nhập thành công",
         "parent_id": parent.id,
         "role": parent.role,
-        "csrf_token": generate_csrf_token(session_token),
+        "csrf_token": csrf_token,
     }
 
-
-@router.post("/child-view", dependencies=[Depends(csrf_protect)])
-@limiter.limit("10/minute")
-def create_child_view_session(
-    request: Request,
-    payload: ChildViewLoginRequest,
-    response: Response,
-    db: Session = Depends(get_db),
-    parent: Parent = Depends(get_current_parent),
-):
-    """Chuyển phiên phụ huynh sang chế độ xem chỉ đọc cho một hồ sơ trẻ (child-view).
-
-    Ví dụ Input:
-        payload=ChildViewLoginRequest(child_id="child-1"), parent=Parent(id="p-1")
-    Ví dụ Output:
-        {"message": "Đã bật chế độ xem cho trẻ", "role": "child-view", "child_id": "child-1", ...}
-    """
-    child = (
-        db.query(Child).filter(Child.id == payload.child_id, Child.parent_id == parent.id).first()
-    )
-    if not child:
-        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ trẻ")
-
-    token = generate_session_token()
-    expires_at = datetime.now(timezone.utc) + timedelta(hours=settings.session_expire_hours)
-    db.add(
-        SessionModel(
-            parent_id=parent.id,
-            child_id=child.id,
-            role="child-view",
-            session_token=token,
-            expires_at=expires_at,
-        )
-    )
-    db.commit()
-
-    _set_session_cookie(response, token)
-    return {
-        "message": "Đã bật chế độ xem cho trẻ",
-        "role": "child-view",
-        "child_id": child.id,
-        "csrf_token": generate_csrf_token(token),
-    }
-
-
+# Web
+# Bước 1: Đánh dấu db_session.revoked = True và commit
+# Bước 2: Xóa cookie SESSION_COOKIE_NAME khỏi response và trả thông báo đã đăng xuất.
 @router.post("/logout", dependencies=[Depends(csrf_protect)])
 def logout(
     response: Response,

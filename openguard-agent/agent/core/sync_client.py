@@ -28,6 +28,9 @@ _refresh_lock = threading.Lock()
 _RETRYABLE_4XX = {401, 403, 408, 409, 425, 429}
 
 
+# Các bước:
+# 1. Lấy `status_code` từ `resp`.
+# 2. Trả về True nếu là mã lỗi 4xx và không nằm trong `_RETRYABLE_4XX`.
 def _is_permanent_rejection(resp: requests.Response) -> bool:
     """Kiểm tra Server có từ chối nội dung request vĩnh viễn (4xx không thể thử lại) hay không.
 
@@ -38,6 +41,9 @@ def _is_permanent_rejection(resp: requests.Response) -> bool:
     return isinstance(code, int) and 400 <= code < 500 and code not in _RETRYABLE_4XX
 
 
+# Các bước:
+# 1. Ghép chuỗi tên node, kiến trúc máy và bộ xử lý từ `platform`.
+# 2. Băm SHA-256 và cắt lấy 32 ký tự hex đầu tiên.
 def get_device_fingerprint() -> str:
     """Sinh mã định danh phần cứng 32 ký tự hex ổn định cho thiết bị hiện tại.
 
@@ -47,6 +53,9 @@ def get_device_fingerprint() -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
+# Các bước:
+# 1. Nếu đã truyền sẵn `session`, trả về ngay session đó.
+# 2. Nếu chưa có `pinned_cert_path`, đọc `pinned_cert_sha256` từ config rồi tạo `build_pinned_session`.
 def _get_session(
     verify_cert_path: str | None = None,
     pinned_cert_path: str | None = None,
@@ -67,6 +76,9 @@ def _get_session(
     )
 
 
+# Các bước:
+# 1. Tạo session HTTP có SSL pinning và gửi POST `/enroll/device` kèm mã enroll, fingerprint và tên máy.
+# 2. Kiểm tra lỗi HTTP, lưu `device_id`, `child_id`, cặp token, khóa công khai Ed25519 và fingerprint vào config.
 def enroll(
     server_base_url: str,
     code: str,
@@ -111,6 +123,9 @@ def enroll(
     return data
 
 
+# Các bước:
+# 1. Giữ `_refresh_lock`, kiểm tra nếu token hiện tại đã được luồng khác đổi mới so với `expected_old_token` thì trả về ngay.
+# 2. Gửi POST `/enroll/refresh` với `refresh_token`, cập nhật `access_token` mới vào config và trả về.
 def refresh_access_token(
     server_base_url: str,
     verify_cert_path: str | None = None,
@@ -142,6 +157,9 @@ def refresh_access_token(
         return new_token
 
 
+# Các bước:
+# 1. Nạp `access_token` hiện tại gắn vào header `Authorization: Bearer ...` rồi gửi request bằng `http`.
+# 2. Nếu nhận 401 (và không có header `X-Device-Revoked: 1`), gọi `refresh_access_token` rồi gửi lại request 1 lần.
 def call_with_auto_refresh(
     method_name: str,
     url: str,
@@ -166,6 +184,8 @@ def call_with_auto_refresh(
     req_fn = getattr(http, method_name.lower())
     resp = req_fn(url, headers=headers, **kwargs)
     if resp.status_code == 401:
+        if resp.headers.get("X-Device-Revoked") == "1":
+            return resp
         new_token = refresh_access_token(
             server_base_url,
             verify_cert_path=verify_cert_path,
@@ -178,6 +198,9 @@ def call_with_auto_refresh(
     return resp
 
 
+# Các bước:
+# 1. Đọc `device_id` từ config (ném ValueError nếu chưa enroll) và dựng payload heartbeat.
+# 2. Gửi POST `/policy/heartbeat/{device_id}` qua `call_with_auto_refresh` và trả về JSON phản hồi.
 def send_heartbeat(
     server_base_url: str,
     policy_version: int,
@@ -222,6 +245,9 @@ def send_heartbeat(
     return resp.json()
 
 
+# Các bước:
+# 1. Đọc `device_id` từ config (ném ValueError nếu chưa enroll) và dựng payload `{reason, detail}`.
+# 2. Gửi POST `/policy/disconnect/{device_id}` qua `call_with_auto_refresh` với `timeout` ngắn và trả về JSON.
 def send_disconnect_notice(
     server_base_url: str,
     reason: str = "service_stopped",
@@ -257,6 +283,9 @@ def send_disconnect_notice(
     return resp.json()
 
 
+# Các bước:
+# 1. Xác định `device_id` từ config hoặc `policy_enforcer`, gọi GET `/policy/{device_id}` qua `call_with_auto_refresh`.
+# 2. Chuyển `version`, `content`, `signature`, `policy_id` cho `policy_enforcer.apply_new_policy` và trả về kết quả.
 def fetch_and_apply_latest_policy(
     server_base_url: str,
     policy_enforcer: PolicyEnforcer,
@@ -297,6 +326,9 @@ def fetch_and_apply_latest_policy(
 class HeartbeatWorker(threading.Thread):
     """Worker gửi heartbeat định kỳ mỗi 20s với exponential backoff + jitter khi lỗi."""
 
+    # Các bước:
+    # 1. Khởi tạo `threading.Thread` ở chế độ daemon.
+    # 2. Lưu các tham số kết nối, callback cập nhật policy/lệnh/thu hồi và biến theo dõi RTT/lỗi.
     def __init__(
         self,
         server_base_url: str,
@@ -310,6 +342,7 @@ class HeartbeatWorker(threading.Thread):
         on_policy_updated: Callable[[dict | None], None] | None = None,
         offline_tracker=None,
         on_command: Callable[[dict], None] | None = None,
+        on_device_revoked: Callable[[], None] | None = None,
     ):
         """Khởi tạo worker gửi heartbeat định kỳ kèm xử lý cập nhật policy và lệnh chờ.
 
@@ -328,10 +361,15 @@ class HeartbeatWorker(threading.Thread):
         self.on_policy_updated = on_policy_updated
         self.offline_tracker = offline_tracker
         self.on_command = on_command
+        self.on_device_revoked = on_device_revoked
         self.stop_event = threading.Event()
         self.last_rtt_ms: float | None = None
         self.consecutive_failures = 0
 
+    # Các bước:
+    # 1. Lấy trạng thái từ `state_provider`, gửi heartbeat và cập nhật RTT, bộ đếm lỗi, `offline_tracker`.
+    # 2. Nếu phiên bản policy trên Server khác cục bộ, tải và áp dụng policy mới rồi gọi `on_policy_updated`.
+    # 3. Thực thi từng lệnh trong `pending_commands` qua `on_command`; xử lý HTTP 404/410/revoked hoặc lỗi mạng.
     def tick_once(self) -> dict | None:
         """Thực hiện một lần gửi heartbeat, đồng bộ policy mới nếu lệch version và chạy lệnh chờ.
 
@@ -383,6 +421,28 @@ class HeartbeatWorker(threading.Thread):
                         logger.warning("Lỗi xử lý pending_command %s: %s", cmd, exc)
 
             return data
+        except requests.HTTPError as exc:
+            resp = getattr(exc, "response", None)
+            if resp is not None and (
+                resp.status_code in (404, 410)
+                or resp.headers.get("X-Device-Revoked") == "1"
+            ):
+                logger.warning(
+                    "Thiết bị đã bị xóa/thu hồi trên Server (HTTP %s). Dừng theo dõi.",
+                    resp.status_code,
+                )
+                self.stop()
+                if self.on_device_revoked is not None:
+                    try:
+                        self.on_device_revoked()
+                    except Exception as cb_exc:
+                        logger.error("Lỗi xử lý thu hồi thiết bị: %s", cb_exc)
+                return None
+            self.consecutive_failures += 1
+            if self.offline_tracker is not None:
+                self.offline_tracker.record_failure()
+            logger.warning("Heartbeat lỗi (lần %s): %s", self.consecutive_failures, exc)
+            return None
         except Exception as exc:
             self.consecutive_failures += 1
             if self.offline_tracker is not None:
@@ -390,6 +450,9 @@ class HeartbeatWorker(threading.Thread):
             logger.warning("Heartbeat lỗi (lần %s): %s", self.consecutive_failures, exc)
             return None
 
+    # Các bước:
+    # 1. Nếu `consecutive_failures == 0`, trả về `self.interval_sec`.
+    # 2. Ngược lại tính thời gian chờ bằng `compute_backoff_with_jitter` (base 5s, tối đa `max_backoff_sec`).
     def next_wait_seconds(self) -> float:
         """Tính thời gian ngủ trước lần heartbeat tiếp theo (chu kỳ chuẩn hoặc backoff+jitter).
 
@@ -404,12 +467,16 @@ class HeartbeatWorker(threading.Thread):
             jitter_ratio=0.2,
         )
 
+    # Các bước:
+    # 1. Lặp cho tới khi `stop_event` được bật: gọi `tick_once()` và ngủ theo `next_wait_seconds()`.
     def run(self) -> None:
         """Vòng lặp chính gửi heartbeat định kỳ cho tới khi nhận tín hiệu dừng."""
         while not self.stop_event.is_set():
             self.tick_once()
             self.stop_event.wait(timeout=self.next_wait_seconds())
 
+    # Các bước:
+    # 1. Bật `self.stop_event` để dừng vòng lặp `HeartbeatWorker`.
     def stop(self) -> None:
         """Báo hiệu dừng luồng HeartbeatWorker."""
         self.stop_event.set()
@@ -418,6 +485,9 @@ class HeartbeatWorker(threading.Thread):
 class EventSyncWorker(threading.Thread):
     """Đồng bộ lô 50 event kèm idempotency_key, backoff + jitter (tối đa 600s)."""
 
+    # Các bước:
+    # 1. Khởi tạo `threading.Thread` ở chế độ daemon.
+    # 2. Lưu cấu hình URL, kích thước lô, giới hạn retry, TLS pinning và bộ đếm lỗi.
     def __init__(
         self,
         server_base_url: str,
@@ -448,6 +518,10 @@ class EventSyncWorker(threading.Thread):
         self.stop_event = threading.Event()
         self.consecutive_failures = 0
 
+    # Các bước:
+    # 1. Lặp lấy từng lô sự kiện chờ đồng bộ (`get_pending_batch`) cho tới khi hết hoặc dừng.
+    # 2. Gửi POST `/events/batch`; nếu bị từ chối vĩnh viễn 4xx thì chuyển sang `_sync_individually`, ngược lại đánh dấu `mark_synced`.
+    # 3. Nếu lỗi mạng thì tăng retry và ghi nhận thất bại; nếu đồng bộ sạch thì gọi `_sync_app_names()`.
     def sync_once(self) -> int:
         """Đẩy lần lượt từng lô tối đa `batch_size` sự kiện chưa đồng bộ lên Server.
 
@@ -499,6 +573,9 @@ class EventSyncWorker(threading.Thread):
             self._sync_app_names()
         return total_synced
 
+    # Các bước:
+    # 1. Lấy tối đa 100 tên ứng dụng chưa đồng bộ từ `get_pending_names`.
+    # 2. Gửi POST `/events/app-names`; nếu cả lô bị 4xx vĩnh viễn thì tách gửi lẻ từng mục và đánh dấu đã đồng bộ.
     def _sync_app_names(self) -> int:
         """Gửi danh bạ tên app (đọc từ file .exe) lên Server; lỗi mạng chỉ thử lại lượt sau.
 
@@ -539,6 +616,9 @@ class EventSyncWorker(threading.Thread):
             logger.debug("Đồng bộ tên app lỗi (sẽ thử lại): %s", exc)
             return sent
 
+    # Các bước:
+    # 1. Duyệt từng sự kiện trong `batch` và gửi POST đơn lẻ lên `/events/batch`.
+    # 2. Nếu bị 4xx vĩnh viễn thì gọi `quarantine_events` để cách ly; ngược lại gọi `mark_synced`.
     def _sync_individually(self, url: str, batch: list[dict]) -> int:
         """Gửi lại từng event của lô bị từ chối; event bị 4xx vĩnh viễn sẽ bị cách ly.
 
@@ -572,6 +652,9 @@ class EventSyncWorker(threading.Thread):
             synced += 1
         return synced
 
+    # Các bước:
+    # 1. Nếu `consecutive_failures == 0`, trả về `self.interval_sec`.
+    # 2. Ngược lại tính thời gian chờ bằng `compute_backoff_with_jitter` (base 10s, tối đa `max_backoff_sec`).
     def next_wait_seconds(self) -> float:
         """Tính thời gian chờ cho lần đồng bộ sự kiện kế tiếp (chu kỳ chuẩn hoặc backoff).
 
@@ -586,12 +669,16 @@ class EventSyncWorker(threading.Thread):
             jitter_ratio=0.2,
         )
 
+    # Các bước:
+    # 1. Lặp cho tới khi `stop_event` được bật: gọi `sync_once()` và ngủ theo `next_wait_seconds()`.
     def run(self) -> None:
         """Vòng lặp nền đồng bộ sự kiện định kỳ cho tới khi gọi `stop()`."""
         while not self.stop_event.is_set():
             self.sync_once()
             self.stop_event.wait(timeout=self.next_wait_seconds())
 
+    # Các bước:
+    # 1. Bật `self.stop_event` để dừng vòng lặp `EventSyncWorker`.
     def stop(self) -> None:
         """Báo hiệu dừng luồng EventSyncWorker."""
         self.stop_event.set()

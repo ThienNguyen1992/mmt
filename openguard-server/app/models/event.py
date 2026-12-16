@@ -1,8 +1,10 @@
 """ORM model và enum định nghĩa các loại sự kiện giám sát hoạt động từ Agent."""
 
 import enum
+from datetime import datetime
 
 from sqlalchemy import Column, DateTime, Enum, ForeignKey, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
 from app.models.parent import gen_uuid, utc_now
@@ -32,7 +34,7 @@ class Event(Base):
     idempotency_key = Column(String, unique=True, nullable=False, index=True)
 
     # Đúng 7 trường nghiệp vụ bắt buộc theo đề bài F3 / NT2:
-    ts = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
     device_id = Column(
         String, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, index=True
     )

@@ -27,6 +27,7 @@ from app.database import get_db
 from app.models.audit import AuditLog
 from app.models.child import Child
 from app.models.device import Device
+from app.models.device_alert import DeviceAlert
 from app.models.enrollment import EnrollmentCode
 from app.models.misc import RefreshToken
 from app.models.parent import Parent
@@ -41,7 +42,7 @@ from app.schemas.enroll import (
 
 router = APIRouter(prefix="/enroll", tags=["enroll"])
 
-
+# Bước 1: Trả về dt nếu đã có tzinfo, ngược lại gắn timezone.utc.
 def _as_utc(dt: datetime) -> datetime:
     """Chuẩn hóa đối tượng datetime về múi giờ UTC nếu chưa có tzinfo.
 
@@ -60,6 +61,8 @@ _HOSTNAME_RE = re.compile(
 )
 
 
+# Bước 1: Thử phân tích host như địa chỉ IPv4/IPv6
+# Bước 2: Nếu không phải IP thì đối chiếu với biểu thức hostname RFC 1123.
 def _is_safe_host(host: str) -> bool:
     """Chỉ chấp nhận IPv4/IPv6 hoặc hostname hợp lệ, chặn ký tự đặc biệt của cmd.exe.
 
@@ -72,7 +75,10 @@ def _is_safe_host(host: str) -> bool:
     except ValueError:
         return bool(_HOSTNAME_RE.match(host))
 
-
+# Web
+# Bước 1: Kiểm tra xác nhận đồng ý (422) và quyền sở hữu hồ sơ trẻ (404)
+# Bước 2: Tái sử dụng mã ghép đôi chưa dùng còn hạn nếu có
+# Bước 3: Sinh mã 8 ký tự duy nhất, lưu EnrollmentCode cùng AuditLog và commit.
 @router.post(
     "/create-code",
     response_model=CreateEnrollmentCodeResponse,
@@ -156,7 +162,10 @@ def create_enrollment_code(
     db.commit()
     return CreateEnrollmentCodeResponse(code=code, expires_at=expires_at.isoformat())
 
-
+# Agent
+# Bước 1: Kiểm tra mã ghép đôi tồn tại (404), chưa dùng và còn hạn (410)
+# Bước 2: Tái sử dụng Device cùng fingerprint (thu hồi refresh token cũ) hoặc tạo Device mới
+# Bước 3: Đánh dấu mã đã dùng, sinh access_token và refresh_token, lưu DB và trả kèm public key.
 @router.post("/device", response_model=EnrollDeviceResponse)
 @limiter.limit("10/minute")
 def enroll_device(
@@ -217,7 +226,7 @@ def enroll_device(
     db.add(
         RefreshToken(
             device_id=device.id,
-            token_hash=hash_refresh_token(refresh_raw),
+            token_hash=hash_refresh_token(refresh_raw), # chỉ lưu hash không lưu raw nên không bị lộ
             expires_at=now + timedelta(days=settings.refresh_token_expire_days),
         )
     )
@@ -233,6 +242,10 @@ def enroll_device(
     )
 
 
+# Agent
+# Bước 1: Băm refresh_token và tìm bản ghi chưa bị thu hồi, còn hạn (nếu không hợp lệ thì kiểm tra thiết bị đã bị gỡ để gắn header X-Device-Revoked)
+# Bước 2: Kiểm tra thiết bị vẫn đang hoạt động (401 nếu đã gỡ)
+# Bước 3: Cấp và trả về JWT access_token mới.
 @router.post("/refresh", response_model=RefreshTokenResponse)
 @limiter.limit("20/minute")
 def refresh_access_token(
@@ -257,7 +270,23 @@ def refresh_access_token(
         .first()
     )
     if not db_refresh or _as_utc(db_refresh.expires_at) < datetime.now(timezone.utc):
-        raise HTTPException(status_code=401, detail="Refresh token không hợp lệ hoặc hết hạn")
+        # Kiểm tra xem refresh token có thuộc về thiết bị đã bị xóa/thu hồi hay không
+        # để Agent phân biệt giữa hết hạn bình thường và thiết bị bị gỡ khỏi hệ thống.
+        revoked_row = db.query(RefreshToken).filter(RefreshToken.token_hash == token_hash).first()
+        headers = None
+        if revoked_row is not None:
+            active_dev = (
+                db.query(Device.id)
+                .filter(Device.id == revoked_row.device_id, Device.is_active == True)  # noqa: E712
+                .first()
+            )
+            if active_dev is None:
+                headers = {"X-Device-Revoked": "1"}
+        raise HTTPException(
+            status_code=401,
+            detail="Refresh token không hợp lệ hoặc hết hạn",
+            headers=headers,
+        )
 
     device = (
         db.query(Device)
@@ -265,11 +294,19 @@ def refresh_access_token(
         .first()
     )
     if not device:
-        raise HTTPException(status_code=401, detail="Thiết bị đã bị gỡ")
+        raise HTTPException(
+            status_code=401,
+            detail="Thiết bị đã bị gỡ",
+            headers={"X-Device-Revoked": "1"},
+        )
 
     return RefreshTokenResponse(access_token=generate_device_access_token(device.id))
 
 
+# Web
+# Bước 1: Tìm thiết bị thuộc quyền sở hữu của phụ huynh (404 nếu không thấy)
+# Bước 2: Thu hồi toàn bộ RefreshToken, xác nhận các DeviceAlert đang mở và đặt device.is_active=False
+# Bước 3: Ghi AuditLog revoke_device, commit và trả thông báo.
 @router.post("/revoke/{device_id}", dependencies=[Depends(csrf_protect)])
 def revoke_device(
     device_id: str,
@@ -294,6 +331,10 @@ def revoke_device(
         raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị")
 
     db.query(RefreshToken).filter(RefreshToken.device_id == device_id).update({"revoked": True})
+    db.query(DeviceAlert).filter(
+        DeviceAlert.device_id == device_id,
+        DeviceAlert.acknowledged == False,  # noqa: E712
+    ).update({"acknowledged": True}) # ba mẹ đã đọc 
     device.is_active = False
 
     ip = request.client.host if request.client else "unknown"
@@ -311,6 +352,10 @@ def revoke_device(
     return {"message": "Đã gỡ thiết bị và thu hồi toàn bộ token"}
 
 
+# Web
+# Bước 1: Xác thực target_host là IP/hostname hợp lệ (422 nếu sai) và lấy cổng server
+# Bước 2: Tạo nội dung bootstrap JSON, các script cài đặt/gỡ bỏ Windows (.bat/.vbs) và README
+# Bước 3: Đóng gói tất cả cùng file thực thi và chứng chỉ (nếu tồn tại) thành file ZIP trả về cho trình duyệt.
 @router.get("/agent-bundle")
 def download_agent_bundle(
     request: Request,
@@ -343,6 +388,8 @@ def download_agent_bundle(
         {"server_host": target_host, "server_port": target_port},
         indent=2,
     )
+    # Đoạn kiểm tra quyền Administrator (dùng `net session`, chỉ chạy thành công khi Run as administrator)
+    # để gắn vào đầu setup.bat / start.bat / uninstall.bat, tránh lỗi nửa chừng khi thao tác Program Files, Service, Registry.
     admin_guard_bat = (
         "net session >nul 2>&1\r\n"
         "if errorlevel 1 (\r\n"
@@ -352,6 +399,12 @@ def download_agent_bundle(
         "  exit /b 1\r\n"
         ")\r\n"
     )
+    # Script setup.bat đóng gói trong file zip để phụ huynh chạy (Run as administrator) khi cài Agent lên máy trẻ:
+    # 1. Kiểm tra quyền Admin (admin_guard_bat) và tắt/gỡ bản OGKAgent cũ (nếu có).
+    # 2. Copy toàn bộ file cài đặt (EXE, certs, script) vào C:\Program Files\OpenGuardKids.
+    # 3. Nhập mã ghép đôi 8 ký tự và chạy `OGKAgent.exe --enroll` kết nối tới target_host:target_port.
+    # 4. Chạy `--setup-acl` siết quyền thư mục và `--install` cài đặt/khởi chạy Windows Service OGKAgent.
+    # 5. Đăng ký Registry/Task Scheduler để tự bật Tray UI khi đăng nhập Windows và khởi chạy Tray ngay.
     setup_bat = (
         "@echo off\r\n"
         f"{admin_guard_bat}"
@@ -430,6 +483,8 @@ def download_agent_bundle(
         "echo You can now delete this .zip file and downloaded folder.\r\n"
         "pause\r\n"
     )
+    # Script VBScript run_hidden.vbs để chạy ngầm OGKAgent.exe (ví dụ `--tray`) với chế độ ẩn cửa sổ console (window style = 0),
+    # dùng làm phương án dự phòng khi không có file OGKAgentTray.exe riêng.
     run_hidden_vbs = (
         'Set fso = CreateObject("Scripting.FileSystemObject")\r\n'
         "baseDir = fso.GetParentFolderName(WScript.ScriptFullName)\r\n"
@@ -439,6 +494,8 @@ def download_agent_bundle(
         "If WScript.Arguments.Count > 0 Then arg = WScript.Arguments(0)\r\n"
         'sh.Run """" & baseDir & "\\OGKAgent.exe"" " & arg, 0, False\r\n'
     )
+    # Script start_hidden.bat dùng để khởi động lại nhanh Windows Service OGKAgent và Tray UI (cần quyền Admin)
+    # mà không phải cài đặt hay ghép đôi lại từ đầu.
     start_hidden_bat = (
         "@echo off\r\n"
         f"{admin_guard_bat}"
@@ -456,6 +513,10 @@ def download_agent_bundle(
         '  wscript.exe "%WORK_DIR%\\run_hidden.vbs" --tray\r\n'
         ")\r\n"
     )
+    # Script uninstall.bat dùng để gỡ cài đặt thủ công trên máy trẻ (Run as administrator):
+    # 1. Tắt Tray UI (OGKAgentTray.exe).
+    # 2. Dừng và gỡ bỏ Windows Service OGKAgent (`sc stop`, `OGKAgent.exe --uninstall`, `taskkill`).
+    # 3. Xóa các mục tự khởi động cùng Windows trong Registry (`OpenGuardKidsTray`) và Task Scheduler.
     uninstall_bat = (
         "@echo off\r\n"
         f"{admin_guard_bat}"
@@ -481,6 +542,8 @@ def download_agent_bundle(
         "echo [4/4] [##########] 100%% - Uninstalled Windows Service OGKAgent and Tray UI!\r\n"
         "pause\r\n"
     )
+    # Nội dung file hướng dẫn README_INSTALL.txt đóng gói kèm trong file zip,
+    # ghi rõ địa chỉ Target Server và 5 bước cài đặt / gỡ cài đặt Agent cho phụ huynh.
     readme_txt = (
         "OpenGuard Kids - Windows Service + Tray UI Installer (no Python required)\n"
         f"Target Server: https://{target_host}:{target_port}\n\n"
@@ -493,20 +556,41 @@ def download_agent_bundle(
         "5. To uninstall, run uninstall.bat (Run as administrator).\n"
     )
 
+    # Tạo bộ đệm nhị phân trong RAM để nén file .zip mà không cần ghi file tạm ra ổ cứng
     buf = io.BytesIO()
+    # Mở luồng ghi file zip với thuật toán nén DEFLATE vào bộ đệm buf
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        # Ghi cấu hình server_host / server_port ban đầu vào file agent_bootstrap.json trong zip
         zf.writestr("agent_bootstrap.json", bootstrap_json)
+
+        # Ghi script cài đặt chính (chạy với quyền Admin) vào zip
         zf.writestr("setup.bat", setup_bat)
+
+        # Ghi script bật lại nhanh service + Tray UI vào zip
         zf.writestr("start_hidden.bat", start_hidden_bat)
+        
+        # Ghi script gỡ cài đặt Agent khỏi máy trẻ vào zip
         zf.writestr("uninstall.bat", uninstall_bat)
+        
+        # Ghi VBScript chạy ẩn cửa sổ console (dự phòng khi không có OGKAgentTray.exe)
         zf.writestr("run_hidden.vbs", run_hidden_vbs)
+        
+        # Ghi file hướng dẫn cài đặt/gỡ bỏ cho phụ huynh
         zf.writestr("README_INSTALL.txt", readme_txt)
+        
+        # Nếu đã build sẵn OGKAgent.exe (Windows Service + CLI) thì copy vào zip
         if agent_exe_path.is_file():
             zf.write(agent_exe_path, arcname="OGKAgent.exe")
+        
+        # Nếu đã build sẵn OGKAgentTray.exe (giao diện khay hệ thống) thì copy vào zip
         if tray_exe_path.is_file():
             zf.write(tray_exe_path, arcname="OGKAgentTray.exe")
+        
+        # Đóng gói chứng chỉ Root CA công khai vào thư mục certs/ để Agent xác thực TLS
         if ca_path.is_file():
             zf.write(ca_path, arcname="certs/ca.crt")
+        
+        # Đóng gói chứng chỉ Server công khai vào certs/ để Agent kiểm tra Certificate Pinning
         if srv_cert_path.is_file():
             zf.write(srv_cert_path, arcname="certs/server.crt")
 

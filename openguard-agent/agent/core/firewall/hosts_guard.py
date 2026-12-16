@@ -27,6 +27,9 @@ class HostsSuspiciousEntry:
     line_no: int
 
 
+# Các bước:
+# 1. Kiểm tra nếu tệp `path` không tồn tại thì trả về None.
+# 2. Mở tệp ở chế độ nhị phân, đọc nội dung và trả về chuỗi hex SHA-256.
 def compute_hosts_hash(path: str = DEFAULT_HOSTS_PATH) -> str | None:
     """Tính mã băm SHA-256 dạng hex của tệp ``hosts``, trả về None nếu không tồn tại.
 
@@ -39,6 +42,9 @@ def compute_hosts_hash(path: str = DEFAULT_HOSTS_PATH) -> str | None:
         return hashlib.sha256(f.read()).hexdigest()
 
 
+# Các bước:
+# 1. Kiểm tra tệp `path` tồn tại; đọc từng dòng, bỏ phần chú thích `#` và tách IP cùng các tên miền.
+# 2. Thu thập các tên miền không nằm trong `_ALLOWED_LOCAL_NAMES` thành danh sách `HostsSuspiciousEntry`.
 def scan_hosts_overrides(path: str = DEFAULT_HOSTS_PATH) -> list[HostsSuspiciousEntry]:
     """Quét tệp ``hosts`` để phát hiện các dòng ánh xạ tên miền tĩnh khác ``localhost``.
 
@@ -67,6 +73,8 @@ def scan_hosts_overrides(path: str = DEFAULT_HOSTS_PATH) -> list[HostsSuspicious
 class HostsGuard:
     """Theo dõi mã băm SHA-256 gốc của tệp hosts và phát hiện các bản ghi ghi đè."""
 
+    # Các bước:
+    # 1. Lưu đường dẫn tệp `hosts` và tính mã băm SHA-256 gốc (`baseline_hash`).
     def __init__(self, path: str = DEFAULT_HOSTS_PATH) -> None:
         """Khởi tạo bộ giám sát tệp hosts và lưu mã băm gốc (baseline) ban đầu.
 
@@ -76,6 +84,9 @@ class HostsGuard:
         self.path = path
         self.baseline_hash: str | None = compute_hosts_hash(path)
 
+    # Các bước:
+    # 1. Tính `current_hash` và quét `overrides` hiện tại từ `self.path`.
+    # 2. So sánh `current_hash` với `baseline_hash` và trả về dict tổng hợp trạng thái `tampered`.
     def check_integrity(self) -> dict:
         """Kiểm tra tính toàn vẹn tệp hosts dựa trên thay đổi hash và các mục ghi đè tĩnh.
 

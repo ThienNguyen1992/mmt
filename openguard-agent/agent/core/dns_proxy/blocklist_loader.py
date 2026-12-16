@@ -34,6 +34,11 @@ DOH_BOOTSTRAP_DOMAINS: tuple[str, ...] = (
 )
 
 
+# Các bước thực hiện:
+# 1. Lấy đường dẫn tuyệt đối của tệp hiện tại và khởi tạo danh sách đường dẫn ứng viên.
+# 2. Nếu chạy từ bản đóng gói PyInstaller (_MEIPASS), thêm đường dẫn tới thư mục data đóng gói.
+# 3. Bổ sung các đường dẫn tương đối tới thư mục data trong monorepo.
+# 4. Duyệt danh sách và trả về đường dẫn đầu tiên tồn tại dưới dạng tệp, hoặc trả về ứng viên đầu tiên.
 def resolve_default_categories_csv() -> Path:
     """Tìm đường dẫn tới tệp ``domain_categories.csv`` trong monorepo hoặc thư mục đóng gói.
 
@@ -58,6 +63,12 @@ def resolve_default_categories_csv() -> Path:
     return candidates[0]
 
 
+# Các bước thực hiện:
+# 1. Xác định đường dẫn tệp CSV (dùng csv_path nếu có, ngược lại gọi resolve_default_categories_csv).
+# 2. Mở tệp CSV với utf-8 và đọc từng dòng qua csv.DictReader.
+# 3. Chuẩn hóa tên miền và tên nhóm; bỏ qua dòng nếu tên miền rỗng hoặc nhóm không nằm trong REQUIRED_CATEGORIES.
+# 4. Lưu cặp {domain: category} vào từ điển kết quả.
+# 5. Nếu include_doh=True, bổ sung các tên miền trong DOH_BOOTSTRAP_DOMAINS với nhóm "doh" (không ghi đè nếu đã có).
 def load_category_map(
     csv_path: Path | str | None = None, include_doh: bool = False
 ) -> dict[str, str]:
@@ -82,6 +93,10 @@ def load_category_map(
     return category_map
 
 
+# Các bước thực hiện:
+# 1. Lấy từ điển domain_rules (mặc định {} nếu None) và kiểm tra trường blocked_categories.
+# 2. Nếu blocked_categories được chỉ định rõ, chuẩn hóa chữ thường và trả về tập hợp các nhóm không rỗng.
+# 3. Ngược lại, lấy age_preset (mặc định "6-11") và tra cứu tập nhóm bị chặn trong DEFAULT_PRESET_BLOCKED.
 def get_blocked_categories_for_policy(domain_rules: dict | None) -> set[str]:
     """Lấy tập hợp các nhóm nội dung bị chặn từ chính sách ``domain_rules`` hoặc preset tuổi.
 

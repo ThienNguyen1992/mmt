@@ -21,6 +21,9 @@ BLOCK_DEBOUNCE_SEC = 15.0
 class DNSPolicyBridge:
     """Kết nối chính sách runtime, lịch biểu, FailMode và ghi log chống lặp tới DNSProxyServer."""
 
+    # Các bước thực hiện:
+    # 1. Lưu đối tượng runtime, các ngưỡng debounce và hàm lấy thời gian (monotonic, now).
+    # 2. Khởi tạo hai bộ đệm thời gian debounce (_last_allowed, _last_blocked) và khóa threading.Lock.
     def __init__(
         self,
         runtime: Any,
@@ -43,6 +46,8 @@ class DNSPolicyBridge:
         self._last_blocked: dict[str, float] = {}
         self._lock = threading.Lock()
 
+    # Các bước thực hiện:
+    # 1. Gọi runtime.get_effective_policy() và trả về từ điển rỗng nếu kết quả là None/falsy.
     def get_effective_policy(self) -> dict[str, Any]:
         """Lấy chính sách hiệu lực hiện tại (đã đánh giá FailMode nếu đang ngoại tuyến).
 
@@ -51,6 +56,10 @@ class DNSPolicyBridge:
         """
         return self.runtime.get_effective_policy() or {}
 
+    # Các bước thực hiện:
+    # 1. Kiểm tra trực tiếp runtime.is_locked() nếu có; nếu True thì trả về True ngay.
+    # 2. Đọc weekly_schedule từ chính sách hiệu lực; nếu đủ 336 ký tự thì gọi is_allowed_now để kiểm tra khung giờ hiện tại.
+    # 3. Trả về True nếu ngoài khung giờ cho phép, ngược lại trả về False.
     def is_locked(self) -> bool:
         """Kiểm tra thiết bị có đang bị khóa theo lệnh trực tiếp hay ngoài khung giờ lịch biểu.
 
@@ -66,6 +75,9 @@ class DNSPolicyBridge:
             return not is_allowed_now(schedule, self._now_fn())
         return False
 
+    # Các bước thực hiện:
+    # 1. Lấy thuộc tính enforcer từ runtime và gọi get_current_policy_id() nếu khả dụng.
+    # 2. Trả về chuỗi policy_id nếu khác rỗng, ngược lại trả về None.
     def _policy_id(self) -> str | None:
         """Truy xuất mã định danh policy hiện hành từ bộ thực thi của runtime.
 
@@ -78,6 +90,9 @@ class DNSPolicyBridge:
             return str(pid) if pid else None
         return None
 
+    # Các bước thực hiện:
+    # 1. Lấy mốc thời gian hiện tại từ _mono_fn.
+    # 2. Trong khóa _lock, kiểm tra key chưa tồn tại hoặc đã quá khoảng window_sec so với lần trước; nếu đạt thì cập nhật cache và trả về True, ngược lại trả về False.
     def _should_log(self, cache: dict[str, float], key: str, window_sec: float) -> bool:
         """Kiểm tra và cập nhật mốc thời gian debounce để quyết định có ghi nhận sự kiện không.
 
@@ -92,6 +107,9 @@ class DNSPolicyBridge:
                 return True
             return False
 
+    # Các bước thực hiện:
+    # 1. Rút gọn domain về mức eTLD+1 và kiểm tra debounce qua _should_log với query_debounce_sec.
+    # 2. Nếu hợp lệ và qua debounce, gọi enqueue_event ghi nhận sự kiện "domain_query" và trả về True; ngược lại trả về False.
     def record_domain_query(self, domain: str) -> bool:
         """Đưa sự kiện truy vấn tên miền hợp lệ (eTLD+1) vào hàng đợi nếu qua bộ lọc debounce.
 
@@ -110,6 +128,9 @@ class DNSPolicyBridge:
         )
         return True
 
+    # Các bước thực hiện:
+    # 1. Rút gọn domain về mức eTLD+1 và kiểm tra debounce qua _should_log với block_debounce_sec.
+    # 2. Nếu hợp lệ và qua debounce, gọi enqueue_event ghi nhận sự kiện "blocked_domain" và trả về True; ngược lại trả về False.
     def record_blocked_domain(self, domain: str) -> bool:
         """Đưa sự kiện tên miền bị chặn (eTLD+1) vào hàng đợi nếu qua bộ lọc debounce.
 

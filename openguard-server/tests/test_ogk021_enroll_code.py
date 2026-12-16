@@ -126,13 +126,32 @@ def test_create_enrollment_code_validation_idor_csrf_and_rbac(enroll_code_env):
         == 404
     )
 
-    # Switch to child-view -> blocked 403
-    cv_res = client.post(
-        "/auth/child-view",
-        json={"child_id": ids["child_a"]},
-        headers=csrf_headers,
-    )
-    cv_headers = {"X-CSRF-Token": cv_res.json()["csrf_token"]}
+    # child-view session -> blocked 403
+    from datetime import datetime, timedelta, timezone
+    from app.core.csrf import generate_csrf_token
+    from app.core.security import generate_session_token
+    from app.models.child import Child
+    from app.models.misc import Session as SessionModel
+
+    _, session_factory, _ = enroll_code_env
+    tok = generate_session_token()
+    db = session_factory()
+    try:
+        child = db.query(Child).filter(Child.id == ids["child_a"]).one()
+        db.add(
+            SessionModel(
+                parent_id=child.parent_id,
+                child_id=child.id,
+                role="child-view",
+                session_token=tok,
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    client.cookies.set("ogk_session", tok)
+    cv_headers = {"X-CSRF-Token": generate_csrf_token(tok)}
     assert (
         client.post(
             "/enroll/create-code",

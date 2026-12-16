@@ -148,12 +148,23 @@ export default function OverviewPage({
     }
   }
 
-  async function handleChildView(child) {
+  function handleChildView(child) {
+    onEnterChildView(null, child);
+  }
+
+  async function handleDeleteDevice(dev) {
+    const confirmed = window.confirm(t("confirmDeleteDevice", { name: dev.name }));
+    if (!confirmed) return;
+    const cmdKey = `${dev.id}:revoke`;
+    setBusyCmdKey(cmdKey);
     try {
-      const res = await api.enableChildView(child.id);
-      onEnterChildView(res, child);
+      await api.revokeDevice(dev.id);
+      setToast({ kind: "ok", text: t("deviceDeletedMsg", { name: dev.name }) });
+      await load();
     } catch (e2) {
       setToast({ kind: "error", text: e2.message });
+    } finally {
+      setBusyCmdKey((prev) => (prev === cmdKey ? null : prev));
     }
   }
 
@@ -376,6 +387,13 @@ export default function OverviewPage({
                             }
                           >
                             {busyCmdKey === `${dev.id}:add_minutes` ? "…" : t("plus15Min")}
+                          </button>
+                          <button
+                            className="btn btn-danger btn-sm"
+                            disabled={busyCmdKey === `${dev.id}:revoke`}
+                            onClick={() => handleDeleteDevice(dev)}
+                          >
+                            {busyCmdKey === `${dev.id}:revoke` ? "…" : t("deleteDevice")}
                           </button>
                         </div>
                       )}

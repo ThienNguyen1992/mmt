@@ -147,18 +147,22 @@ def test_revoke_device_blocks_sync_and_refresh_with_idor_protection(revoke_env):
     finally:
         db.close()
 
-    # Subsequent refresh and event sync are both rejected (401)
-    assert (
-        client.post(
-            "/enroll/refresh", json={"refresh_token": enrolled["refresh_token"]}
-        ).status_code
-        == 401
+    # Subsequent refresh and event sync are both rejected (401 + X-Device-Revoked: 1)
+    ref_after = client.post(
+        "/enroll/refresh", json={"refresh_token": enrolled["refresh_token"]}
     )
-    assert (
-        client.post(
-            "/events/batch",
-            json={"events": []},
-            headers={"Authorization": f"Bearer {enrolled['access_token']}"},
-        ).status_code
-        == 401
+    assert ref_after.status_code == 401
+    assert ref_after.headers.get("X-Device-Revoked") == "1"
+
+    ev_after = client.post(
+        "/events/batch",
+        json={"events": []},
+        headers={"Authorization": f"Bearer {enrolled['access_token']}"},
     )
+    assert ev_after.status_code == 401
+    assert ev_after.headers.get("X-Device-Revoked") == "1"
+
+    # Revoked device is hidden from /children/overview
+    ov_res = client.get("/children/overview")
+    assert ov_res.status_code == 200
+    assert ov_res.json()["children"][0]["devices"] == []

@@ -188,12 +188,25 @@ def test_idor_parent_isolation_and_3_role_rbac(sec_client) -> None:
         == 404
     )
 
-    # Switch to child-view for ca1 -> own reports/audit ok; other child & writes blocked
-    client.post("/auth/child-view", json={"child_id": ca1.id}, headers={"X-CSRF-Token": csrf_a})
-    assert client.get(f"/reports/{ca1.id}/daily").status_code == 200
-    assert client.get(f"/audit?child_id={ca1.id}").status_code == 200
-    assert client.get(f"/reports/{ca2.id}/daily").status_code == 403
-    assert client.get(f"/audit?child_id={ca2.id}").status_code == 403
+    # Non-parent session cannot write parent endpoints (403)
+    from datetime import datetime, timedelta, timezone
+    from app.core.csrf import generate_csrf_token
+    from app.core.security import generate_session_token
+    from app.models.misc import Session as SessionModel
+
+    cv_tok = generate_session_token()
+    db.add(
+        SessionModel(
+            parent_id=pa.id,
+            child_id=ca1.id,
+            role="child-view",
+            session_token=cv_tok,
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+    )
+    db.commit()
+    client.cookies.set("ogk_session", cv_tok)
+    csrf_a = generate_csrf_token(cv_tok)
     assert client.post(
         f"/policy/{da.id}",
         json={"content": {}},

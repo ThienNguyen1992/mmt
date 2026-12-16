@@ -1,4 +1,4 @@
-"""Router JSON chỉ đọc cho Nhật ký Kiểm toán (/audit), hỗ trợ phụ huynh và child-view."""
+"""Router JSON chỉ đọc cho Nhật ký Kiểm toán (/audit)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,10 @@ from app.services.audit_service import list_audit_logs_for_viewer
 router = APIRouter(prefix="/audit", tags=["audit"])
 
 
+# Web
+# Bước 1: Chặn tài khoản admin (trả 403) vì admin không được xem nhật ký gia đình
+# Bước 2: Gọi list_audit_logs_for_viewer theo viewer, child_id và limit
+# Bước 3: Tuần tự hóa từng AuditLog thành dict và trả về danh sách items.
 @router.get("")
 def get_audit_logs(
     child_id: str | None = Query(default=None),

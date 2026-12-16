@@ -13,6 +13,7 @@ import {
   IconGrid,
   IconInbox,
   IconLogout,
+  IconMenu,
   IconShield,
   IconUsers,
 } from "./icons";
@@ -60,9 +61,29 @@ export default function App() {
   const [tab, setTab] = useState("overview");
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
   const [selectedChild, setSelectedChild] = useState({ id: "", name: "" });
+  const [previewChildView, setPreviewChildView] = useState(false);
   const [alerts, setAlerts] = useState([]);
   const [toast, setToast] = useState(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("ogk_sidebar_collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
   const toastTimerRef = useRef(null);
+
+  function toggleSidebar() {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("ogk_sidebar_collapsed", next ? "1" : "0");
+      } catch {
+        // Bỏ qua nếu localStorage bị giới hạn
+      }
+      return next;
+    });
+  }
 
   const showToast = useCallback((type, message) => {
     if (toastTimerRef.current) {
@@ -162,8 +183,12 @@ export default function App() {
     );
   }
 
-  const isAdmin = user.role === "admin";
-  const isParent = user.role === "parent";
+  const effectiveUser =
+    previewChildView && user.role === "parent"
+      ? { ...user, role: "child-view", child_id: selectedChild.id }
+      : user;
+  const isAdmin = effectiveUser.role === "admin";
+  const isParent = effectiveUser.role === "parent";
   const activeNav = tab === "policy" || tab === "reports" ? "overview" : tab;
   const pageTitleMap = {
     overview: t("pageOverviewTitle"),
@@ -188,7 +213,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      <aside className={`sidebar ${sidebarCollapsed ? "collapsed" : ""}`}>
         <div className="brand-block">
           <span className="brand-mark">
             <IconShield size={20} />
@@ -201,12 +226,22 @@ export default function App() {
               {isAdmin ? t("adminConsole") : t("parentConsole")}
             </span>
           </span>
+          <button
+            type="button"
+            className="sidebar-toggle"
+            onClick={toggleSidebar}
+            title={sidebarCollapsed ? "Mở rộng menu" : "Thu gọn menu"}
+            aria-label={sidebarCollapsed ? "Mở rộng menu" : "Thu gọn menu"}
+            aria-expanded={!sidebarCollapsed}
+          >
+            <IconMenu size={16} />
+          </button>
         </div>
 
         <nav className="side-nav">
           <p className="nav-group-label">{t("console")}</p>
           {isAdmin ? (
-            <button className="nav-item active" type="button">
+            <button className="nav-item active" type="button" title={t("navAdmin")}>
               <IconUsers />
               <span>{t("navAdmin")}</span>
             </button>
@@ -215,6 +250,7 @@ export default function App() {
               <button
                 className={`nav-item ${activeNav === "overview" ? "active" : ""}`}
                 onClick={() => setTab("overview")}
+                title={t("overview")}
               >
                 <IconGrid />
                 <span>{t("overview")}</span>
@@ -223,6 +259,7 @@ export default function App() {
                 <button
                   className={`nav-item ${activeNav === "requests" ? "active" : ""}`}
                   onClick={() => setTab("requests")}
+                  title={t("requests")}
                 >
                   <IconInbox />
                   <span>{t("requests")}</span>
@@ -231,6 +268,7 @@ export default function App() {
               <button
                 className={`nav-item ${activeNav === "audit" ? "active" : ""}`}
                 onClick={() => setTab("audit")}
+                title={t("auditLog")}
               >
                 <IconActivity />
                 <span>{t("auditLog")}</span>
@@ -276,6 +314,18 @@ export default function App() {
             <p className="page-sub">{sub}</p>
           </div>
           <div className="topbar-right">
+            {previewChildView && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setPreviewChildView(false);
+                  setTab("overview");
+                }}
+              >
+                ← Quay lại Phụ huynh
+              </button>
+            )}
             <span
               className={`chip ${isAdmin ? "chip-amber" : isParent ? "chip-accent" : "chip-violet"}`}
             >
@@ -337,14 +387,11 @@ export default function App() {
                 setSelectedChild({ id, name });
                 setTab("reports");
               }}
-              onEnterChildView={async (res, child) => {
-                const me = await api.me();
-                setUser(me);
+              onEnterChildView={(_res, child) => {
                 if (child) {
                   setSelectedChild({ id: child.id, name: child.name });
+                  setPreviewChildView(true);
                   setTab("reports");
-                } else {
-                  setTab("overview");
                 }
               }}
             />
@@ -360,12 +407,15 @@ export default function App() {
             <ReportsPage
               childId={selectedChild.id}
               childName={selectedChild.name}
-              user={user}
-              onBack={() => setTab("overview")}
+              user={effectiveUser}
+              onBack={() => {
+                setPreviewChildView(false);
+                setTab("overview");
+              }}
             />
           )}
           {!isAdmin && tab === "requests" && <RequestsPage />}
-          {!isAdmin && tab === "audit" && <AuditPage childId={user.child_id || ""} />}
+          {!isAdmin && tab === "audit" && <AuditPage childId={effectiveUser.child_id || ""} />}
         </main>
       </div>
       {toast && (

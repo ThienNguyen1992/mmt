@@ -17,6 +17,9 @@ from app.models.event import Event
 DEFAULT_RETENTION_DAYS = 90
 
 
+# Xóa vĩnh viễn các bản ghi đã quá hạn lưu trữ theo retention_days:
+# 1. Tính mốc thời gian cutoff lùi retention_days ngày so với now (hoặc UTC hiện tại).
+# 2. Xóa các bản ghi Event, AuditLog, ChildRequest và DeviceAlert có thời gian tạo nhỏ hơn cutoff, commit và trả về số lượng đã xóa.
 def purge_expired_records(
     db: Session,
     retention_days: int = DEFAULT_RETENTION_DAYS,
@@ -55,6 +58,9 @@ def purge_expired_records(
     }
 
 
+# Vòng lặp nền tự động dọn dữ liệu quá hạn định kỳ:
+# 1. Trong khi stop_event chưa bật, mở phiên SessionLocal, gọi purge_expired_records (rollback nếu lỗi, luôn đóng phiên).
+# 2. Chờ tín hiệu stop_event với thời gian chờ interval_sec trước khi lặp lại chu kỳ tiếp theo.
 async def run_retention_loop(
     stop_event: asyncio.Event,
     retention_days: int = DEFAULT_RETENTION_DAYS,

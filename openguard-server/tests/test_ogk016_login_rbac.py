@@ -9,7 +9,8 @@ from sqlalchemy.pool import StaticPool
 
 import app.models  # noqa: F401
 from app.config import settings
-from app.core.deps import get_current_parent, get_current_viewer
+from app.core.dashboard_auth import get_current_viewer
+from app.core.deps import get_current_parent
 from app.core.security import hash_password
 from app.database import Base, get_db
 from app.main import app
@@ -124,7 +125,13 @@ def test_login_invalid_credentials_returns_401(rbac_env):
 
 
 def test_rbac_two_roles_parent_and_child_view(rbac_env):
-    client, _, ids = rbac_env
+    from datetime import datetime, timedelta, timezone
+    from app.core.csrf import generate_csrf_token
+    from app.core.security import generate_session_token
+    from app.models.child import Child
+    from app.models.misc import Session as SessionModel
+
+    client, session_factory, ids = rbac_env
 
     # Unauthenticated -> 401
     assert client.post("/_test_rbac/parent-write").status_code == 401
@@ -139,40 +146,41 @@ def test_rbac_two_roles_parent_and_child_view(rbac_env):
     assert client.post("/_test_rbac/parent-write").status_code == 200
     assert client.get("/_test_rbac/viewer-read").status_code == 200
 
-    # Parent cannot switch to another parent's child (IDOR -> 404)
+    # /auth/child-view endpoint removed -> 404
     assert (
         client.post(
             "/auth/child-view",
-            json={"child_id": ids["child_b_id"]},
+            json={"child_id": ids["child_a_id"]},
             headers=csrf_headers,
         ).status_code
         == 404
     )
 
-    # Switch to child-view for own child -> 200
-    cv_res = client.post(
-        "/auth/child-view",
-        json={"child_id": ids["child_a_id"]},
-        headers=csrf_headers,
-    )
-    assert cv_res.status_code == 200
-    assert cv_res.json()["role"] == "child-view"
-    assert cv_res.json()["child_id"] == ids["child_a_id"]
-    cv_csrf_headers = {"X-CSRF-Token": cv_res.json()["csrf_token"]}
+    # Create child-view session directly in DB to verify backend RBAC isolation
+    tok = generate_session_token()
+    db = session_factory()
+    try:
+        child = db.query(Child).filter(Child.id == ids["child_a_id"]).one()
+        db.add(
+            SessionModel(
+                parent_id=child.parent_id,
+                child_id=child.id,
+                role="child-view",
+                session_token=tok,
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    client.cookies.set("ogk_session", tok)
+    _ = generate_csrf_token(tok)
 
     # child-view blocked on parent write routes (403), allowed on viewer read (200)
     assert client.post("/_test_rbac/parent-write").status_code == 403
-    assert (
-        client.post(
-            "/auth/child-view",
-            json={"child_id": ids["child_a_id"]},
-            headers=cv_csrf_headers,
-        ).status_code
-        == 403
-    )
     viewer_res = client.get("/_test_rbac/viewer-read")
     assert viewer_res.status_code == 200
-    assert viewer_res.json() == {"ok": True, "role": "child-view", "child_id": ids["child_a_id"]}
+    assert viewer_res.json()["role"] == "child-view"
 
 
 def test_expired_session_rejected_401(rbac_env):

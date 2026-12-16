@@ -47,19 +47,12 @@ def rate_client():
     test_engine.dispose()
 
 
-def test_register_rate_limit_returns_429_after_5_requests(rate_client):
-    for i in range(5):
-        res = rate_client.post(
-            "/auth/register",
-            json={"email": f"u{i}@example.com", "password": "StrongPass123!"},
-        )
-        assert res.status_code == 201
-
-    res6 = rate_client.post(
+def test_public_register_is_removed(rate_client):
+    res = rate_client.post(
         "/auth/register",
-        json={"email": "u5@example.com", "password": "StrongPass123!"},
+        json={"email": "u0@example.com", "password": "StrongPass123!"},
     )
-    assert res6.status_code == 429
+    assert res.status_code == 404
 
 
 def test_login_rate_limit_returns_429_after_10_requests(rate_client):

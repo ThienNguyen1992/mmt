@@ -300,6 +300,10 @@ class OpenGuardTrayApp:
                 json={"minutes": int(minutes)},
                 timeout=3.0,
             )
+            if res.status_code == 429:
+                err_msg = (res.json() or {}).get("error") or "Hôm nay em đã hết lượt xin thêm giờ."
+                show_toast("OpenGuard Kids", err_msg, self.icon)
+                return False
             return res.status_code == 200
         except Exception as exc:
             logger.warning("Gửi yêu cầu thêm giờ lỗi: %s", exc)

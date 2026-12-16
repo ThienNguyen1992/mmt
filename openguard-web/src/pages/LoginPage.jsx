@@ -5,23 +5,16 @@ import { IconShield } from "../icons";
 
 export default function LoginPage({ onSuccess }) {
   const { t } = useI18n();
-  const [mode, setMode] = useState("login");
   const [email, setEmail] = useState("phuhuynh.demo@example.com");
   const [password, setPassword] = useState("DemoPassword123!");
   const [error, setError] = useState("");
-  const [info, setInfo] = useState("");
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
-    setInfo("");
     setLoading(true);
     try {
-      if (mode === "register") {
-        await api.register(email, password);
-        setInfo(t("regSuccess"));
-      }
       const user = await api.login(email, password);
       onSuccess(user);
     } catch (err) {
@@ -53,15 +46,10 @@ export default function LoginPage({ onSuccess }) {
           </div>
         </div>
 
-        <h1 className="auth-title">
-          {mode === "login" ? t("parentSignIn") : t("createParentAccount")}
-        </h1>
-        <p className="auth-sub">
-          {mode === "login" ? t("loginSub") : t("registerSub")}
-        </p>
+        <h1 className="auth-title">{t("parentSignIn")}</h1>
+        <p className="auth-sub">{t("loginSub")}</p>
 
         {error && <div className="alert alert-error">{error}</div>}
-        {info && <div className="alert alert-ok">{info}</div>}
 
         <form onSubmit={handleSubmit} className="auth-form">
           <label>
@@ -76,9 +64,6 @@ export default function LoginPage({ onSuccess }) {
           </label>
           <label>
             {t("password")}
-            {mode === "register" && (
-              <span className="muted-xs">{t("passwordHint")}</span>
-            )}
             <input
               className="input"
               type="password"
@@ -89,30 +74,7 @@ export default function LoginPage({ onSuccess }) {
           </label>
           <div className="auth-actions">
             <button className="btn btn-block" type="submit" disabled={loading}>
-              {loading
-                ? t("processing")
-                : mode === "login"
-                  ? t("signIn")
-                  : t("createAccount")}
-            </button>
-            <button
-              type="button"
-              className="auth-switch"
-              onClick={() => {
-                const next = mode === "login" ? "register" : "login";
-                setMode(next);
-                if (next === "register") {
-                  setEmail("");
-                  setPassword("");
-                } else {
-                  setEmail("phuhuynh.demo@example.com");
-                  setPassword("DemoPassword123!");
-                }
-                setError("");
-                setInfo("");
-              }}
-            >
-              {mode === "login" ? t("noAccountSignup") : t("backToSignIn")}
+              {loading ? t("processing") : t("signIn")}
             </button>
           </div>
         </form>

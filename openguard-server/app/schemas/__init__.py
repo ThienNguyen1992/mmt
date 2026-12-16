@@ -1,5 +1,4 @@
 from app.schemas.auth import (
-    ChildViewLoginRequest,
     LoginRequest,
     RegisterRequest,
     RegisterResponse,
@@ -27,7 +26,6 @@ __all__ = [
     "RegisterRequest",
     "RegisterResponse",
     "LoginRequest",
-    "ChildViewLoginRequest",
     "CreateEnrollmentCodeRequest",
     "CreateEnrollmentCodeResponse",
     "EnrollDeviceRequest",

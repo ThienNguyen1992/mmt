@@ -34,6 +34,9 @@ TRAY_TELEMETRY_MAX_AGE_SEC = 30
 class ScreenTimeCounter:
     """Theo dõi thời lượng sử dụng máy hằng ngày so với quota ngày thường/cuối tuần và lịch tuần."""
 
+    # Các bước:
+    # 1. Lưu `runtime`, thời gian ân hạn, callback và khởi tạo Event/Thread/RLock.
+    # 2. Khởi tạo `ClockGuard`, `IdleDetector`, `SessionLockMonitor`, các bộ đếm ngày/nhóm và nạp dữ liệu hôm nay.
     def __init__(
         self,
         runtime: Any,
@@ -67,6 +70,9 @@ class ScreenTimeCounter:
         self._exhausted_groups_notified: set[str] = set()
         self._load_today_usage()
 
+    # Các bước:
+    # 1. Đọc cấu hình và trích xuất `drift_sec` từ `info`.
+    # 2. Đẩy thông báo `clock_tamper` và xếp hàng sự kiện `clock_tamper_detected`.
     def _on_clock_tamper(self, info: dict[str, Any]) -> None:
         """Xử lý sự kiện phát hiện gian lận đồng hồ: đẩy cảnh báo NT4 và xếp hàng sự kiện.
 
@@ -86,6 +92,9 @@ class ScreenTimeCounter:
             child_id=cfg.get("child_id") or None,
         )
 
+    # Các bước:
+    # 1. Kiểm tra dấu thời gian `_user_telemetry_at`; nếu cũ hơn `TRAY_TELEMETRY_MAX_AGE_SEC` thì trả về `(None, None, None)`.
+    # 2. Trả về bộ ba `(_user_session_locked, _user_idle_sec, _user_fg_process)` từ `self.runtime`.
     def _tray_telemetry(self) -> tuple[bool | None, float | None, str | None]:
         """Trả về (session_locked, idle_sec, fg_process) từ Tray nếu còn mới, ngược lại toàn None.
 
@@ -100,6 +109,8 @@ class ScreenTimeCounter:
             getattr(self.runtime, "_user_fg_process", None),
         )
 
+    # Các bước:
+    # 1. Gọi `self.clock_guard.get_safe_now()` để lấy `datetime` đã hiệu chỉnh chống gian lận đồng hồ.
     def _safe_now(self) -> datetime:
         """Lấy thời gian hiện tại đã qua hiệu chỉnh chống gian lận từ ClockGuard.
 
@@ -107,6 +118,8 @@ class ScreenTimeCounter:
         """
         return self.clock_guard.get_safe_now()
 
+    # Các bước:
+    # 1. Định dạng `self._safe_now()` thành chuỗi `YYYY-MM-DD`.
     def _safe_today_str(self) -> str:
         """Trả về chuỗi ngày hiện tại dạng `YYYY-MM-DD` theo đồng hồ an toàn.
 
@@ -114,6 +127,9 @@ class ScreenTimeCounter:
         """
         return self._safe_now().strftime("%Y-%m-%d")
 
+    # Các bước:
+    # 1. Lấy policy hiệu lực từ `self.runtime.get_effective_policy()`.
+    # 2. Nếu có khóa `"policy"` dạng dict thì trả về dict con đó, ngược lại trả về dict gốc.
     def _get_effective_content(self) -> dict[str, Any]:
         """Lấy nội dung policy hiệu lực (đã tính FailMode) từ `runtime`.
 
@@ -124,6 +140,9 @@ class ScreenTimeCounter:
             return raw["policy"]
         return raw
 
+    # Các bước:
+    # 1. Xác định ngày cuối tuần hay ngày thường từ `now.weekday()` để lấy `quota_weekend_min` hoặc `quota_weekday_min`.
+    # 2. Cộng thêm `_extra_minutes_today` từ `runtime` và quy đổi tổng phút sang giây (>= 0).
     def _get_quota_limit_sec(self, content: dict[str, Any], now: datetime) -> int:
         """Tính tổng giới hạn thời lượng trong ngày (giây), gồm cả phút thưởng thêm hôm nay.
 
@@ -139,6 +158,9 @@ class ScreenTimeCounter:
         extra_min = max(0, int(getattr(self.runtime, "_extra_minutes_today", 0) or 0))
         return max(0, (base_min + extra_min) * 60)
 
+    # Các bước:
+    # 1. Giữ khóa `_lock`, lấy thời gian an toàn và nội dung policy hiệu lực.
+    # 2. Tính tổng hạn mức giây trong ngày trừ đi `_quota_used_sec` (chặn dưới 0).
     def get_quota_remaining_sec(self) -> int:
         """Trả về số giây sử dụng máy còn lại trong ngày hôm nay.
 
@@ -150,6 +172,9 @@ class ScreenTimeCounter:
             limit = self._get_quota_limit_sec(content, now)
             return max(0, limit - self._quota_used_sec)
 
+    # Các bước:
+    # 1. Giữ khóa `_lock`, lấy bảng `group_quotas_min` từ `app_rules`; trả về None nếu `group` không có giới hạn.
+    # 2. Quy đổi giới hạn nhóm sang giây và trừ đi thời lượng đã dùng của nhóm đó.
     def get_group_remaining_sec(self, group: str) -> int | None:
         """Trả về số giây còn lại của một nhóm ứng dụng, hoặc None nếu nhóm không giới hạn.
 
@@ -165,6 +190,8 @@ class ScreenTimeCounter:
             used_sec = self._quota_used_sec_by_group.get(group, 0)
             return max(0, limit_sec - used_sec)
 
+    # Các bước:
+    # 1. Gọi `get_group_remaining_sec(group)` và kiểm tra xem giá trị khác None và `<= 0` hay không.
     def is_group_exhausted(self, group: str) -> bool:
         """Kiểm tra nhóm ứng dụng `group` đã dùng hết ngân sách thời gian trong ngày chưa.
 
@@ -174,6 +201,9 @@ class ScreenTimeCounter:
         rem = self.get_group_remaining_sec(group)
         return rem is not None and rem <= 0
 
+    # Các bước:
+    # 1. Giữ khóa `_lock` và đọc `group_quotas_min` từ policy hiệu lực.
+    # 2. Duyệt từng nhóm, thu thập các nhóm có `_quota_used_sec_by_group[grp] >= limit_sec`.
     def get_exhausted_groups(self) -> set[str]:
         """Trả về tập tên các nhóm ứng dụng đã sử dụng hết ngân sách hôm nay.
 
@@ -189,6 +219,9 @@ class ScreenTimeCounter:
                     exhausted.add(str(grp))
             return exhausted
 
+    # Các bước:
+    # 1. Đọc `usage_date` từ SQLite; nếu trùng `_current_date` thì nạp `quota_used_sec` và JSON `quota_used_sec_by_group`.
+    # 2. Nếu khác ngày thì đặt bộ đếm về 0 và lưu lại vào SQLite.
     def _load_today_usage(self) -> None:
         """Nạp thời lượng đã dùng trong ngày hôm nay từ bảng `agent_state` của SQLite."""
         saved_date = get_state("usage_date", "")
@@ -208,12 +241,17 @@ class ScreenTimeCounter:
             self._quota_used_sec_by_group = {}
             self._save_today_usage()
 
+    # Các bước:
+    # 1. Lưu `usage_date`, `quota_used_sec` và chuỗi JSON `quota_used_sec_by_group` qua `set_state`.
     def _save_today_usage(self) -> None:
         """Lưu bền vững ngày hiện tại, tổng giây đã dùng và giây theo từng nhóm vào SQLite."""
         set_state("usage_date", self._current_date)
         set_state("quota_used_sec", str(self._quota_used_sec))
         set_state("quota_used_sec_by_group", json.dumps(self._quota_used_sec_by_group))
 
+    # Các bước:
+    # 1. Giữ khóa `_lock`, cập nhật `_current_date` và đưa toàn bộ bộ đếm, cảnh báo, cờ khóa/ân hạn về trạng thái ban đầu.
+    # 2. Gọi `_save_today_usage()` để ghi xuống SQLite.
     def reset_counters(self) -> None:
         """Đặt lại toàn bộ bộ đếm sử dụng, cảnh báo và trạng thái ân hạn về 0."""
         with self._lock:
@@ -228,6 +266,9 @@ class ScreenTimeCounter:
             self._exhausted_groups_notified.clear()
             self._save_today_usage()
 
+    # Các bước:
+    # 1. Giữ khóa `_lock`, xóa trạng thái ân hạn, `_locked_emitted_reason` và `_schedule_locked`.
+    # 2. Nếu `extra_minutes > 0`, đặt mốc `_schedule_override_until` cho phép vượt lịch tạm thời.
     def grant_unlock_window(self, extra_minutes: int = 0) -> None:
         """Xóa trạng thái khóa/ân hạn và tạm cho phép vượt khung giờ khi phụ huynh mở khóa.
 
@@ -246,6 +287,9 @@ class ScreenTimeCounter:
                     minutes=int(extra_minutes)
                 )
 
+    # Các bước:
+    # 1. Nếu `today_str` trùng `_current_date` thì thoát ngay; ngược lại đặt lại toàn bộ bộ đếm và `_extra_minutes_today`.
+    # 2. Nếu máy đang bị khóa do `quota_exceeded` thì mở khóa và lưu trạng thái ngày mới xuống SQLite.
     def _rollover_if_new_day(self, today_str: str) -> None:
         """Reset bộ đếm và mở khóa nếu vừa sang ngày mới (khi lý do khóa là hết quota ngày cũ).
 
@@ -270,6 +314,9 @@ class ScreenTimeCounter:
             self.runtime.unlock_device()
         self._save_today_usage()
 
+    # Các bước:
+    # 1. Nếu `_locked_emitted_reason` đã trùng `reason` thì bỏ qua để tránh gửi trùng.
+    # 2. Gọi `self.runtime.lock_device(reason)`, cập nhật `_locked_emitted_reason` và xếp hàng sự kiện `locked`.
     def _emit_lock(self, reason: str, policy_id: str | None = None) -> None:
         """Kích hoạt khóa thiết bị trên `runtime` và xếp hàng sự kiện `locked` (chống gửi lặp).
 
@@ -289,6 +336,9 @@ class ScreenTimeCounter:
             child_id=cfg.get("child_id") or None,
         )
 
+    # Các bước:
+    # 1. Duyệt các mốc `WARNING_MARKS_MIN` (10, 5, 1 phút) để gửi thông báo và sự kiện cảnh báo khi chưa gửi.
+    # 2. Nếu `remaining_sec > 0` thì thoát trạng thái ân hạn; ngược lại kích hoạt ân hạn (`grace_period`) hoặc khóa ngay nếu hết ân hạn.
     def _check_warnings_and_lock(
         self,
         remaining_sec: int,
@@ -358,6 +408,10 @@ class ScreenTimeCounter:
         if self._grace_elapsed_sec >= self.grace_period_sec:
             self._emit_lock("quota_exceeded", policy_id=policy_id)
 
+    # Các bước:
+    # 1. Giữ khóa `_lock`, lấy `weekly_schedule` từ policy hiệu lực và kiểm tra xem có đang được override tạm thời không.
+    # 2. Nếu ngoài khung giờ cho phép và không override thì bật `_schedule_locked`, phát lệnh khóa và trả về True.
+    # 3. Nếu đã vào khung giờ hợp lệ mà trước đó bị khóa do lịch tuần thì mở khóa thiết bị và trả về False.
     def check_schedule(self, now: datetime | None = None) -> bool:
         """Khóa máy nếu đang ngoài khung giờ cho phép, mở lại khi vào khung; trả True nếu đang khóa.
 
@@ -387,6 +441,10 @@ class ScreenTimeCounter:
                     self._locked_emitted_reason = None
             return False
 
+    # Các bước:
+    # 1. Giữ khóa `_lock`, kiểm tra `clock_guard`, xử lý chuyển ngày mới và kiểm tra lịch tuần/trạng thái khóa.
+    # 2. Đọc telemetry từ Tray để kiểm tra khóa phiên và trạng thái idle; nếu đang dùng máy thì cộng `elapsed_sec` vào tổng và nhóm foreground.
+    # 3. Lưu số liệu xuống SQLite và gọi `_check_warnings_and_lock` để cảnh báo hoặc khóa máy khi hết giờ.
     def _tick(self, elapsed_sec: int = TICK_INTERVAL_SEC, now: datetime | None = None) -> None:
         """Thực hiện một nhịp kiểm tra lịch tuần, trạng thái khóa/idle và cộng dồn thời lượng.
 
@@ -438,6 +496,9 @@ class ScreenTimeCounter:
                 remaining_sec, limit_sec, elapsed_sec=elapsed_sec, policy_id=policy_id
             )
 
+    # Các bước:
+    # 1. Lấy hạn mức của `group` từ `group_quotas_min`; bỏ qua nếu nhóm không có giới hạn.
+    # 2. Nếu thời lượng đã dùng >= hạn mức và chưa thông báo thì đẩy thông báo `group_quota_exhausted` và xếp hàng sự kiện.
     def _check_group_quota(
         self, content: dict[str, Any], group: str, policy_id: str | None = None
     ) -> None:
@@ -470,6 +531,9 @@ class ScreenTimeCounter:
                 child_id=cfg.get("child_id") or None,
             )
 
+    # Các bước:
+    # 1. Nếu luồng đã đang chạy thì bỏ qua; ngược lại bật `session_lock_monitor`.
+    # 2. Xóa cờ dừng và khởi chạy luồng daemon `_run_loop`.
     def start(self) -> None:
         """Khởi động bộ giám sát khóa phiên Windows và luồng đếm thời gian màn hình."""
         if self._thread is not None and self._thread.is_alive():
@@ -479,6 +543,8 @@ class ScreenTimeCounter:
         self._thread = threading.Thread(target=self._run_loop, name="screen-time", daemon=True)
         self._thread.start()
 
+    # Các bước:
+    # 1. Bật `_stop_event`, dừng `session_lock_monitor` và chờ luồng nền kết thúc tối đa 2 giây.
     def stop(self) -> None:
         """Dừng luồng đếm thời gian màn hình và giải phóng bộ giám sát khóa phiên."""
         self._stop_event.set()
@@ -486,6 +552,9 @@ class ScreenTimeCounter:
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
 
+    # Các bước:
+    # 1. Chờ mỗi `SCHEDULE_CHECK_INTERVAL_SEC` (1s) cho tới khi `_stop_event` được bật.
+    # 2. Nếu đã đến mốc `next_tick` thì gọi `_tick(TICK_INTERVAL_SEC)` (không cộng bù khi máy ngủ), ngược lại chỉ gọi `check_schedule()`.
     def _run_loop(self) -> None:
         """Vòng lặp nền: kiểm tra lịch tuần mỗi giây, cộng giờ sử dụng mỗi `TICK_INTERVAL_SEC`."""
         next_tick = time.monotonic() + TICK_INTERVAL_SEC

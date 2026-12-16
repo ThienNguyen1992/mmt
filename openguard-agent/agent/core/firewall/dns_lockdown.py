@@ -19,6 +19,9 @@ CHROME_POLICY_REG_PATH = r"SOFTWARE\Policies\Google\Chrome"
 EDGE_POLICY_REG_PATH = r"SOFTWARE\Policies\Microsoft\Edge"
 
 
+# Các bước:
+# 1. Tạo danh sách rule Firewall cho phép DoH tới `trusted_doh_ip` (TCP/443) và chặn toàn bộ UDP/TCP cổng 53 chiều đi.
+# 2. Nếu có `trusted_server_ip`, chèn thêm rule cho phép TCP/`HTTPS_API_PORT` tới Server ở đầu danh sách.
 def build_dns_lockdown_specs(
     trusted_doh_ip: str = DOH_UPSTREAM_HOST,
     trusted_server_ip: str | None = None,
@@ -75,6 +78,9 @@ def build_dns_lockdown_specs(
     return specs
 
 
+# Các bước:
+# 1. Xác định module Registry (`winreg` trên Windows nếu `reg_module` chưa truyền vào).
+# 2. Mở/tạo khóa HKLM cho Chrome và Edge, ghi `DnsOverHttpsMode="off"` khi `disable_doh=True` hoặc xóa giá trị khi `False`.
 def configure_browser_doh_policies(
     disable_doh: bool = True,
     reg_module: Any = None,
@@ -119,6 +125,9 @@ def configure_browser_doh_policies(
 class DNSLockdown:
     """Áp dụng khóa cổng DNS 53 trên Firewall và chuyển upstream DNS Proxy sang DoH RFC 8484."""
 
+    # Các bước:
+    # 1. Gán `FirewallRuleManager`, `resolver` và khởi tạo `DoHUpstreamClient` trỏ tới `trusted_doh_ip`.
+    # 2. Lưu cấu hình `trusted_doh_ip`, `trusted_server_ip`, `apply_browser_policies` và các cờ trạng thái ban đầu.
     def __init__(
         self,
         manager: FirewallRuleManager | None = None,
@@ -144,6 +153,9 @@ class DNSLockdown:
         self._active = False
         self._attached_doh = False
 
+    # Các bước:
+    # 1. Dựng danh sách rule khóa DNS 53 và áp dụng qua `self._mgr.apply(specs)`.
+    # 2. Nếu thành công, gắn `self.doh_client` vào `self.resolver` (nếu chưa có) và tắt DoH trình duyệt qua Registry nếu được bật.
     def enable(self) -> bool:
         """Áp dụng các rule khóa DNS 53, gắn DoH client cho resolver và tắt DoH trình duyệt.
 
@@ -164,6 +176,9 @@ class DNSLockdown:
                 configure_browser_doh_policies(disable_doh=True)
         return ok
 
+    # Các bước:
+    # 1. Duyệt các rule khóa DNS 53 đã tạo và xóa từng rule khỏi Firewall.
+    # 2. Gỡ `doh_client` khỏi `self.resolver` (nếu đã gắn trước đó), khôi phục Registry trình duyệt và tắt cờ `_active`.
     def disable(self) -> None:
         """Gỡ các rule khóa DNS 53, xóa cấu hình DoH trình duyệt và tách DoH client khỏi resolver.
 

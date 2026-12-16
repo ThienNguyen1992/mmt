@@ -12,6 +12,9 @@ from app.models.app_name import AppDisplayName
 from app.models.event import Event, EventType
 
 
+# Nạp ánh xạ tên tiến trình sang tên hiển thị ứng dụng cho một trẻ:
+# 1. Truy vấn AppDisplayName theo child_id, sắp xếp updated_at tăng dần để bản cập nhật sau cùng ghi đè.
+# 2. Trả về dict {process_name: display_name}.
 def load_app_names(db: Session, child_id: str) -> dict[str, str]:
     """Nạp danh bạ tên ứng dụng do các thiết bị của trẻ báo lên (bản mới nhất thắng).
 
@@ -27,6 +30,8 @@ def load_app_names(db: Session, child_id: str) -> dict[str, str]:
     return {row.process_name: row.display_name for row in rows}
 
 
+# Lấy ngày hiện tại theo múi giờ UTC:
+# 1. Trả về phần date của datetime.now(timezone.utc).
 def _utc_today() -> date:
     """Trả về ngày hiện tại theo múi giờ UTC.
 
@@ -36,6 +41,8 @@ def _utc_today() -> date:
     return datetime.now(timezone.utc).date()
 
 
+# Chuẩn hóa datetime về múi giờ UTC nếu chưa có tzinfo:
+# 1. Giữ nguyên nếu dt đã có tzinfo, ngược lại gắn timezone.utc.
 def _as_utc(dt: datetime) -> datetime:
     """Chuẩn hóa đối tượng datetime về múi giờ UTC nếu chưa có tzinfo.
 
@@ -47,6 +54,8 @@ def _as_utc(dt: datetime) -> datetime:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
+# Tạo đối tượng timezone cố định từ số phút lệch UTC:
+# 1. Giới hạn tz_offset_min trong khoảng [-720, 840] và trả về timezone tương ứng.
 def _tz(tz_offset_min: int) -> timezone:
     """Múi giờ cố định theo số phút lệch UTC (vd 420 = UTC+7).
 
@@ -56,6 +65,8 @@ def _tz(tz_offset_min: int) -> timezone:
     return timezone(timedelta(minutes=max(-720, min(840, int(tz_offset_min)))))
 
 
+# Lấy ngày hiện tại theo múi giờ người xem:
+# 1. Quy đổi thời điểm hiện tại sang _tz(tz_offset_min) và trả về phần date.
 def _local_today(tz_offset_min: int = 0) -> date:
     """Ngày hôm nay theo múi giờ của người xem.
 
@@ -65,6 +76,9 @@ def _local_today(tz_offset_min: int = 0) -> date:
     return datetime.now(_tz(tz_offset_min)).date()
 
 
+# Truy vấn danh sách Event của trẻ trong khoảng ngày [start_date, end_date] theo múi giờ địa phương:
+# 1. Tạo mốc đầu start_date và cuối end_date (cộng 1 ngày) theo _tz(tz_offset_min) rồi đổi sang UTC.
+# 2. Lọc Event theo child_id, tập event_type và khoảng thời gian [start_utc, end_utc) rồi trả về toàn bộ.
 def _fetch_child_events(
     db: Session,
     child_id: str,
@@ -97,6 +111,9 @@ def _fetch_child_events(
     )
 
 
+# Tính tổng thời lượng sử dụng từng ứng dụng của trẻ trong một ngày:
+# 1. Nạp tên hiển thị ứng dụng, xác định ngày cần xem và lấy các Event app_stop trong ngày.
+# 2. Cộng dồn duration_sec theo từng subject vào Counter và trả về danh sách sắp giảm dần kèm display_name và số phút.
 def get_daily_app_usage(
     db: Session, child_id: str, target_date: date | None = None, tz_offset_min: int = 0
 ) -> list[dict]:
@@ -125,6 +142,9 @@ def get_daily_app_usage(
     ]
 
 
+# Tổng hợp số liệu tóm tắt trong ngày của trẻ:
+# 1. Xác định ngày cần xem, truy vấn các Event app_stop và các Event bị chặn (blocked_app, blocked_domain).
+# 2. Tính tổng số phút sử dụng, đếm số lượt bị chặn và trả về dict tóm tắt.
 def get_daily_summary(
     db: Session, child_id: str, target_date: date | None = None, tz_offset_min: int = 0
 ) -> dict:
@@ -153,6 +173,10 @@ def get_daily_summary(
     }
 
 
+# Phân bố thời lượng sử dụng thiết bị theo 24 giờ địa phương trong ngày:
+# 1. Xác định ranh giới ngày [day_start, day_end) theo múi giờ và lấy các Event app_stop trong ngày.
+# 2. Với mỗi phiên app, tính khoảng [start, end] giao với ngày hiện tại rồi chia nhỏ qua từng ranh giới giờ để cộng giây vào 24 bucket.
+# 3. Trả về danh sách 24 khung giờ gồm hour, duration_sec và minutes.
 def get_daily_hourly_usage(
     db: Session, child_id: str, target_date: date | None = None, tz_offset_min: int = 0
 ) -> list[dict]:
@@ -188,6 +212,9 @@ def get_daily_hourly_usage(
     ]
 
 
+# Tổng hợp xu hướng sử dụng thiết bị theo từng ngày trong num_days gần nhất:
+# 1. Xác định khoảng [first_day, last_day] theo múi giờ và truy vấn Event app_stop trong khoảng này.
+# 2. Gom tổng duration_sec theo ngày địa phương của từng event, điền đủ mọi ngày trong khoảng (kể cả 0) và trả về danh sách trend.
 def get_weekly_trend(
     db: Session,
     child_id: str,
@@ -224,6 +251,9 @@ def get_weekly_trend(
     return trend
 
 
+# Lấy top ứng dụng được sử dụng nhiều nhất trong num_days gần đây:
+# 1. Nạp tên hiển thị ứng dụng, xác định khoảng ngày UTC và lấy các Event app_stop.
+# 2. Cộng dồn duration_sec theo subject, lấy top limit qua Counter.most_common và trả về kèm display_name và minutes.
 def get_top_apps(
     db: Session,
     child_id: str,
@@ -257,6 +287,9 @@ def get_top_apps(
     ]
 
 
+# Lấy top tên miền được truy cập nhiều nhất trong num_days gần đây:
+# 1. Xác định khoảng ngày UTC và truy vấn các Event domain_query trong khoảng đó.
+# 2. Đếm số lượt theo subject bằng Counter và trả về top limit tên miền.
 def get_top_domains(
     db: Session,
     child_id: str,
@@ -278,6 +311,9 @@ def get_top_domains(
     return [{"domain": dom, "count": cnt} for dom, cnt in counts.most_common(limit)]
 
 
+# Hàm dùng chung tổng hợp các đối tượng (domain hoặc app) bị chặn nhiều nhất:
+# 1. Nạp tên hiển thị ứng dụng, xác định khoảng ngày UTC và truy vấn Event theo event_type.
+# 2. Đếm số lượt theo subject bằng Counter; nếu là blocked_app thì gắn thêm display_name rồi trả về top limit.
 def _get_blocked_summary(
     db: Session,
     child_id: str,
@@ -310,6 +346,8 @@ def _get_blocked_summary(
     return [{"subject": subj, "count": cnt} for subj, cnt in counts.most_common(limit)]
 
 
+# Lấy thống kê các tên miền bị chặn nhiều nhất của trẻ:
+# 1. Gọi _get_blocked_summary với EventType.blocked_domain theo các tham số truyền vào.
 def get_blocked_domains_summary(
     db: Session,
     child_id: str,
@@ -327,6 +365,8 @@ def get_blocked_domains_summary(
     return _get_blocked_summary(db, child_id, EventType.blocked_domain, num_days, limit, end_date)
 
 
+# Lấy thống kê các ứng dụng bị chặn nhiều nhất của trẻ:
+# 1. Gọi _get_blocked_summary với EventType.blocked_app theo các tham số truyền vào.
 def get_blocked_apps_summary(
     db: Session,
     child_id: str,
@@ -344,6 +384,10 @@ def get_blocked_apps_summary(
     return _get_blocked_summary(db, child_id, EventType.blocked_app, num_days, limit, end_date)
 
 
+# Tổng hợp ma trận hoạt động theo từng khung giờ (mặc định 15 phút) trong num_days gần nhất:
+# 1. Nạp tên hiển thị, tính số ô mỗi ngày (slots_per_day), danh sách ngày theo múi giờ và truy vấn các Event liên quan.
+# 2. Khởi tạo các lưới sec_grid, used_grid, blocked_grid, apps_grid; đánh dấu sự kiện điểm hoặc chia khoảng thời lượng app_stop vào từng ô tương ứng.
+# 3. Chuẩn hóa dữ liệu từng ngày (giới hạn giây mỗi ô, đổi sang phút, lấy tối đa 4 tên app) và trả về dict kết quả.
 def get_activity_slots(
     db: Session,
     child_id: str,
@@ -395,6 +439,8 @@ def get_activity_slots(
     blocked_grid: list[list[int]] = [[0] * slots_per_day for _ in days_list]
     apps_grid: list[list[set[str]]] = [[set() for _ in range(slots_per_day)] for _ in days_list]
 
+    # Đánh dấu một sự kiện tức thời (chặn hoặc mở app/truy vấn) vào đúng ô ngày và khung giờ trên lưới:
+    # 1. Tìm chỉ số ngày và ô giờ tương ứng; tăng bộ đếm blocked_grid nếu bị chặn, hoặc bật cờ used_grid và thêm tên app nếu không.
     def _mark_point(dt_local: datetime, subject: str | None, is_block: bool) -> None:
         d_idx = day_index_map.get(dt_local.date())
         if d_idx is None:

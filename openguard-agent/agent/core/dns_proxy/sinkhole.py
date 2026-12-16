@@ -14,6 +14,9 @@ from agent.core.notifier import push_notification
 NOTIFY_DEBOUNCE_SEC = 15.0
 
 
+# Các bước thực hiện:
+# 1. Kiểm tra nếu reason là "device_locked" hoặc "custom_blocked" thì trả về thông báo tương ứng.
+# 2. Ánh xạ category sang nhãn hiển thị từ cat_labels (hoặc dùng chính category / "Restricted") và trả về chuỗi mô tả.
 def _humanize_block_reason(category: Optional[str], reason: str) -> str:
     """Chuyển đổi mã nhóm và mã lý do chặn thành câu giải thích tiếng Việt dễ hiểu.
 
@@ -38,6 +41,9 @@ def _humanize_block_reason(category: Optional[str], reason: str) -> str:
 class DomainSinkhole:
     """Tạo gói tin phản hồi DNS NXDOMAIN theo RFC 1035 và gửi thông báo NT4 có debounce."""
 
+    # Các bước thực hiện:
+    # 1. Lưu ngưỡng debounce_sec và hàm đồng hồ _mono_fn.
+    # 2. Khởi tạo từ điển _last_notified và khóa threading.Lock.
     def __init__(
         self,
         debounce_sec: float = NOTIFY_DEBOUNCE_SEC,
@@ -53,6 +59,10 @@ class DomainSinkhole:
         self._last_notified: dict[str, float] = {}
         self._lock = threading.Lock()
 
+    # Các bước thực hiện:
+    # 1. Rút gọn query.qname về eTLD+1 và kiểm tra trong _lock xem đã quá ngưỡng debounce_sec chưa; nếu đạt thì cập nhật mốc thời gian và bật should_notify.
+    # 2. Nếu should_notify=True, chọn custom_reason (nếu có) hoặc gọi _humanize_block_reason rồi đẩy thông báo "domain_blocked" qua push_notification.
+    # 3. Tạo và trả về gói phản hồi DNS NXDOMAIN bằng build_nxdomain_response(query).
     def build_response_and_notify(
         self,
         query: DNSMessage,
