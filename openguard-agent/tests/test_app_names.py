@@ -1,9 +1,9 @@
-"""Unit test cho module ánh xạ tên ứng dụng ``shared.app_names``."""
+"""Unit test cho module ánh xạ tên ứng dụng ``agent.shared_utils.app_names``."""
 
 import sys
 
-from shared import app_names
-from shared.app_names import APP_DISPLAY_NAMES, resolve_app_display_name
+from agent.shared_utils import app_names
+from agent.shared_utils.app_names import APP_DISPLAY_NAMES, resolve_app_display_name
 
 
 def test_known_mapping_examples() -> None:

@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.core.csrf import csrf_protect
 from app.core.deps import get_current_admin
+from app.core.helpers import as_utc, get_client_ip
 from app.core.security import hash_password
 from app.database import get_db
 from app.models.child import Child, has_duplicate_child_name
@@ -40,19 +41,6 @@ class AdminCreateChildRequest(BaseModel):
     age_group: str = Field(default="6-11")
 
 
-# Bước 1: Lấy địa chỉ IP từ request.client.host nếu có
-# Bước 2: Trả về "unknown" nếu không có thông tin client.
-def _client_ip(request: Request) -> str:
-    """Địa chỉ IP của người gọi để ghi nhật ký kiểm toán.
-
-    Ví dụ Output: "127.0.0.1"
-    """
-    return request.client.host if request.client else "unknown"
-
-
-# Bước 1: Trả về False nếu locked_until là None
-# Bước 2: Gắn tzinfo=UTC nếu locked_until chưa có múi giờ
-# Bước 3: So sánh locked_until với utc_now().
 def _is_locked(parent: Parent) -> bool:
     """Tài khoản phụ huynh có đang bị khóa tạm do nhập sai mật khẩu không.
 
@@ -60,12 +48,7 @@ def _is_locked(parent: Parent) -> bool:
     """
     if parent.locked_until is None:
         return False
-    until = parent.locked_until
-    if until.tzinfo is None:
-        from datetime import timezone
-
-        until = until.replace(tzinfo=timezone.utc)
-    return until > utc_now()
+    return as_utc(parent.locked_until) > utc_now()
 
 # Web (Admin)
 # Bước 1: Truy vấn tổng số tài khoản role="parent" và tính phân trang
@@ -107,9 +90,20 @@ def admin_list_parents(
         .all()
     )
 
+    parent_ids = [p.id for p in parents]
+    children_by_parent: dict[str, list[Child]] = {pid: [] for pid in parent_ids}
+    if parent_ids:
+        for child in (
+            db.query(Child)
+            .filter(Child.parent_id.in_(parent_ids))
+            .order_by(Child.created_at)
+            .all()
+        ):
+            children_by_parent[child.parent_id].append(child)
+
     items = []
     for p in parents:
-        children = db.query(Child).filter(Child.parent_id == p.id).order_by(Child.created_at).all()
+        children = children_by_parent.get(p.id, [])
         items.append(
             {
                 "id": p.id,
@@ -168,7 +162,7 @@ def admin_create_parent(
         child_id=None,
         actor_role=admin.role,
         action="admin_create_parent",
-        ip_address=_client_ip(request),
+        ip_address=get_client_ip(request),
         new_value=f"email={parent.email}",
     )
     db.commit()
@@ -205,7 +199,7 @@ def admin_unlock_parent(
         child_id=None,
         actor_role=admin.role,
         action="admin_unlock_parent",
-        ip_address=_client_ip(request),
+        ip_address=get_client_ip(request),
         old_value=old,
         new_value="failed_login_count=0,locked=False",
     )
@@ -252,7 +246,7 @@ def admin_create_child(
         child_id=child.id,
         actor_role=admin.role,
         action="admin_create_child",
-        ip_address=_client_ip(request),
+        ip_address=get_client_ip(request),
         new_value=f"age_group={age_group}",
     )
     db.commit()

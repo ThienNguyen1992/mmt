@@ -125,3 +125,35 @@ def verify_policy_signature(content_json: str, signature_b64: str) -> bool:
     """
     _, pub_pem = get_policy_keys()
     return verify_ed25519(content_json.encode("utf-8"), signature_b64, pub_pem)
+
+
+def generate_totp_challenge_token(parent_id: str, ttl_minutes: int = 5) -> str:
+    """Sinh JWT ngắn hạn (5 phút) cho bước xác thực OTP sau khi đã đúng mật khẩu."""
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": parent_id,
+        "type": "totp_challenge",
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=ttl_minutes)).timestamp()),
+    }
+    return jwt.encode(payload, settings.secret_key, algorithm="HS256")
+
+
+def decode_totp_challenge_token(token: str) -> str:
+    """Giải mã và xác thực token thử thách TOTP, trả về parent_id."""
+    payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+    if payload.get("type") != "totp_challenge" or not payload.get("sub"):
+        raise jwt.InvalidTokenError("Token thử thách TOTP không hợp lệ")
+    return str(payload["sub"])
+
+
+def generate_backup_codes(count: int = 8) -> list[str]:
+    """Sinh danh sách mã khôi phục TOTP 8 ký tự dùng một lần."""
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return ["".join(secrets.choice(alphabet) for _ in range(8)) for _ in range(count)]
+
+
+def hash_backup_code(code: str) -> str:
+    """Băm SHA-256 mã khôi phục TOTP (chuẩn hóa chữ hoa, bỏ khoảng trắng/gạch nối)."""
+    normalized = code.strip().replace("-", "").replace(" ", "").upper()
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()

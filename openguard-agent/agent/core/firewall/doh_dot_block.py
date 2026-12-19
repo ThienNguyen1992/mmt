@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from shared.network_constants import DOH_UPSTREAM_HOST
-
 from agent.core.firewall.rule_manager import FirewallRuleManager, FirewallRuleSpec
+from agent.core.network_constants import DOH_UPSTREAM_HOST
 
 # Cổng mạng chuẩn của giao thức DNS-over-TLS (DoT).
 DOT_PORT = "853"

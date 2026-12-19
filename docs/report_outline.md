@@ -9,7 +9,7 @@
 ---
 
 ## Chương 2. Kiến trúc Hệ thống & Mô hình Phân tán
-2.1. Sơ đồ 3 thành phần (`openguard-shared`, `openguard-server`, `openguard-agent`):  
+2.1. Sơ đồ 2 mã nguồn Python (`openguard-server`, `openguard-agent`) và giao diện Web (`openguard-web`):  
 - **Server (`openguard-server`):** FastAPI + SQLite WAL + Uvicorn TLS 1.2+ (`:8443`), non-root Docker (`USER openguard`).  
 - **Agent Service (`OGKAgent.exe` — Session 0 `LocalSystem`):** `ScreenTimeCounter`, `ClockGuard`, `AppControllerWorker`, `DNSProxyWorker`, `TrayWatchdog`, `IPCServer` (`127.0.0.1:17321`).  
 - **Tray UI (`OGKAgentTray.exe` — Session 1 User):** `pystray` + telemetry bridge vượt Session 0 Isolation (`idle_sec`, `foreground_process`, `LockWorkStation()`), `NotificationPoller` NT4.  
@@ -38,7 +38,7 @@
 ---
 
 ## Chương 5. Kiểm thử Định lượng & Đo Hiệu năng
-5.1. Tổng hợp kết quả `pytest`: Server (integration, security, acceptance F1/F2), Agent (screen-time, app controller, DNS 50-domain acceptance, watchdog), Shared, Network-Labs.  
+5.1. Tổng hợp kết quả `pytest`: Server (integration, security, acceptance F1/F2, `shared_utils` parity), Agent (screen-time, app controller, DNS 50-domain acceptance, watchdog).  
 5.2. Bảng đối chiếu tiêu chí **F1 & F2** (`tests/acceptance/test_f1_f2_criteria.py`): quota 3p + grace 60s, lịch 7×48 ≤ 5s, sai số ≤ ±30s/h, lùi đồng hồ 3h, SHA-256 đổi tên, chặn 50 domain ≥ 95% & 0 FP giáo dục.  
 5.3. Kết quả đo hiệu năng thực nghiệm (`OGK-083`): Policy Propagation `<= 60s`, Emergency WS `< 5s`.
 

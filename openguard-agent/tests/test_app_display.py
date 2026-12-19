@@ -24,7 +24,7 @@ def test_known_names_use_shared_table_without_scanning() -> None:
 
 
 def test_unknown_app_reads_file_description(monkeypatch: pytest.MonkeyPatch) -> None:
-    from shared import app_names
+    from agent.shared_utils import app_names
 
     monkeypatch.setattr(
         app_names,

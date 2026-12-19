@@ -15,6 +15,7 @@ from app.config import settings
 from app.core.crypto import hash_device_secret
 from app.core.csrf import csrf_protect
 from app.core.deps import get_current_parent
+from app.core.helpers import as_utc, get_client_ip, get_owned_child, get_owned_device
 from app.core.rate_limit import limiter
 from app.core.security import (
     generate_device_access_token,
@@ -25,7 +26,6 @@ from app.core.security import (
 )
 from app.database import get_db
 from app.models.audit import AuditLog
-from app.models.child import Child
 from app.models.device import Device
 from app.models.device_alert import DeviceAlert
 from app.models.enrollment import EnrollmentCode
@@ -41,18 +41,6 @@ from app.schemas.enroll import (
 )
 
 router = APIRouter(prefix="/enroll", tags=["enroll"])
-
-# Bước 1: Trả về dt nếu đã có tzinfo, ngược lại gắn timezone.utc.
-def _as_utc(dt: datetime) -> datetime:
-    """Chuẩn hóa đối tượng datetime về múi giờ UTC nếu chưa có tzinfo.
-
-    Ví dụ Input:
-        dt=datetime(2026, 1, 1, 10, 30)
-    Ví dụ Output:
-        datetime(2026, 1, 1, 10, 30, tzinfo=timezone.utc)
-    """
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
-
 
 # Hostname theo RFC 1123: các nhãn chữ/số/gạch ngang, ngăn cách bằng dấu chấm
 _HOSTNAME_RE = re.compile(
@@ -104,11 +92,7 @@ def create_enrollment_code(
             detail="Cần xác nhận sự đồng ý của phụ huynh (Nghị định 13/2023)",
         )
 
-    child = (
-        db.query(Child).filter(Child.id == payload.child_id, Child.parent_id == parent.id).first()
-    )
-    if not child:
-        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ trẻ thuộc tài khoản này")
+    child = get_owned_child(db, payload.child_id, parent.id)
 
     now = datetime.now(timezone.utc)
     existing = (
@@ -121,10 +105,10 @@ def create_enrollment_code(
         .order_by(EnrollmentCode.created_at.desc())
         .first()
     )
-    if existing and _as_utc(existing.expires_at) > now:
+    if existing and as_utc(existing.expires_at) > now:
         return CreateEnrollmentCodeResponse(
             code=existing.code,
-            expires_at=_as_utc(existing.expires_at).isoformat(),
+            expires_at=as_utc(existing.expires_at).isoformat(),
         )
 
     while True:
@@ -138,7 +122,7 @@ def create_enrollment_code(
             break
 
     expires_at = now + timedelta(minutes=settings.enrollment_code_expire_minutes)
-    ip = request.client.host if request.client else "unknown"
+    ip = get_client_ip(request)
     db.add(
         EnrollmentCode(
             code=code,
@@ -189,7 +173,7 @@ def enroll_device(
         raise HTTPException(status_code=410, detail="Mã ghép đôi đã được sử dụng")
 
     now = datetime.now(timezone.utc)
-    if _as_utc(enrollment.expires_at) < now:
+    if as_utc(enrollment.expires_at) < now:
         raise HTTPException(status_code=410, detail="Mã ghép đôi đã hết hạn")
 
     existing_devices = (
@@ -269,7 +253,7 @@ def refresh_access_token(
         )
         .first()
     )
-    if not db_refresh or _as_utc(db_refresh.expires_at) < datetime.now(timezone.utc):
+    if not db_refresh or as_utc(db_refresh.expires_at) < datetime.now(timezone.utc):
         # Kiểm tra xem refresh token có thuộc về thiết bị đã bị xóa/thu hồi hay không
         # để Agent phân biệt giữa hết hạn bình thường và thiết bị bị gỡ khỏi hệ thống.
         revoked_row = db.query(RefreshToken).filter(RefreshToken.token_hash == token_hash).first()
@@ -321,23 +305,16 @@ def revoke_device(
     Ví dụ Output:
         {"message": "Đã gỡ thiết bị và thu hồi toàn bộ token"}
     """
-    device = (
-        db.query(Device)
-        .join(Child)
-        .filter(Device.id == device_id, Child.parent_id == parent.id)
-        .first()
-    )
-    if not device:
-        raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị")
+    device = get_owned_device(db, device_id, parent.id)
 
     db.query(RefreshToken).filter(RefreshToken.device_id == device_id).update({"revoked": True})
     db.query(DeviceAlert).filter(
         DeviceAlert.device_id == device_id,
         DeviceAlert.acknowledged == False,  # noqa: E712
-    ).update({"acknowledged": True}) # ba mẹ đã đọc 
+    ).update({"acknowledged": True})  # ba mẹ đã đọc
     device.is_active = False
 
-    ip = request.client.host if request.client else "unknown"
+    ip = get_client_ip(request)
     db.add(
         AuditLog(
             parent_id=parent.id,
@@ -451,7 +428,7 @@ def download_agent_bundle(
         'cd /d "%INSTALL_DIR%"\r\n'
         "echo [3/6] [#####-----] 50%% - Pairing device with Server...\r\n"
         'set /p CODE="Enter 8-character pairing code from Web Dashboard: "\r\n'
-        f"OGKAgent.exe --enroll --code %CODE% --host {target_host} --port {target_port}\r\n"
+        f'OGKAgent.exe --enroll --code "%CODE%" --host {target_host} --port {target_port}\r\n'
         "if errorlevel 1 (\r\n"
         "  echo Pairing failed! Please verify the code and server connection.\r\n"
         "  pause\r\n"
@@ -568,28 +545,28 @@ def download_agent_bundle(
 
         # Ghi script bật lại nhanh service + Tray UI vào zip
         zf.writestr("start_hidden.bat", start_hidden_bat)
-        
+
         # Ghi script gỡ cài đặt Agent khỏi máy trẻ vào zip
         zf.writestr("uninstall.bat", uninstall_bat)
-        
+
         # Ghi VBScript chạy ẩn cửa sổ console (dự phòng khi không có OGKAgentTray.exe)
         zf.writestr("run_hidden.vbs", run_hidden_vbs)
-        
+
         # Ghi file hướng dẫn cài đặt/gỡ bỏ cho phụ huynh
         zf.writestr("README_INSTALL.txt", readme_txt)
-        
+
         # Nếu đã build sẵn OGKAgent.exe (Windows Service + CLI) thì copy vào zip
         if agent_exe_path.is_file():
             zf.write(agent_exe_path, arcname="OGKAgent.exe")
-        
+
         # Nếu đã build sẵn OGKAgentTray.exe (giao diện khay hệ thống) thì copy vào zip
         if tray_exe_path.is_file():
             zf.write(tray_exe_path, arcname="OGKAgentTray.exe")
-        
+
         # Đóng gói chứng chỉ Root CA công khai vào thư mục certs/ để Agent xác thực TLS
         if ca_path.is_file():
             zf.write(ca_path, arcname="certs/ca.crt")
-        
+
         # Đóng gói chứng chỉ Server công khai vào certs/ để Agent kiểm tra Certificate Pinning
         if srv_cert_path.is_file():
             zf.write(srv_cert_path, arcname="certs/server.crt")

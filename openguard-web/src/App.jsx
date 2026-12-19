@@ -8,6 +8,7 @@ import OverviewPage from "./pages/OverviewPage";
 import PolicyEditorPage from "./pages/PolicyEditorPage";
 import ReportsPage from "./pages/ReportsPage";
 import RequestsPage from "./pages/RequestsPage";
+import RewardsPage from "./pages/RewardsPage";
 import {
   IconActivity,
   IconGrid,
@@ -19,7 +20,7 @@ import {
 } from "./icons";
 
 // Cảnh báo an ninh (khác cảnh báo mất kết nối): có nội dung dịch sẵn theo alert_type
-const SECURITY_ALERT_TYPES = new Set(["child_account_is_admin"]);
+const SECURITY_ALERT_TYPES = new Set(["child_account_is_admin", "clock_tamper_detected"]);
 
 const PAGE_META = {
   overview: {
@@ -107,6 +108,10 @@ export default function App() {
       try {
         const me = await api.me();
         setUser(me);
+        if (me.role === "child-view" && me.child_id) {
+          setSelectedChild({ id: me.child_id, name: "" });
+          setTab("reports");
+        }
       } catch {
         setUser(null);
       } finally {
@@ -117,7 +122,27 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!user || user.role === "admin") {
+    if (!user || user.role !== "child-view" || !user.child_id) return;
+    let cancelled = false;
+    async function loadKidName() {
+      try {
+        const ov = await api.overview();
+        const match = (ov.children || []).find((c) => c.id === user.child_id);
+        if (!cancelled && match) {
+          setSelectedChild({ id: match.id, name: match.name });
+        }
+      } catch {
+        // Bỏ qua nếu không tải được tên
+      }
+    }
+    loadKidName();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || user.role === "admin" || user.role === "child-view") {
       setAlerts([]);
       return;
     }
@@ -177,7 +202,13 @@ export default function App() {
         onSuccess={async () => {
           const me = await api.me();
           setUser(me);
-          setTab("overview");
+          if (me.role === "child-view" && me.child_id) {
+            setSelectedChild({ id: me.child_id, name: "" });
+            setPreviewChildView(false);
+            setTab("reports");
+          } else {
+            setTab("overview");
+          }
         }}
       />
     );
@@ -189,12 +220,14 @@ export default function App() {
       : user;
   const isAdmin = effectiveUser.role === "admin";
   const isParent = effectiveUser.role === "parent";
-  const activeNav = tab === "policy" || tab === "reports" ? "overview" : tab;
+  const isRealChildSession = user.role === "child-view";
+  const activeNav = !isRealChildSession && (tab === "policy" || tab === "reports") ? "overview" : tab;
   const pageTitleMap = {
     overview: t("pageOverviewTitle"),
     policy: t("pagePolicyTitle"),
     reports: t("pageReportsTitle"),
     requests: t("pageRequestsTitle"),
+    rewards: t("pageRewardsTitle"),
     audit: t("pageAuditTitle"),
   };
   const pageSubMap = {
@@ -202,6 +235,7 @@ export default function App() {
     policy: t("pagePolicySub"),
     reports: t("pageReportsSub"),
     requests: t("pageRequestsSub"),
+    rewards: t("pageRewardsSub"),
     audit: t("pageAuditSub"),
   };
   const title = isAdmin
@@ -247,14 +281,26 @@ export default function App() {
             </button>
           ) : (
             <>
-              <button
-                className={`nav-item ${activeNav === "overview" ? "active" : ""}`}
-                onClick={() => setTab("overview")}
-                title={t("overview")}
-              >
-                <IconGrid />
-                <span>{t("overview")}</span>
-              </button>
+              {!isRealChildSession && (
+                <button
+                  className={`nav-item ${activeNav === "overview" ? "active" : ""}`}
+                  onClick={() => setTab("overview")}
+                  title={t("overview")}
+                >
+                  <IconGrid />
+                  <span>{t("overview")}</span>
+                </button>
+              )}
+              {isRealChildSession && (
+                <button
+                  className={`nav-item ${activeNav === "reports" ? "active" : ""}`}
+                  onClick={() => setTab("reports")}
+                  title={t("childTodayNav")}
+                >
+                  <IconGrid />
+                  <span>{t("childTodayNav")}</span>
+                </button>
+              )}
               {isParent && (
                 <button
                   className={`nav-item ${activeNav === "requests" ? "active" : ""}`}
@@ -265,6 +311,14 @@ export default function App() {
                   <span>{t("requests")}</span>
                 </button>
               )}
+              <button
+                className={`nav-item ${activeNav === "rewards" ? "active" : ""}`}
+                onClick={() => setTab("rewards")}
+                title={t("rewardsNav")}
+              >
+                <IconShield />
+                <span>{t("rewardsNav")}</span>
+              </button>
               <button
                 className={`nav-item ${activeNav === "audit" ? "active" : ""}`}
                 onClick={() => setTab("audit")}
@@ -379,6 +433,7 @@ export default function App() {
             <OverviewPage
               user={user}
               onAlertsSync={setAlerts}
+              onNotify={showToast}
               onOpenPolicy={(deviceId) => {
                 setSelectedDeviceId(deviceId);
                 setTab("policy");
@@ -408,13 +463,20 @@ export default function App() {
               childId={selectedChild.id}
               childName={selectedChild.name}
               user={effectiveUser}
-              onBack={() => {
-                setPreviewChildView(false);
-                setTab("overview");
-              }}
+              onBack={
+                isRealChildSession
+                  ? undefined
+                  : () => {
+                      setPreviewChildView(false);
+                      setTab("overview");
+                    }
+              }
             />
           )}
           {!isAdmin && tab === "requests" && <RequestsPage />}
+          {!isAdmin && tab === "rewards" && (
+            <RewardsPage user={effectiveUser} onNotify={showToast} />
+          )}
           {!isAdmin && tab === "audit" && <AuditPage childId={effectiveUser.child_id || ""} />}
         </main>
       </div>

@@ -6,13 +6,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY openguard-shared /tmp/openguard-shared
 COPY openguard-server/requirements.txt /tmp/requirements.txt
 
 RUN pip install --upgrade pip \
-    && pip install /tmp/openguard-shared \
     && pip install -r /tmp/requirements.txt \
-    && rm -rf /tmp/openguard-shared /tmp/requirements.txt
+    && rm -f /tmp/requirements.txt
 
 COPY openguard-server /app
 

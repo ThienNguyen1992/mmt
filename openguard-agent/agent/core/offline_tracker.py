@@ -3,7 +3,7 @@
 import threading
 from datetime import datetime, timezone
 
-from agent.core.local_store import get_state, get_state_int, set_state
+from agent.core.local_store import get_state, get_states, set_states
 from agent.core.logger import get_logger
 
 logger = get_logger("offline_tracker")
@@ -34,24 +34,30 @@ class OfflineTracker:
         """
         current = now or datetime.now(timezone.utc)
         with self._lock:
-            fails = get_state_int(STATE_KEY_FAIL_COUNT, 0) + 1
-            set_state(STATE_KEY_FAIL_COUNT, str(fails))
-            existing_since = self.get_offline_since_iso()
+            states = get_states([STATE_KEY_FAIL_COUNT, STATE_KEY_OFFLINE_SINCE])
+            try:
+                fails = int(states.get(STATE_KEY_FAIL_COUNT) or 0) + 1
+            except ValueError:
+                fails = 1
+            existing_since = states.get(STATE_KEY_OFFLINE_SINCE) or ""
+            updates = {STATE_KEY_FAIL_COUNT: str(fails)}
             if fails >= self.failure_threshold and not existing_since:
-                set_state(STATE_KEY_OFFLINE_SINCE, current.isoformat())
+                since_iso = current.isoformat()
+                updates[STATE_KEY_OFFLINE_SINCE] = since_iso
+                existing_since = since_iso
                 logger.warning(
                     "Agent chuyển sang OFFLINE MODE sau %s lần lỗi liên tiếp (%s)",
                     fails,
-                    current.isoformat(),
+                    since_iso,
                 )
-            return self.is_offline()
+            set_states(updates)
+            return bool(existing_since)
 
     def record_success(self) -> None:
         """Đặt lại bộ đếm lỗi và xóa mốc offline khi kết nối tới Server được khôi phục."""
         with self._lock:
             was_offline = self.is_offline()
-            set_state(STATE_KEY_FAIL_COUNT, "0")
-            set_state(STATE_KEY_OFFLINE_SINCE, "")
+            set_states({STATE_KEY_FAIL_COUNT: "0", STATE_KEY_OFFLINE_SINCE: ""})
             if was_offline:
                 logger.info("Kết nối Server khôi phục — thoát OFFLINE MODE")
 

@@ -2,9 +2,13 @@
 
 import asyncio
 import json
+import threading
 from collections import defaultdict
 
 from fastapi import WebSocket
+
+# Giới hạn số lệnh xếp hàng tối đa cho mỗi thiết bị ngoại tuyến để tránh phình bộ nhớ
+MAX_PENDING_PER_DEVICE = 100
 
 
 class ConnectionManager:
@@ -19,6 +23,8 @@ class ConnectionManager:
         self.active_connections: dict[str, WebSocket] = {}
         self.pending_offline: dict[str, list[dict]] = defaultdict(list)
         self._lock = asyncio.Lock()
+        # Bảo vệ pending_offline giữa event loop (async) và worker threadpool (heartbeat sync)
+        self._queue_lock = threading.Lock()
 
     async def connect(self, device_id: str, websocket: WebSocket) -> None:
         """Chấp nhận kết nối WebSocket mới và lưu theo mã thiết bị.
@@ -71,8 +77,11 @@ class ConnectionManager:
         """
         sent = await self.send_command(device_id, command)
         if not sent:
-            async with self._lock:
-                self.pending_offline[device_id].append(dict(command))
+            with self._queue_lock:
+                queue = self.pending_offline[device_id]
+                queue.append(dict(command))
+                if len(queue) > MAX_PENDING_PER_DEVICE:
+                    del queue[: len(queue) - MAX_PENDING_PER_DEVICE]
         return sent
 
     async def flush_pending(self, device_id: str) -> int:
@@ -81,13 +90,16 @@ class ConnectionManager:
         Ví dụ Input: device_id="dev-1" (đang có 1 lệnh lock_now chờ)
         Ví dụ Output: 1 (lệnh gửi lỗi được trả lại hàng đợi cho Heartbeat)
         """
-        async with self._lock:
+        with self._queue_lock:
             pending = self.pending_offline.pop(device_id, [])
         sent = 0
         for idx, cmd in enumerate(pending):
             if not await self.send_command(device_id, cmd):
-                async with self._lock:
-                    self.pending_offline[device_id][:0] = pending[idx:]
+                with self._queue_lock:
+                    queue = self.pending_offline[device_id]
+                    queue[:0] = pending[idx:]
+                    if len(queue) > MAX_PENDING_PER_DEVICE:
+                        del queue[: len(queue) - MAX_PENDING_PER_DEVICE]
                 break
             sent += 1
         return sent
@@ -98,7 +110,8 @@ class ConnectionManager:
         Ví dụ Input: device_id="dev-1"
         Ví dụ Output: [{"type": "unlock", "extra_min": 5}]
         """
-        return self.pending_offline.pop(device_id, [])
+        with self._queue_lock:
+            return self.pending_offline.pop(device_id, [])
 
 
 # Thể hiện singleton dùng chung để đẩy lệnh từ API đến Agent

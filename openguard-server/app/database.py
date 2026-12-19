@@ -46,8 +46,6 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 class Base(DeclarativeBase):
     """Lớp cơ sở khai báo chung cho mọi ORM model của SQLAlchemy."""
 
-    pass
-
 
 def get_db() -> Generator[Session, None, None]:
     """Dependency cung cấp SQLAlchemy Session cho mỗi request và tự đóng sau khi xong.

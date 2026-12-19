@@ -49,8 +49,15 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 
 | Method | Path | Auth | CSRF | Rate Limit | Mô tả & Trạng thái |
 |---|---|---|---|---|---|
-| `POST` | `/auth/login` | Public | Không | `10/minute` | Đăng nhập tạo cookie `ogk_session` 12h + khóa 15p sau 5 lần sai (`423`) |
+| `POST` | `/auth/login` | Public | Không | `10/minute` | Đăng nhập tạo cookie `ogk_session` 12h + khóa 15p sau 5 lần sai (`423`), hoặc trả `requires_totp` nếu bật 2FA |
+| `POST` | `/auth/login/totp` | Public (Challenge Token) | Không | `10/minute` | Bước 2 xác thực OTP 6 số hoặc backup code để nhận cookie `ogk_session` |
+| `GET` | `/auth/totp/status` | Cookie (`parent`) | Không | — | Kiểm tra trạng thái bật/tắt 2FA TOTP |
+| `POST` | `/auth/totp/setup` | Cookie (`parent`) | Có | — | Sinh TOTP secret (mã hóa AES-GCM) và QR SVG |
+| `POST` | `/auth/totp/enable` | Cookie (`parent`) | Có | — | Xác nhận OTP 6 số đầu tiên để bật 2FA và cấp 8 backup codes |
+| `POST` | `/auth/totp/disable` | Cookie (`parent`) | Có | — | Tắt 2FA sau khi kiểm tra mật khẩu và OTP/backup code |
 | `POST` | `/auth/logout` | Cookie | Có | — | Đánh dấu `Session.revoked = True` & xóa cookie `ogk_session` |
+| `POST` | `/auth/child-view-code` | Cookie (`parent`) | Có | `10/minute` | Phụ huynh tạo mã 8 ký tự (hạn 10 phút, dùng 1 lần) cho trẻ vào phiên `child-view` |
+| `POST` | `/auth/child-login` | Public (Child-view Code) | Không | `10/minute` | Đổi mã 8 ký tự lấy cookie `ogk_session` thực (`role="child-view"`, gắn `child_id`) |
 
 ### Chi tiết Schema `/auth`
 - **`POST /auth/login`** (`200 OK`):
@@ -221,7 +228,8 @@ Tối thiểu quyền: admin chỉ quản lý tài khoản. Mọi API báo cáo,
 | 1 | `GET` | `/health` | System | Kiểm tra trạng thái sống của Server (`{"status":"ok"}`) |
 | 2 | `POST` | `/auth/register` | Auth | Đăng ký tài khoản phụ huynh mới (Argon2id, mật khẩu ≥ 10 ký tự) |
 | 3 | `POST` | `/auth/login` | Auth | Đăng nhập phụ huynh, cấp cookie `ogk_session` 12h + `csrf_token` |
-| 4 | `POST` | `/auth/child-view` | Auth | Chuyển sang phiên xem minh bạch chỉ đọc cho trẻ (`role=child-view`) |
+| 4a | `POST` | `/auth/child-view-code` | Auth | Phụ huynh tạo mã 8 ký tự (hạn 10p) để trẻ mở phiên `child-view` |
+| 4b | `POST` | `/auth/child-login` | Auth | Đổi mã 8 ký tự lấy phiên cookie thực (`role=child-view`) |
 | 5 | `POST` | `/auth/logout` | Auth | Thu hồi session phía server & xóa cookie đăng nhập |
 | 6 | `GET` | `/auth/me` | Auth / SPA | Lấy thông tin người dùng & `csrf_token` của phiên hiện tại cho React |
 | 7 | `POST` | `/enroll/create-code` | Enroll | Tạo mã ghép đôi 8 ký tự (bắt buộc tick đồng ý Nghị định 13/2023) |
@@ -257,5 +265,17 @@ Tối thiểu quyền: admin chỉ quản lý tài khoản. Mọi API báo cáo,
 | 33 | `POST` | `/admin/parents` | Admin | Tạo tài khoản phụ huynh |
 | 34 | `POST` | `/admin/parents/{parent_id}/unlock` | Admin | Mở khóa tài khoản phụ huynh bị khóa do sai mật khẩu |
 | 35 | `POST` | `/admin/children` | Admin | Tạo hồ sơ trẻ cho phụ huynh |
+| 36 | `POST` | `/auth/login/totp` | Auth | Xác thực OTP 6 số / backup code bước 2 khi bật 2FA |
+| 37 | `GET` | `/auth/totp/status` | Auth | Kiểm tra trạng thái TOTP 2FA của phụ huynh |
+| 38 | `POST` | `/auth/totp/setup` | Auth | Sinh secret TOTP + QR SVG chuẩn bị bật 2FA |
+| 39 | `POST` | `/auth/totp/enable` | Auth | Xác nhận OTP để bật TOTP 2FA & nhận backup codes |
+| 40 | `POST` | `/auth/totp/disable` | Auth | Tắt TOTP 2FA khi nhập đúng mật khẩu + OTP |
+| 41 | `GET` | `/rewards` | Rewards | Danh sách nhiệm vụ thưởng giờ (`parent` hoặc `child-view`) |
+| 42 | `POST` | `/rewards` | Rewards | Phụ huynh giao nhiệm vụ thưởng giờ mới cho trẻ |
+| 43 | `POST` | `/rewards/{task_id}/submit` | Rewards | Trẻ đánh dấu đã hoàn thành nhiệm vụ trên Web |
+| 44 | `POST` | `/rewards/{task_id}/review` | Rewards | Phụ huynh duyệt/từ chối và tự đẩy `add_minutes` xuống Agent |
+| 45 | `DELETE` | `/rewards/{task_id}` | Rewards | Phụ huynh xóa nhiệm vụ thưởng giờ |
+| 46 | `GET` | `/rewards/device` | Rewards (Agent) | Agent lấy danh sách nhiệm vụ của trẻ |
+| 47 | `POST` | `/rewards/device/{task_id}/submit` | Rewards (Agent) | Agent báo hoàn thành nhiệm vụ thay mặt trẻ |
 
 *(Ngoài 29 API + 1 WebSocket trên còn có `GET /docs`, `GET /openapi.json` của FastAPI Swagger.)*

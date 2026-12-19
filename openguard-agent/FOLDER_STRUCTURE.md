@@ -20,8 +20,12 @@ openguard-agent/
 │   ├── main.py
 │   ├── core/
 │   │   ├── __init__.py
+│   │   ├── account_check.py
 │   │   ├── acl_hardening.py
 │   │   ├── app_controller.py
+│   │   ├── app_display.py
+│   │   ├── app_name_registry.py
+│   │   ├── backoff.py
 │   │   ├── cert_pinning.py
 │   │   ├── clock_guard.py
 │   │   ├── command_listener.py
@@ -34,10 +38,12 @@ openguard-agent/
 │   │   ├── ipc_token.py
 │   │   ├── local_store.py
 │   │   ├── logger.py
+│   │   ├── network_constants.py
 │   │   ├── network_diag.py
 │   │   ├── notifier.py
 │   │   ├── offline_tracker.py
 │   │   ├── policy_enforcer.py
+│   │   ├── safety_allowlist.py
 │   │   ├── screen_time.py
 │   │   ├── secure_storage.py
 │   │   ├── session_lock_monitor.py
@@ -69,10 +75,17 @@ openguard-agent/
 │   │   ├── agent_runtime.py
 │   │   ├── install_service.py
 │   │   └── windows_service.py
+│   ├── shared_utils/
+│   │   ├── __init__.py
+│   │   ├── app_names.py
+│   │   ├── policy_history.py
+│   │   ├── request_limits.py
+│   │   └── schedule_utils.py
 │   └── tray/
 │       ├── __init__.py
 │       ├── icon.ico
 │       ├── ipc_client.py
+│       ├── kid_text.py
 │       ├── notification_poller.py
 │       ├── popup_ui.py
 │       └── tray_app.py
@@ -106,8 +119,12 @@ openguard-agent/
 - `agent/__init__.py`: Đánh dấu `agent` là package Python.
 - `agent/main.py`: Điểm vào CLI thống nhất cho `OGKAgent.exe` điều phối các chế độ `--enroll`, `--runtime` và `--tray`.
 - `agent/core/__init__.py`: Đánh dấu `agent.core` là package Python.
+- `agent/core/account_check.py`: Kiểm tra tài khoản Windows của trẻ có thuộc nhóm Administrators (SID `S-1-5-32-544`) hay không.
 - `agent/core/acl_hardening.py`: Siết quyền truy cập NTFS (Win32 DACL) tách biệt thư mục `DATA_DIR` chỉ dành cho SYSTEM/Admin và `IPC_DIR` cho phép Users đọc.
 - `agent/core/app_controller.py`: Quét tiến trình đang chạy, bảo vệ tiến trình hệ thống, băm SHA-256 và đóng ứng dụng vi phạm chính sách hoặc hết hạn mức nhóm.
+- `agent/core/app_display.py`: Tra cứu tên hiển thị thân thiện từ bảng chung hoặc đọc metadata PE của tệp `.exe` đang chạy trên máy trẻ.
+- `agent/core/app_name_registry.py`: Đệm cục bộ các tên ứng dụng mới đọc từ `.exe` vào SQLite để đồng bộ lên Server.
+- `agent/core/backoff.py`: Tính thời gian chờ thử lại lũy thừa có giới hạn trần kèm jitter ngẫu nhiên dương chống Thundering Herd.
 - `agent/core/cert_pinning.py`: Ép chuẩn kết nối TLS 1.2+ và ghim SHA-256 fingerprint chứng chỉ máy chủ cho phiên HTTP để chống tấn công MITM.
 - `agent/core/clock_guard.py`: Chống gian lận thời gian bằng cách đối chiếu wall-clock với OS uptime nhằm phát hiện chỉnh lùi giờ trong phiên hoặc qua lần reboot.
 - `agent/core/command_listener.py`: Luồng WebSocket nhận lệnh khẩn từ Server (`lock_now`, `unlock`, `add_minutes`, `wipe_local_cache`), hỗ trợ cert pinning và tự làm mới JWT khi mã đóng `4401`.
@@ -120,10 +137,12 @@ openguard-agent/
 - `agent/core/ipc_token.py`: Sinh mới, đọc và so sánh hằng thời gian (`hmac.compare_digest`) cho token xác thực IPC giữa Service và Tray UI.
 - `agent/core/local_store.py`: Quản lý kết nối SQLite `ogk_agent.db` ở chế độ WAL, khởi tạo lược đồ bảng, lưu trạng thái `agent_state` và xóa dữ liệu cục bộ.
 - `agent/core/logger.py`: Khởi tạo logger chuẩn ghi đồng thời ra console và tệp xoay vòng `logs/agent.log` trong `DATA_DIR`.
+- `agent/core/network_constants.py`: Tập trung hằng số IP/cổng thực tế (`8443`, `53`, `17321`, `94.140.14.14:443`) và mô tả `NetworkComponent`/`NetworkFlow`.
 - `agent/core/network_diag.py`: Chẩn đoán mạng cục bộ L2/L3/L4 song song gồm đọc bảng ARP, ping gateway/WAN, kiểm tra cổng TCP máy chủ và phân loại lỗi.
 - `agent/core/notifier.py`: Đẩy và rút các thông báo minh bạch (NT1/NT4) trong bảng `notifications` của SQLite để Tray UI hiển thị cho trẻ.
 - `agent/core/offline_tracker.py`: Theo dõi số lần lỗi kết nối liên tiếp và mốc thời gian bắt đầu mất mạng `offline_since_iso` để phục vụ Fail-Mode.
 - `agent/core/policy_enforcer.py`: Xác thực chữ ký số Ed25519 bằng Public Key, lưu cache và áp dụng policy an toàn trong `policy_cache`.
+- `agent/core/safety_allowlist.py`: Danh sách miễn chặn vĩnh viễn theo nguyên tắc an toàn NT6 (tên miền khẩn cấp & tiến trình trợ năng).
 - `agent/core/screen_time.py`: Đếm thời gian sử dụng máy theo ngày và nhóm ứng dụng, kiểm tra lịch tuần, phát cảnh báo sắp hết giờ, giai đoạn ân hạn và kích hoạt khóa máy.
 - `agent/core/secure_storage.py`: Mã hóa và giải mã chuỗi bí mật bằng Windows DPAPI (`CRYPTPROTECT_LOCAL_MACHINE`) dưới dạng Base64.
 - `agent/core/session_lock_monitor.py`: Giám sát trạng thái khóa phiên Windows (`Win+L`, màn hình chờ) qua telemetry IPC hoặc thông điệp Win32 WTS.
@@ -159,10 +178,18 @@ openguard-agent/
 - `agent/service/install_service.py`: Cài đặt, cấu hình khôi phục tự động SCM và gỡ bỏ Windows Service `OGKAgent`.
 - `agent/service/windows_service.py`: Điểm khởi chạy Windows Service `OGKAgent` qua `pywin32`, giới hạn tự khởi động lại và chế độ console.
 
+### `agent/shared_utils/` — Tiện ích dùng chung đồng bộ bản sao với Server
+- `agent/shared_utils/__init__.py`: Đánh dấu package và re-export các hàm lịch tuần `schedule_utils`.
+- `agent/shared_utils/app_names.py`: Ánh xạ tên `.exe` sang tên thân thiện, đọc Windows PE `FileDescription`/`ProductName` và fallback tên đẹp.
+- `agent/shared_utils/policy_history.py`: So sánh 2 phiên bản Policy sinh câu tóm tắt tiếng Việt cho trang `/transparency`.
+- `agent/shared_utils/request_limits.py`: Tính số lượt xin thêm 15 phút tối đa còn lại trước `24:00` cho endpoint `/request-extra-time` của IPC.
+- `agent/shared_utils/schedule_utils.py`: Kiểm tra slot lịch tuần 7×48 (`WEEKLY_SLOTS = 336`) mỗi `1s` trong `ScreenTimeCounter` và `DNSPolicyBridge`.
+
 ### `agent/tray/` — Giao diện khay hệ thống (Session 1)
 - `agent/tray/__init__.py`: Đánh dấu `agent.tray` là package Python.
 - `agent/tray/icon.ico`: Biểu tượng khiên của ứng dụng trên khay hệ thống Windows.
 - `agent/tray/ipc_client.py`: Client HTTP loopback giúp Tray UI trong User Session giao tiếp với Service ở Session 0.
+- `agent/tray/kid_text.py`: Biến dữ liệu kỹ thuật thành câu tiếng Việt gần gũi, gắn emoji và kết xuất trang HTML `/transparency`.
 - `agent/tray/notification_poller.py`: Luồng nền định kỳ thăm dò endpoint `/notifications` và kích hoạt hiển thị cảnh báo NT4 cho trẻ.
 - `agent/tray/popup_ui.py`: Định dạng thông báo NT4 và hiển thị Toast pop-up, hộp thoại báo chặn nhầm, chẩn đoán mạng và Mini Dashboard.
 - `agent/tray/tray_app.py`: Ứng dụng khay hệ thống `pystray` trong User Session gửi telemetry, cập nhật icon/tooltip và khóa màn hình (`LockWorkStation`).

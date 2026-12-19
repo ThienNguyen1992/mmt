@@ -92,9 +92,11 @@ export default function ReportsPage({ childId, childName, user, onBack }) {
   return (
     <div>
       <div className="page-head">
-        <button className="btn btn-secondary btn-sm" onClick={onBack}>
-          {t("back")}
-        </button>
+        {onBack && (
+          <button className="btn btn-secondary btn-sm" onClick={onBack}>
+            {t("back")}
+          </button>
+        )}
         <div className="page-head-main">
           <h2>{childName || childId}</h2>
           {daily && <span className="chip">{t("todayDateChip", { date: daily.date })}</span>}

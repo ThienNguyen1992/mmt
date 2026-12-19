@@ -56,6 +56,7 @@ class AgentRuntime:
         self._user_telemetry_at: float | None = None
         # Tài khoản Windows đang đăng nhập có thuộc Administrators không (Tray báo, None = chưa rõ)
         self._user_is_admin: bool | None = None
+        self._clock_tamper_detected: bool = False
 
         self.enforcer = PolicyEnforcer(device_id=self.device_id)
         self.offline_tracker = self._init_optional("agent.core.offline_tracker", "OfflineTracker")
@@ -374,6 +375,10 @@ class AgentRuntime:
     # Các bước:
     # 1. Kiểm tra telemetry từ Tray có còn mới trong ngưỡng `TRAY_TELEMETRY_MAX_AGE_SEC` không.
     # 2. Nếu còn mới và `_user_is_admin` là True, thêm `FLAG_CHILD_ACCOUNT_IS_ADMIN` vào danh sách cờ trả về.
+    def mark_clock_tamper(self) -> None:
+        """Đánh dấu đã phát hiện gian lận đồng hồ để gửi cờ an ninh trong heartbeat."""
+        self._clock_tamper_detected = True
+
     def get_security_flags(self) -> list[str]:
         """Danh sách cờ an ninh gửi kèm heartbeat để Server cảnh báo phụ huynh.
 
@@ -389,6 +394,8 @@ class AgentRuntime:
         flags: list[str] = []
         if fresh and self._user_is_admin is True:
             flags.append(FLAG_CHILD_ACCOUNT_IS_ADMIN)
+        if getattr(self, "_clock_tamper_detected", False):
+            flags.append("clock_tamper_detected")
         return flags
 
     # Các bước:
@@ -536,11 +543,12 @@ class AgentRuntime:
             else 0.0
         )
         is_online = not self.offline_tracker.is_offline() if self.offline_tracker else True
+        used_sec = get_state_int("quota_used_sec", 0)
         return {
             "device_id": self.device_id,
             "policy_version": self.enforcer.get_current_version(),
-            "quota_used_min": get_state_int("quota_used_sec", 0) // 60,
-            "quota_used_sec": get_state_int("quota_used_sec", 0),
+            "quota_used_min": used_sec // 60,
+            "quota_used_sec": used_sec,
             "quota_remaining_min": round(remaining_min, 1),
             "is_locked": self._lock_flag,
             "lock_reason": self._lock_reason,

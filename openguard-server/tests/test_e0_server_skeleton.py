@@ -1,6 +1,5 @@
 import pytest
 from fastapi.testclient import TestClient
-from shared.network_constants import HTTPS_API_PORT
 
 from app.config import Settings, settings
 from app.main import app
@@ -25,7 +24,7 @@ def test_server_settings_defaults():
     assert cfg.offline_grace_days == 3
     assert cfg.offline_fail_mode == "fail-closed"
     assert cfg.cookie_secure is True
-    assert HTTPS_API_PORT == 8443
+    assert cfg.server_port == 8443
 
 
 def test_dev_env_loaded_with_valid_keys():

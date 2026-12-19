@@ -9,6 +9,7 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session as DBSession
 
 from app.core.csrf import generate_csrf_token
+from app.core.helpers import as_utc
 from app.database import get_db
 from app.models.misc import Session as SessionModel
 from app.models.parent import Parent
@@ -17,7 +18,6 @@ from app.models.parent import Parent
 SESSION_COOKIE_NAME = "ogk_session"
 
 
-# Done
 def get_optional_session(
     request: Request, db: DBSession = Depends(get_db)
 ) -> Optional[SessionModel]:
@@ -39,10 +39,7 @@ def get_optional_session(
     )
     if sess is None:
         return None
-    exp = (
-        sess.expires_at if sess.expires_at.tzinfo else sess.expires_at.replace(tzinfo=timezone.utc)
-    )
-    if exp < datetime.now(timezone.utc):
+    if as_utc(sess.expires_at) < datetime.now(timezone.utc):
         return None
     return sess
 
@@ -64,7 +61,6 @@ def get_optional_parent(request: Request, db: DBSession = Depends(get_db)) -> Op
     return db.query(Parent).filter(Parent.id == sess.parent_id).first()
 
 
-# Done
 def get_current_viewer(request: Request, db: DBSession = Depends(get_db)) -> SessionModel:
     """Trả về phiên đăng nhập hợp lệ (admin hoặc parent) cho dashboard, lỗi 401 nếu thiếu.
 

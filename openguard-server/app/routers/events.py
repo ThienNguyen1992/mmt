@@ -3,7 +3,6 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from shared.request_limits import max_extra_time_requests_for_time
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -20,6 +19,7 @@ from app.schemas.event import (
     EventBatchRequest,
     EventBatchResponse,
 )
+from app.shared_utils.request_limits import max_extra_time_requests_for_time
 
 router = APIRouter(prefix="/events", tags=["events"])
 
@@ -52,9 +52,21 @@ def ingest_event_batch(
     inserted = 0
     skipped = 0
 
+    batch_keys = [item.idempotency_key for item in payload.events]
+    existing_keys: set[str] = (
+        {
+            row[0]
+            for row in db.query(Event.idempotency_key)
+            .filter(Event.idempotency_key.in_(batch_keys))
+            .all()
+        }
+        if batch_keys
+        else set()
+    )
+    used_extra_by_date: dict[str, int] = {}
+
     for item in payload.events:
-        existing = db.query(Event.id).filter(Event.idempotency_key == item.idempotency_key).first()
-        if existing:
+        if item.idempotency_key in existing_keys:
             skipped += 1
             continue
 
@@ -72,6 +84,7 @@ def ingest_event_batch(
             with db.begin_nested():
                 db.add(ev)
                 db.flush()
+            existing_keys.add(item.idempotency_key)
             inserted += 1
 
             # Tự tạo ChildRequest nếu event là unlock_request (NT3)
@@ -81,21 +94,28 @@ def ingest_event_batch(
                 )
                 subj = item.subject.removeprefix("wrong_block:")
                 ev_dt = item.ts or datetime.now(timezone.utc)
-                local_dt = ev_dt.astimezone() if ev_dt.tzinfo else ev_dt.replace(tzinfo=timezone.utc).astimezone()
+                local_dt = (
+                    ev_dt.astimezone()
+                    if ev_dt.tzinfo
+                    else ev_dt.replace(tzinfo=timezone.utc).astimezone()
+                )
                 req_date = local_dt.strftime("%Y-%m-%d")
                 allow_insert = True
                 if req_type == "extra_time":
                     max_allowed = max_extra_time_requests_for_time(local_dt)
-                    used_today = (
-                        db.query(ChildRequest.id)
-                        .filter(
-                            ChildRequest.child_id == device.child_id,
-                            ChildRequest.request_type == "extra_time",
-                            ChildRequest.requested_date == req_date,
+                    if req_date not in used_extra_by_date:
+                        used_extra_by_date[req_date] = (
+                            db.query(ChildRequest.id)
+                            .filter(
+                                ChildRequest.child_id == device.child_id,
+                                ChildRequest.request_type == "extra_time",
+                                ChildRequest.requested_date == req_date,
+                            )
+                            .count()
                         )
-                        .count()
-                    )
-                    allow_insert = used_today < max_allowed
+                    allow_insert = used_extra_by_date[req_date] < max_allowed
+                    if allow_insert:
+                        used_extra_by_date[req_date] += 1
                 if allow_insert:
                     db.add(
                         ChildRequest(
@@ -108,6 +128,7 @@ def ingest_event_batch(
                         )
                     )
         except IntegrityError:
+            existing_keys.add(item.idempotency_key)
             skipped += 1
 
     db.commit()

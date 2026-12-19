@@ -10,13 +10,13 @@ from typing import Any, Callable
 
 import requests
 from PIL import Image, ImageDraw
-from shared.network_constants import IPC_PORT
 
 from agent.core.account_check import is_member_of_administrators
 from agent.core.foreground_app import get_foreground_process_name
 from agent.core.idle_detector import get_os_idle_seconds
 from agent.core.ipc_token import read_ipc_token
 from agent.core.logger import get_logger
+from agent.core.network_constants import IPC_PORT
 from agent.core.session_lock_monitor import is_workstation_locked
 from agent.tray.kid_text import format_minutes
 from agent.tray.notification_poller import NotificationPoller
@@ -56,6 +56,8 @@ _ICON_STATE_BADGES: dict[str, tuple[int, int, int, int]] = {
 }
 
 
+# Các bước:
+# 1. Chuyển tuple TRAY_MENU_LABELS thành list và trả về.
 def get_tray_menu_labels() -> list[str]:
     """Trả về toàn bộ nhãn menu Tray; nghiêm ngặt loại bỏ tùy chọn Quit/Exit (NT1/F5).
 
@@ -65,6 +67,12 @@ def get_tray_menu_labels() -> list[str]:
     return list(TRAY_MENU_LABELS)
 
 
+# Các bước:
+# 1. Tạo canvas RGBA kích thước gấp đôi (scale = 2) để vẽ chống răng cưa.
+# 2. Vẽ đa giác hình chiếc khiên màu xanh dương kèm mảng sáng bên trái tạo chiều sâu 3D.
+# 3. Vẽ dấu tích màu trắng ở trung tâm chiếc khiên.
+# 4. Lấy màu trạng thái từ _ICON_STATE_BADGES và vẽ chấm tròn viền tối ở góc dưới phải.
+# 5. Thu nhỏ ảnh về kích thước (size, size) bằng Image.Resampling.LANCZOS và trả về.
 def build_tray_icon_image(size: int = 64, state: str = "healthy") -> Image.Image:
     """Vẽ biểu tượng chiếc khiên sắc nét kèm dấu tích và chấm trạng thái trực tiếp.
 
@@ -129,6 +137,11 @@ def build_tray_icon_image(size: int = 64, state: str = "healthy") -> Image.Image
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
+# Các bước:
+# 1. Nếu status rỗng hoặc None, trả về ("offline", "OpenGuard Kids — Đang kết nối...").
+# 2. Nếu status["is_locked"] là True, trả về ("locked", "OpenGuard Kids — Máy đang tạm khóa").
+# 3. Đọc trạng thái online và số phút còn lại quota_remaining_min.
+# 4. Trả về ("offline", ...) nếu mất mạng, ("warning", ...) nếu còn <= 10 phút, ngược lại trả về ("healthy", ...).
 def derive_tray_visual_state(status: dict[str, Any] | None) -> tuple[str, str]:
     """Ánh xạ dữ liệu ``/status`` thành cặp ``(icon_state, tooltip_ngắn_gọn)``.
 
@@ -148,6 +161,10 @@ def derive_tray_visual_state(status: dict[str, Any] | None) -> tuple[str, str]:
     return ("healthy", f"OpenGuard Kids — Đang bảo vệ · Còn {format_minutes(rem_min)}")
 
 
+# Các bước:
+# 1. Kiểm tra nếu không phải hệ điều hành Windows (sys.platform != "win32") thì trả về False.
+# 2. Gọi ctypes.windll.user32.LockWorkStation() và trả về kết quả bool.
+# 3. Nếu có ngoại lệ, ghi log cảnh báo và trả về False.
 def lock_user_workstation() -> bool:
     """Gọi an toàn API Win32 ``LockWorkStation()`` ngay từ trong User Session tương tác.
 
@@ -166,6 +183,9 @@ def lock_user_workstation() -> bool:
 class TrayTelemetryBridge:
     """Gửi telemetry phiên người dùng mỗi 5s về Service IPC và khóa màn hình khi được yêu cầu."""
 
+    # Các bước:
+    # 1. Lưu URL IPC, hàm lấy token, session HTTP (hoặc tạo mới), và các callback khóa máy/đo phiên người dùng.
+    # 2. Gọi admin_fn() một lần để lưu trạng thái user_is_admin (gán None nếu lỗi).
     def __init__(
         self,
         ipc_base_url: str = f"http://127.0.0.1:{IPC_PORT}",
@@ -195,6 +215,12 @@ class TrayTelemetryBridge:
         except Exception:
             self.user_is_admin = None
 
+    # Các bước:
+    # 1. Lấy IPC token qua token_provider(); nếu không có token thì trả về None.
+    # 2. Thu thập payload gồm idle_sec, foreground_process, session_locked và user_is_admin.
+    # 3. Gửi HTTP POST tới /tray/heartbeat kèm header X-IPC-Token và timeout 3 giây.
+    # 4. Nếu HTTP 200, đọc JSON; nếu data.get("should_lock") là True thì gọi lock_fn(), rồi trả về data.
+    # 5. Nếu status != 200 hoặc gặp ngoại lệ, ghi log debug (khi lỗi) và trả về None.
     def send_heartbeat_once(self) -> dict | None:
         """Gửi một nhịp telemetry lên ``POST /tray/heartbeat`` và khóa máy nếu ``should_lock=True``.
 
@@ -231,6 +257,9 @@ class TrayTelemetryBridge:
 class OpenGuardTrayApp:
     """Ứng dụng khay hệ thống Windows đầy đủ tương tác (không có nút Quit theo NT1/F5)."""
 
+    # Các bước:
+    # 1. Lưu ipc_base_url và khởi tạo TrayTelemetryBridge cùng NotificationPoller (use_tk=True).
+    # 2. Khởi tạo _stop_event, icon = None, _icon_state = "healthy" và bộ đệm _icon_cache.
     def __init__(self, ipc_base_url: str = f"http://127.0.0.1:{IPC_PORT}") -> None:
         """Khởi tạo ứng dụng Tray cùng telemetry bridge, bộ poll thông báo và bộ đệm icon.
 
@@ -249,6 +278,14 @@ class OpenGuardTrayApp:
         self._icon_state = "healthy"
         self._icon_cache: dict[str, Image.Image] = {}
 
+    def _http(self) -> requests.Session:
+        """Lấy hoặc khởi tạo requests.Session dùng lại cho kết nối IPC loopback."""
+        if getattr(self, "session", None) is None:
+            self.session = requests.Session()
+        return self.session
+
+    # Các bước:
+    # 1. Đọc IPC token bằng read_ipc_token() và trả về dict header {"X-IPC-Token": ...}.
     def _headers(self) -> dict[str, str]:
         """Tạo header xác thực ``X-IPC-Token`` cho các yêu cầu HTTP tới Service.
 
@@ -257,6 +294,9 @@ class OpenGuardTrayApp:
         """
         return {"X-IPC-Token": read_ipc_token()}
 
+    # Các bước:
+    # 1. Gửi HTTP GET tới /status kèm header xác thực và timeout 2.5 giây.
+    # 2. Nếu HTTP 200 thì trả về trường "data" từ JSON (hoặc {}); nếu lỗi thì ghi log debug và trả về {}.
     def _fetch_status(self) -> dict[str, Any]:
         """Lấy dữ liệu trạng thái thiết bị từ endpoint ``GET /status``.
 
@@ -264,13 +304,18 @@ class OpenGuardTrayApp:
         Ví dụ Output: {"quota_used_min": 20, "quota_remaining_min": 100.0, ...}
         """
         try:
-            res = requests.get(f"{self.ipc_base_url}/status", headers=self._headers(), timeout=2.5)
+            res = self._http().get(
+                f"{self.ipc_base_url}/status", headers=self._headers(), timeout=2.5
+            )
             if res.status_code == 200:
                 return res.json().get("data") or {}
         except Exception as exc:
             logger.debug("Không đọc được /status: %s", exc)
         return {}
 
+    # Các bước:
+    # 1. Gửi HTTP GET tới /today-usage kèm header xác thực và timeout 2.5 giây.
+    # 2. Nếu HTTP 200 thì trả về danh sách "items" trong "data" (hoặc []); nếu lỗi thì ghi log debug và trả về [].
     def _fetch_today_usage(self) -> list[dict[str, Any]]:
         """Lấy danh sách nhật ký sử dụng ứng dụng/web trong ngày từ ``GET /today-usage``.
 
@@ -278,7 +323,7 @@ class OpenGuardTrayApp:
         Ví dụ Output: [{"type": "app_usage", "subject": "chrome.exe", "total_sec": 600}]
         """
         try:
-            res = requests.get(
+            res = self._http().get(
                 f"{self.ipc_base_url}/today-usage", headers=self._headers(), timeout=2.5
             )
             if res.status_code == 200:
@@ -287,6 +332,10 @@ class OpenGuardTrayApp:
             logger.debug("Không đọc được /today-usage: %s", exc)
         return []
 
+    # Các bước:
+    # 1. Gửi HTTP POST tới /request-extra-time với payload {"minutes": int(minutes)}.
+    # 2. Nếu HTTP 429 (hết lượt), lấy thông báo lỗi, gọi show_popup_async(...) và trả về False.
+    # 3. Trả về True nếu HTTP 200; nếu gặp ngoại lệ thì ghi log cảnh báo và trả về False.
     def _submit_extra_time(self, minutes: int = 15) -> bool:
         """Gửi yêu cầu xin thêm ``minutes`` phút sử dụng tới ``POST /request-extra-time``.
 
@@ -294,7 +343,7 @@ class OpenGuardTrayApp:
         Ví dụ Output: True (nếu HTTP 200)
         """
         try:
-            res = requests.post(
+            res = self._http().post(
                 f"{self.ipc_base_url}/request-extra-time",
                 headers=self._headers(),
                 json={"minutes": int(minutes)},
@@ -302,13 +351,20 @@ class OpenGuardTrayApp:
             )
             if res.status_code == 429:
                 err_msg = (res.json() or {}).get("error") or "Hôm nay em đã hết lượt xin thêm giờ."
-                show_toast("OpenGuard Kids", err_msg, self.icon)
+                show_popup_async(
+                    "⏱ Hết lượt xin thêm giờ",
+                    err_msg,
+                    use_tk=True,
+                    notif_type="quota_warning",
+                )
                 return False
             return res.status_code == 200
         except Exception as exc:
             logger.warning("Gửi yêu cầu thêm giờ lỗi: %s", exc)
             return False
 
+    # Các bước:
+    # 1. Gọi show_kid_dashboard_window() và truyền các hàm lấy trạng thái, usage và xử lý thao tác từ Tray.
     def action_show_status(self, *_args) -> None:
         """Mở cửa sổ Mini Dashboard hiển thị thời lượng còn lại và hoạt động hôm nay.
 
@@ -324,6 +380,9 @@ class OpenGuardTrayApp:
             on_open_transparency=self.action_open_transparency,
         )
 
+    # Các bước:
+    # 1. Đọc IPC token bằng read_ipc_token().
+    # 2. Mở URL /transparency?token=... trên trình duyệt mặc định bằng webbrowser.open().
     def action_open_transparency(self, *_args) -> None:
         """Mở trang web minh bạch hoạt động hôm nay trên trình duyệt mặc định.
 
@@ -333,6 +392,9 @@ class OpenGuardTrayApp:
         tok = read_ipc_token()
         webbrowser.open(f"{self.ipc_base_url}/transparency?token={tok}")
 
+    # Các bước:
+    # 1. Gọi _submit_extra_time(15) để gửi yêu cầu xin thêm 15 phút.
+    # 2. Nếu gửi thành công, gọi show_popup_async() để hiện pop-up xác nhận cho trẻ.
     def action_request_extra_time(self, *_args) -> None:
         """Gửi yêu cầu xin thêm 15 phút và hiển thị Toast xác nhận cho trẻ.
 
@@ -347,6 +409,9 @@ class OpenGuardTrayApp:
                 notif_type="override_granted",
             )
 
+    # Các bước:
+    # 1. Định nghĩa hàm nội bộ _send_domain để gửi tên miền bị chặn nhầm lên Service.
+    # 2. Gọi show_wrong_block_dialog(_send_domain) để mở hộp thoại nhập tên miền cho trẻ.
     def action_report_wrong_block(self, *_args) -> None:
         """Mở hộp thoại cho phép trẻ nhập và gửi tên miền bị chặn nhầm tới phụ huynh.
 
@@ -354,6 +419,10 @@ class OpenGuardTrayApp:
         Ví dụ Output: None
         """
 
+        # Các bước:
+        # 1. Gửi HTTP POST tới /report-wrong-block với payload {"subject": domain}.
+        # 2. Nếu HTTP 200, gọi show_popup_async() để thông báo đã gửi cho bố mẹ.
+        # 3. Nếu gặp ngoại lệ, ghi log cảnh báo.
         def _send_domain(domain: str) -> None:
             """Gửi tên miền ``domain`` lên ``POST /report-wrong-block`` và hiện Toast xác nhận.
 
@@ -361,7 +430,7 @@ class OpenGuardTrayApp:
             Ví dụ Output: None
             """
             try:
-                res = requests.post(
+                res = self._http().post(
                     f"{self.ipc_base_url}/report-wrong-block",
                     headers=self._headers(),
                     json={"subject": domain},
@@ -379,6 +448,9 @@ class OpenGuardTrayApp:
 
         show_wrong_block_dialog(_send_domain)
 
+    # Các bước:
+    # 1. Gửi HTTP GET tới /diagnostics và đọc JSON phản hồi.
+    # 2. Gọi show_diagnostics_dialog() với dữ liệu từ trường "data"; ghi log cảnh báo nếu lỗi.
     def action_check_diagnostics(self, *_args) -> None:
         """Gọi ``GET /diagnostics`` và mở hộp thoại chẩn đoán kết nối mạng cho trẻ.
 
@@ -386,13 +458,17 @@ class OpenGuardTrayApp:
         Ví dụ Output: None
         """
         try:
-            res = requests.get(
+            res = self._http().get(
                 f"{self.ipc_base_url}/diagnostics", headers=self._headers(), timeout=5.0
             ).json()
             show_diagnostics_dialog(res.get("data") or {})
         except Exception as exc:
             logger.warning("Chẩn đoán mạng lỗi: %s", exc)
 
+    # Các bước:
+    # 1. Thoát sớm nếu self.icon chưa được khởi tạo.
+    # 2. Gọi _fetch_status() và derive_tray_visual_state() để lấy (new_state, tooltip).
+    # 3. Cập nhật self.icon.title; nếu trạng thái icon thay đổi thì lấy/vẽ icon mới từ _icon_cache và gán cho self.icon.icon.
     def _refresh_tray_visuals(self) -> None:
         """Cập nhật tooltip và biểu tượng chấm trạng thái của Tray icon theo ``/status``.
 
@@ -413,6 +489,10 @@ class OpenGuardTrayApp:
         except Exception as exc:
             logger.debug("Cập nhật icon/tooltip Tray lỗi: %s", exc)
 
+    # Các bước:
+    # 1. Khởi tạo biến đếm tick = 0 và chờ theo chu kỳ TRAY_HEARTBEAT_INTERVAL_SEC trên _stop_event.
+    # 2. Ở mỗi nhịp, gọi self.bridge.send_heartbeat_once() và tăng tick.
+    # 3. Cứ mỗi TRAY_VISUAL_REFRESH_EVERY nhịp thì gọi self._refresh_tray_visuals() để làm mới icon/tooltip.
     def _heartbeat_loop(self) -> None:
         """Gửi telemetry và hỏi lệnh khóa mỗi giây; làm mới icon Tray mỗi vài giây.
 
@@ -429,6 +509,11 @@ class OpenGuardTrayApp:
             if tick % TRAY_VISUAL_REFRESH_EVERY == 0:
                 self._refresh_tray_visuals()
 
+    # Các bước:
+    # 1. Import pystray, tạo pystray.Menu gồm 5 mục tương tác (không có Quit/Exit).
+    # 2. Vẽ icon ban đầu trạng thái "healthy", lưu vào _icon_cache và tạo đối tượng pystray.Icon.
+    # 3. Khởi động NotificationPoller và luồng nền _heartbeat_loop.
+    # 4. Định nghĩa hàm _setup(icon) rồi chạy vòng lặp sự kiện self.icon.run(setup=_setup).
     def run(self) -> None:
         """Khởi tạo menu pystray, bật các luồng nền và chạy vòng lặp khay hệ thống.
 
@@ -455,6 +540,9 @@ class OpenGuardTrayApp:
         self.poller.start()
         threading.Thread(target=self._heartbeat_loop, name="tray-hb", daemon=True).start()
 
+        # Các bước:
+        # 1. Bật hiển thị biểu tượng Tray (icon.visible = True).
+        # 2. Gửi thông báo khởi động bằng icon.notify(...) và gọi _refresh_tray_visuals() lần đầu.
         def _setup(icon) -> None:
             """Hiển thị biểu tượng Tray, bắn thông báo khởi động và cập nhật trạng thái lần đầu.
 
@@ -468,6 +556,8 @@ class OpenGuardTrayApp:
         self.icon.run(setup=_setup)
 
 
+# Các bước:
+# 1. Khởi tạo OpenGuardTrayApp và gọi phương thức run() để chạy ứng dụng khay hệ thống.
 def main() -> None:
     """Điểm vào khởi chạy ứng dụng OpenGuardTrayApp trong User Session.
 

@@ -190,6 +190,7 @@ def test_idor_parent_isolation_and_3_role_rbac(sec_client) -> None:
 
     # Non-parent session cannot write parent endpoints (403)
     from datetime import datetime, timedelta, timezone
+
     from app.core.csrf import generate_csrf_token
     from app.core.security import generate_session_token
     from app.models.misc import Session as SessionModel

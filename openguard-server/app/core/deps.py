@@ -6,6 +6,7 @@ from fastapi import Depends, Header, HTTPException, Request
 from jwt import PyJWTError
 from sqlalchemy.orm import Session
 
+from app.core.helpers import as_utc
 from app.core.security import decode_access_token
 from app.database import get_db
 from app.models.device import Device
@@ -13,15 +14,6 @@ from app.models.misc import Session as SessionModel
 from app.models.parent import Parent
 
 
-def _as_utc(dt: datetime) -> datetime:
-    """Chuẩn hóa đối tượng datetime về múi giờ UTC nếu chưa có tzinfo.
-
-    Ví dụ Input: dt=datetime(2026, 12, 1, 10, 0)
-    Ví dụ Output: datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
-    """
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
-
-# Done
 def get_current_session(request: Request, db: Session = Depends(get_db)) -> SessionModel:
     """Lấy session hợp lệ từ cookie ogk_session (chưa bị thu hồi và chưa hết hạn).
 
@@ -40,11 +32,11 @@ def get_current_session(request: Request, db: Session = Depends(get_db)) -> Sess
         )
         .first()
     )
-    if not db_session or _as_utc(db_session.expires_at) < datetime.now(timezone.utc):
+    if not db_session or as_utc(db_session.expires_at) < datetime.now(timezone.utc):
         raise HTTPException(status_code=401, detail="Phiên đăng nhập đã hết hạn")
     return db_session
 
-# Done 
+
 def get_current_parent(
     db_session: SessionModel = Depends(get_current_session),
     db: Session = Depends(get_db),

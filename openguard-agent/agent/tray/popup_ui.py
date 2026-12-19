@@ -56,6 +56,8 @@ _TYPE_STYLES: dict[str, tuple[str, str]] = {
 }
 
 
+# Các bước:
+# 1. Chuyển tiếp payload notif sang hàm nt4_text() để lấy cặp (tiêu đề, nội dung) tiếng Việt.
 def format_nt4_popup(notif: dict) -> tuple[str, str]:
     """Định dạng payload thông báo thành cặp (tiêu đề, nội dung) tiếng Việt đơn giản cho trẻ (NT4).
 
@@ -65,6 +67,10 @@ def format_nt4_popup(notif: dict) -> tuple[str, str]:
     return nt4_text(notif)
 
 
+# Các bước:
+# 1. Ánh xạ diag["status"] sang câu tiêu đề tiếng Việt tương ứng từ headline_map.
+# 2. Trích xuất thông số và trạng thái kết nối của gateway_probe, internet_probe và server_probe.
+# 3. Đóng gói 3 hàng kiểm tra (nhãn, ok, chi tiết) và trả về (headline, rows).
 def format_diagnostics_summary(diag: dict[str, Any]) -> tuple[str, list[tuple[str, bool, str]]]:
     """Chuyển dữ liệu chẩn đoán mạng thô thành tiêu đề tóm tắt và danh sách hàng kiểm tra.
 
@@ -110,6 +116,9 @@ def format_diagnostics_summary(diag: dict[str, Any]) -> tuple[str, list[tuple[st
     return headline, rows
 
 
+# Các bước:
+# 1. Nếu ntype có trong _TYPE_STYLES, trả về cặp (màu, nhãn) tương ứng.
+# 2. Ngược lại, kiểm tra từ khóa trong title (chặn/khóa, nhắc/ngoại tuyến, thêm giờ/hoạt động) để suy ra màu và nhãn mặc định.
 def _infer_style(title: str, ntype: str = "") -> tuple[str, str]:
     """Suy ra màu nhấn và nhãn huy hiệu cho thẻ Toast dựa trên loại hoặc tiêu đề thông báo.
 
@@ -128,6 +137,11 @@ def _infer_style(title: str, ntype: str = "") -> tuple[str, str]:
     return (_ACCENT_BLUE, "OPEN GUARD KIDS")
 
 
+# Các bước:
+# 1. Ghi log thông báo; nếu có on_shown thì gọi callback và thoát.
+# 2. Nếu use_tk là False thì thoát sớm.
+# 3. Suy ra màu nhấn và nhãn huy hiệu qua _infer_style().
+# 4. Định nghĩa _run_toast() và chạy trên luồng nền daemon để hiển thị cửa sổ Toast Tkinter.
 def show_popup_async(
     title: str,
     message: str,
@@ -150,6 +164,10 @@ def show_popup_async(
 
     accent, badge_text = _infer_style(title, notif_type)
 
+    # Các bước:
+    # 1. Tạo cửa sổ Tkinter không viền (overrideredirect) luôn nổi trên cùng (-topmost).
+    # 2. Dựng bố cục thẻ Toast gồm dải màu bên trái, nhãn huy hiệu, nút đóng, tiêu đề, nội dung và nút "Em hiểu rồi".
+    # 3. Tính toán vị trí góc dưới bên phải màn hình, hẹn giờ tự đóng sau duration_ms và chạy mainloop().
     def _run_toast() -> None:
         """Tạo và chạy cửa sổ Toast Tkinter trên luồng riêng, tự đóng sau ``duration_ms``."""
         try:
@@ -251,6 +269,9 @@ def show_popup_async(
     threading.Thread(target=_run_toast, daemon=True, name="tray-toast").start()
 
 
+# Các bước:
+# 1. Định nghĩa hàm nội bộ _run() dựng hộp thoại nhập tên miền bị chặn nhầm.
+# 2. Khởi chạy _run() trên một luồng daemon riêng.
 def show_wrong_block_dialog(on_submit: Callable[[str], None]) -> None:
     """Hiển thị hộp thoại báo trang web bị chặn nhầm với giao diện hiện đại.
 
@@ -258,6 +279,10 @@ def show_wrong_block_dialog(on_submit: Callable[[str], None]) -> None:
     Ví dụ Output: None
     """
 
+    # Các bước:
+    # 1. Tạo cửa sổ Tkinter cố định kích thước, đặt tiêu đề và ô nhập liệu kèm placeholder mẫu.
+    # 2. Định nghĩa hàm _submit() và gắn sự kiện nhấn Enter cũng như nút "Gửi cho bố mẹ" và "Thôi".
+    # 3. Căn giữa cửa sổ trên màn hình và chạy vòng lặp mainloop().
     def _run() -> None:
         """Dựng và chạy cửa sổ Tkinter cho phép trẻ nhập tên miền bị chặn nhầm."""
         try:
@@ -318,6 +343,10 @@ def show_wrong_block_dialog(on_submit: Callable[[str], None]) -> None:
                 anchor="w",
             ).pack(fill="x", pady=(6, 8))
 
+            # Các bước:
+            # 1. Chuẩn hóa tên miền nhập vào bằng normalize_reported_domain(); bỏ qua chuỗi placeholder bắt đầu bằng "ví dụ".
+            # 2. Nếu tên miền không hợp lệ, hiển thị thông báo lỗi trên err_var và dừng lại.
+            # 3. Nếu hợp lệ, đóng cửa sổ hộp thoại và gọi on_submit(domain) trên một luồng daemon mới.
             def _submit(_event=None) -> None:
                 """Xác thực tên miền nhập vào, đóng hộp thoại và gọi callback ``on_submit``.
 
@@ -382,6 +411,10 @@ def show_wrong_block_dialog(on_submit: Callable[[str], None]) -> None:
     threading.Thread(target=_run, daemon=True, name="tray-wrong-block").start()
 
 
+# Các bước:
+# 1. Gọi format_diagnostics_summary(diag) để lấy tiêu đề và danh sách hàng kiểm tra.
+# 2. Chọn màu tiêu đề theo trạng thái healthy hoặc cảnh báo.
+# 3. Định nghĩa _run() dựng cửa sổ kết quả và khởi chạy trên một luồng daemon riêng.
 def show_diagnostics_dialog(diag: dict[str, Any]) -> None:
     """Hiển thị kết quả chẩn đoán kết nối mạng bằng thẻ trực quan dễ hiểu.
 
@@ -392,6 +425,10 @@ def show_diagnostics_dialog(diag: dict[str, Any]) -> None:
     status = str(diag.get("status") or "")
     header_color = _ACCENT_GREEN if status == "healthy" else _ACCENT_AMBER
 
+    # Các bước:
+    # 1. Tạo cửa sổ Tkinter hiển thị tiêu đề và câu tóm tắt tình trạng mạng.
+    # 2. Lặp qua rows để tạo từng thẻ hiển thị biểu tượng ✅/❌, tên chặng và độ trễ/địa chỉ chi tiết.
+    # 3. Thêm nút "Đóng", căn giữa cửa sổ trên màn hình và chạy mainloop().
     def _run() -> None:
         """Dựng và chạy cửa sổ Tkinter hiển thị kết quả từng chặng mạng (Gateway/WAN/Server)."""
         try:
@@ -487,6 +524,9 @@ _EMOJI_FONT_XL = ("Segoe UI Emoji", 28)
 _EMOJI_FONT = ("Segoe UI Emoji", 15)
 
 
+# Các bước:
+# 1. Dùng _dashboard_lock đảm bảo chỉ có một cửa sổ dashboard được mở tại một thời điểm (single-instance).
+# 2. Định nghĩa _run_dashboard() và khởi chạy trên luồng daemon "tray-dashboard".
 def show_kid_dashboard_window(
     fetch_status_fn: Callable[[], dict[str, Any]],
     fetch_usage_fn: Callable[[], list[dict[str, Any]]],
@@ -510,6 +550,11 @@ def show_kid_dashboard_window(
             return
         _dashboard_active = True
 
+    # Các bước:
+    # 1. Tạo cửa sổ Tkinter, hai hàng đợi updates_q và feedback_q, cùng phần tiêu đề và các thẻ thời gian/hoạt động/nút bấm.
+    # 2. Định nghĩa các hàm nội bộ xử lý gửi xin thêm giờ, lấy dữ liệu nền, vẽ giao diện và bơm hàng đợi định kỳ.
+    # 3. Lên lịch _pump_queues (150ms) và _auto_refresh (50ms rồi mỗi 5s), đặt vị trí góc dưới phải và chạy mainloop().
+    # 4. Trong khối finally, dùng _dashboard_lock đặt lại _dashboard_active = False khi đóng cửa sổ.
     def _run_dashboard() -> None:
         """Dựng và chạy vòng lặp giao diện Tkinter trên luồng riêng."""
         global _dashboard_active
@@ -524,6 +569,8 @@ def show_kid_dashboard_window(
             updates_q: queue.Queue[tuple[dict[str, Any], list[dict[str, Any]]]] = queue.Queue()
             feedback_q: queue.Queue[tuple[str, str]] = queue.Queue()
 
+            # Các bước:
+            # 1. Tạo tk.Frame với nền _CARD_BG và viền _BORDER, đóng gói theo chiều ngang (fill="x") và trả về.
             def card(parent, **pack) -> tk.Frame:
                 """Tạo thẻ nền tối có viền mảnh."""
                 fr = tk.Frame(
@@ -658,11 +705,16 @@ def show_kid_dashboard_window(
             actions = tk.Frame(body, bg=_BG_DARK)
             actions.pack(fill="x", pady=(4, 0))
 
+            # Các bước:
+            # 1. Cập nhật nhãn phản hồi sang trạng thái đang gửi yêu cầu.
+            # 2. Định nghĩa _worker() gọi on_extra_time(15) trên luồng daemon và đẩy kết quả vào feedback_q.
             def _send_extra() -> None:
                 """Gửi lời xin thêm 15 phút trên luồng nền và báo kết quả cho trẻ."""
                 fb_var.set("Đang gửi lời xin thêm 15 phút...")
                 fb_lbl.configure(fg=_ACCENT_BLUE)
 
+                # Các bước:
+                # 1. Gọi on_extra_time(15); nếu thành công thì đẩy thông báo xanh vào feedback_q, ngược lại đẩy thông báo đỏ.
                 def _worker() -> None:
                     """Gọi ``on_extra_time(15)`` rồi đẩy kết quả vào hàng đợi giao diện."""
                     if on_extra_time(15):
@@ -672,6 +724,8 @@ def show_kid_dashboard_window(
 
                 threading.Thread(target=_worker, daemon=True).start()
 
+            # Các bước:
+            # 1. Tạo tk.Button theo kiểu chính (primary) hoặc phụ và đóng gói sang trái trong thanh actions.
             def _button(text: str, command, primary: bool = False) -> None:
                 """Nút hành động to, dễ bấm."""
                 tk.Button(
@@ -696,15 +750,23 @@ def show_kid_dashboard_window(
                 lambda: threading.Thread(target=on_diagnostics, daemon=True).start(),
             )
 
+            # Các bước:
+            # 1. Định nghĩa _worker() gọi fetch_status_fn() và fetch_usage_fn() rồi chạy trên luồng daemon riêng.
             def _trigger_fetch() -> None:
                 """Lấy trạng thái và hoạt động hôm nay trên luồng nền."""
 
+                # Các bước:
+                # 1. Gọi hai hàm fetch_status_fn() và fetch_usage_fn() rồi đưa kết quả vào updates_q.
                 def _worker() -> None:
                     """Gọi hai hàm lấy dữ liệu rồi đẩy vào ``updates_q``."""
                     updates_q.put((fetch_status_fn(), fetch_usage_fn()))
 
                 threading.Thread(target=_worker, daemon=True).start()
 
+            # Các bước:
+            # 1. Xóa các widget cũ trong usage_list và tổng hợp dữ liệu bằng summarize_today(us).
+            # 2. Hiển thị tối đa 5 ứng dụng dùng nhiều nhất kèm emoji, thanh tiến trình tỷ lệ và số phút.
+            # 3. Hiển thị tóm tắt tối đa 3 trang web đã vào và dòng tóm tắt số lần bị chặn từ blocked_summary().
             def _render_usage(us: list[dict[str, Any]]) -> None:
                 """Vẽ danh sách ứng dụng, trang web và số lần bị chặn."""
                 for w in usage_list.winfo_children():
@@ -775,6 +837,10 @@ def show_kid_dashboard_window(
                     wraplength=380,
                 ).pack(fill="x", pady=(8, 0))
 
+            # Các bước:
+            # 1. Nếu st rỗng, hiển thị trạng thái đang kết nối và thoát sớm.
+            # 2. Cập nhật nhãn kết nối (Đang khóa / Đang bảo vệ / Mất mạng) và màu tương ứng.
+            # 3. Gọi time_left_message() để cập nhật mặt cười, câu thông báo, thanh pin thời lượng và thống kê đã dùng/còn lại.
             def _render_status(st: dict[str, Any]) -> None:
                 """Cập nhật mặt cười, câu nói, cục pin và nhãn kết nối."""
                 if not st:
@@ -811,6 +877,10 @@ def show_kid_dashboard_window(
                     f"🔋 Đã dùng {format_minutes(used_min)} · Còn {format_minutes(rem_min)}"
                 )
 
+            # Các bước:
+            # 1. Lấy hết thông báo phản hồi trong feedback_q để cập nhật fb_lbl và fb_var.
+            # 2. Lấy hết dữ liệu trong updates_q để gọi _render_status() và _render_usage().
+            # 3. Lên lịch gọi lại chính _pump_queues sau 150ms.
             def _pump_queues() -> None:
                 """Đọc hàng đợi và làm mới giao diện mỗi 150ms (chỉ luồng Tk được vẽ)."""
                 while not feedback_q.empty():
@@ -823,6 +893,9 @@ def show_kid_dashboard_window(
                     _render_usage(us or [])
                 root.after(150, _pump_queues)
 
+            # Các bước:
+            # 1. Gọi _trigger_fetch() để tải dữ liệu mới.
+            # 2. Lên lịch gọi lại _auto_refresh sau 5000ms.
             def _auto_refresh() -> None:
                 """Tự lấy dữ liệu mới mỗi 5 giây."""
                 _trigger_fetch()

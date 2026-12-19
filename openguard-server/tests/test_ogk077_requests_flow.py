@@ -188,7 +188,8 @@ def test_nt3_extra_time_and_wrong_block_full_approval_loop(requests_env) -> None
 
 def test_extra_time_expires_next_day_while_wrong_block_stays_valid(requests_env) -> None:
     from datetime import datetime, timedelta, timezone
-    from shared.request_limits import max_extra_time_requests_for_time
+
+    from app.shared_utils.request_limits import max_extra_time_requests_for_time
 
     assert max_extra_time_requests_for_time(datetime(2026, 12, 15, 23, 15)) == 3
     assert max_extra_time_requests_for_time(datetime(2026, 12, 15, 23, 30)) == 2

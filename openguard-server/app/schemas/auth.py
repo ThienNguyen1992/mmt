@@ -37,3 +37,35 @@ class RegisterResponse(BaseModel):
     id: str
     email: str
     role: str
+
+
+class ChildViewCodeRequest(BaseModel):
+    """Yêu cầu tạo mã đăng nhập Chế độ Trẻ em (child-view) từ phụ huynh."""
+
+    child_id: str
+
+
+class ChildLoginRequest(BaseModel):
+    """Yêu cầu đăng nhập phiên Chế độ Trẻ em (chỉ đọc) bằng mã 8 ký tự do phụ huynh cấp."""
+
+    code: str
+
+
+class TotpVerifyLoginRequest(BaseModel):
+    """Yêu cầu xác thực mã OTP 2FA ở bước 2 của quá trình đăng nhập."""
+
+    challenge_token: str
+    otp_code: str
+
+
+class TotpCodeRequest(BaseModel):
+    """Yêu cầu chứa mã OTP 6 số để kích hoạt TOTP 2FA."""
+
+    otp_code: str
+
+
+class TotpDisableRequest(BaseModel):
+    """Yêu cầu tắt TOTP 2FA (bắt buộc nhập mật khẩu và mã OTP hoặc backup code)."""
+
+    password: str
+    otp_code: str

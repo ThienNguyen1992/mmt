@@ -8,22 +8,23 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app.core.csrf import validate_csrf_value
+from app.core.csrf import verify_csrf_token
 from app.core.dashboard_auth import (
     SESSION_COOKIE_NAME,
     get_current_viewer,
     get_optional_parent,
 )
+from app.core.helpers import get_client_ip, get_owned_child
 from app.core.ws_manager import manager
 from app.database import get_db
 from app.models.app_name import AppDisplayName
-from app.models.child import Child
 from app.models.child_request import ChildRequest
 from app.models.device import Device
 from app.models.device_alert import DeviceAlert
 from app.models.event import Event
 from app.models.misc import Session as SessionModel
 from app.models.parent import Parent
+from app.models.reward_task import RewardTask
 from app.routers.reports import authorize_child_report_access
 from app.services import report_service
 from app.services.audit_service import list_audit_logs_for_viewer, record_audit_log
@@ -65,12 +66,9 @@ async def delete_all_child_data(
             csrf_val = str(form.get("csrf_token", ""))
 
     sess_token = request.cookies.get(SESSION_COOKIE_NAME, "")
-    if not validate_csrf_value(csrf_val, sess_token):
-        raise HTTPException(status_code=403, detail="CSRF token thiếu hoặc không hợp lệ")
+    verify_csrf_token(request, sess_token, form_token=csrf_val)
 
-    child = db.query(Child).filter(Child.id == child_id, Child.parent_id == parent.id).first()
-    if not child:
-        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ trẻ thuộc tài khoản này")
+    child = get_owned_child(db, child_id, parent.id)
 
     deleted_events = (
         db.query(Event).filter(Event.child_id == child.id).delete(synchronize_session=False)
@@ -79,6 +77,7 @@ async def delete_all_child_data(
         synchronize_session=False
     )
     db.query(DeviceAlert).filter(DeviceAlert.child_id == child.id).delete(synchronize_session=False)
+    db.query(RewardTask).filter(RewardTask.child_id == child.id).delete(synchronize_session=False)
     deleted_requests = (
         db.query(ChildRequest)
         .filter(ChildRequest.child_id == child.id)
@@ -93,7 +92,7 @@ async def delete_all_child_data(
             {"type": "wipe_local_cache", "child_id": child.id, "issued_at": now_iso},
         )
 
-    ip = request.client.host if request.client else "unknown"
+    ip = get_client_ip(request)
     record_audit_log(
         db,
         parent_id=parent.id,
@@ -132,18 +131,12 @@ def export_transparency_json(
     """
     child = authorize_child_report_access(child_id, viewer, db)
     logs = list_audit_logs_for_viewer(db, viewer, child_id=child.id, limit=200)
+    report_data = report_service.get_transparency_report(db, child.id)
 
     payload = {
         "child": {"id": child.id, "name": child.name, "age_group": child.age_group},
         "exported_at": datetime.now(timezone.utc).isoformat(),
-        "daily_apps": report_service.get_daily_app_usage(db, child.id),
-        "weekly_trend": report_service.get_weekly_trend(db, child.id),
-        "top_apps": report_service.get_top_apps(db, child.id),
-        "top_domains": report_service.get_top_domains(db, child.id),
-        "blocked": {
-            "domains": report_service.get_blocked_domains_summary(db, child.id),
-            "apps": report_service.get_blocked_apps_summary(db, child.id),
-        },
+        **report_data,
         "audit_logs": [
             {
                 "action": item.action,

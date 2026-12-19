@@ -114,10 +114,20 @@ export default function PolicyEditorPage({ deviceId, onBack, onNotify }) {
   const [editing, setEditing] = useState(null); // { cat, idx, kind, value }
   const [dirty, setDirty] = useState(false);
   const [safesearch, setSafesearch] = useState(true);
-  const [rawAppRules, setRawAppRules] = useState({
-    mode: "blacklist",
-    rules: [],
-    group_quotas_min: {},
+  const [appMode, setAppMode] = useState("blacklist");
+  const [advancedAppRules, setAdvancedAppRules] = useState([]);
+  const [groupQuotas, setGroupQuotas] = useState({
+    study: "",
+    game: "",
+    entertainment: "",
+    other: "",
+  });
+  const [newAppRule, setNewAppRule] = useState({
+    action: "allow",
+    match_type: "hash",
+    group: "other",
+    value: "",
+    reason: "",
   });
   const [warnMsg, setWarnMsg] = useState("");
   const [err, setErr] = useState("");
@@ -200,7 +210,30 @@ export default function PolicyEditorPage({ deviceId, onBack, onNotify }) {
           });
         }
 
-        setRawAppRules(appRulesObj);
+        setAppMode(appRulesObj.mode || "blacklist");
+        const loadedAdv = [];
+        for (const r of appRulesObj.rules || []) {
+          if (!((r.match_type || "name") === "name" && r.action === "block")) {
+            loadedAdv.push({
+              match_type: r.match_type || "name",
+              value: String(r.value || ""),
+              action: r.action || "allow",
+              group: r.group || "other",
+              reason: String(r.reason || "").trim(),
+            });
+          }
+        }
+        setAdvancedAppRules(loadedAdv);
+        const gq = appRulesObj.group_quotas_min || {};
+        setGroupQuotas({
+          study: gq.study !== undefined && gq.study !== null ? String(gq.study) : "",
+          game: gq.game !== undefined && gq.game !== null ? String(gq.game) : "",
+          entertainment:
+            gq.entertainment !== undefined && gq.entertainment !== null
+              ? String(gq.entertainment)
+              : "",
+          other: gq.other !== undefined && gq.other !== null ? String(gq.other) : "",
+        });
         const seenApps = new Set(customAppSet);
         for (const r of appRulesObj.rules || []) {
           if ((r.match_type || "name") !== "name" || r.action !== "block") continue;
@@ -479,6 +512,59 @@ export default function PolicyEditorPage({ deviceId, onBack, onNotify }) {
     setNewAllowed("");
   }
 
+  function handleAddAdvancedAppRule() {
+    const matchType = newAppRule.match_type || "name";
+    const action = newAppRule.action || "allow";
+    const group = newAppRule.group || "other";
+    const rawVal = String(newAppRule.value || "").trim();
+    if (!rawVal) {
+      raiseValidationWarning(t("emptyAppRuleErr"));
+      return;
+    }
+    let normVal = rawVal;
+    if (matchType === "hash") {
+      normVal = rawVal.toLowerCase();
+      if (!/^[a-f0-9]{64}$/.test(normVal)) {
+        raiseValidationWarning(t("invalidSha256Err"));
+        return;
+      }
+    } else if (matchType === "name") {
+      normVal = normalizeEntry("app", rawVal);
+    }
+
+    const dupAdv = advancedAppRules.some(
+      (r) => r.match_type === matchType && r.value.toLowerCase() === normVal.toLowerCase()
+    );
+    const dupCat =
+      matchType === "name" &&
+      action === "block" &&
+      findDuplicateInCategories("app", normVal.toLowerCase());
+    if (dupAdv || dupCat) {
+      raiseValidationWarning(t("dupAppRuleErr", { type: matchType, val: normVal }));
+      return;
+    }
+
+    setWarnMsg("");
+    setErr("");
+    setAdvancedAppRules((prev) => [
+      ...prev,
+      {
+        match_type: matchType,
+        value: normVal,
+        action,
+        group,
+        reason: String(newAppRule.reason || "").trim(),
+      },
+    ]);
+    setNewAppRule((prev) => ({ ...prev, value: "", reason: "" }));
+    setDirty(true);
+  }
+
+  function handleDeleteAdvancedAppRule(idx) {
+    setAdvancedAppRules((prev) => prev.filter((_, i) => i !== idx));
+    setDirty(true);
+  }
+
   async function handleSave(e) {
     e.preventDefault();
     setErr("");
@@ -489,13 +575,30 @@ export default function PolicyEditorPage({ deviceId, onBack, onNotify }) {
     const seenDom = new Set();
     const uiMap = {};
 
-    const preservedRules = (rawAppRules.rules || []).filter(
-      (r) => !((r.match_type || "name") === "name" && r.action === "block")
-    );
+    const preservedRules = advancedAppRules.map((r) => ({
+      match_type: r.match_type || "name",
+      value: r.value,
+      action: r.action || "allow",
+      group: r.group || "other",
+      ...(r.reason ? { reason: r.reason } : {}),
+    }));
     const seenAppKeys = new Set(
       preservedRules.map((r) => `${r.match_type || "name"}:${String(r.value || "").toLowerCase()}`)
     );
     const blockAppRules = [];
+
+    const cleanedGroupQuotas = {};
+    for (const grp of ["study", "game", "entertainment", "other"]) {
+      const raw = String(groupQuotas[grp] ?? "").trim();
+      if (raw !== "") {
+        const num = Number(raw);
+        if (!Number.isFinite(num) || num < 0) {
+          raiseValidationWarning(`Ngân sách nhóm "${grp}" phải là số nguyên không âm.`);
+          return;
+        }
+        cleanedGroupQuotas[grp] = Math.floor(num);
+      }
+    }
 
     for (const catMeta of allCategories) {
       const cat = catMeta.id;
@@ -555,9 +658,9 @@ export default function PolicyEditorPage({ deviceId, onBack, onNotify }) {
       quota_weekend_min: Number(weekendMin),
       weekly_schedule: schedule,
       app_rules: {
-        mode: rawAppRules.mode || "blacklist",
+        mode: appMode || "blacklist",
         rules: [...preservedRules, ...blockAppRules],
-        group_quotas_min: rawAppRules.group_quotas_min || {},
+        group_quotas_min: cleanedGroupQuotas,
       },
       domain_rules: {
         age_preset: "custom",
@@ -635,6 +738,39 @@ export default function PolicyEditorPage({ deviceId, onBack, onNotify }) {
                 onChange={(e) => setWeekendMin(e.target.value)}
               />
             </label>
+          </div>
+
+          <div style={{ marginTop: 18 }}>
+            <strong style={{ display: "block", fontSize: "0.9rem" }}>
+              {t("groupQuotasTitle")}
+            </strong>
+            <p className="muted-xs" style={{ margin: "4px 0 10px" }}>
+              {t("groupQuotasSub")}
+            </p>
+            <div className="form-grid">
+              {[
+                { key: "study", label: t("groupStudy") },
+                { key: "game", label: t("groupGame") },
+                { key: "entertainment", label: t("groupEntertainment") },
+                { key: "other", label: t("groupOther") },
+              ].map((g) => (
+                <label key={g.key}>
+                  {g.label}
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    max={1440}
+                    placeholder={t("groupQuotaPh")}
+                    value={groupQuotas[g.key]}
+                    onChange={(e) => {
+                      setGroupQuotas((prev) => ({ ...prev, [g.key]: e.target.value }));
+                      setDirty(true);
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
           </div>
         </section>
 
@@ -1065,6 +1201,147 @@ export default function PolicyEditorPage({ deviceId, onBack, onNotify }) {
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={handleAddAllowed}
+              >
+                {t("addBtn")}
+              </button>
+            </div>
+          </div>
+
+          <div className="allowed-box" style={{ marginTop: 14 }}>
+            <div className="cat-card-head">
+              <strong>{t("appControlTitle")}</strong>
+              <span className="muted-xs">{t("appControlSub")}</span>
+            </div>
+            <label style={{ maxWidth: 480 }}>
+              <span className="muted-xs" style={{ display: "block", marginBottom: 4 }}>
+                {t("appModeLabel")}
+              </span>
+              <select
+                className="input input-xs"
+                value={appMode}
+                onChange={(e) => {
+                  setAppMode(e.target.value);
+                  setDirty(true);
+                }}
+              >
+                <option value="blacklist">{t("appModeBlacklist")}</option>
+                <option value="whitelist">{t("appModeWhitelist")}</option>
+              </select>
+            </label>
+
+            <div className="cat-items">
+              {advancedAppRules.length === 0 ? (
+                <p className="muted-xs" style={{ margin: "4px 0" }}>
+                  {t("noAdvancedAppRules")}
+                </p>
+              ) : (
+                advancedAppRules.map((rule, idx) => (
+                  <div
+                    className="rule-row"
+                    key={`${rule.match_type}-${rule.value}-${idx}`}
+                  >
+                    <span
+                      className={`badge ${rule.action === "allow" ? "badge-app" : "badge-web"}`}
+                    >
+                      {rule.action === "allow" ? "ALLOW" : "BLOCK"}
+                    </span>
+                    <span className="badge badge-custom">{rule.match_type.toUpperCase()}</span>
+                    <span className="chip">{rule.group}</span>
+                    <span className="rule-val" title={rule.value}>
+                      {rule.value}
+                    </span>
+                    {rule.reason && (
+                      <span className="muted-xs" title={rule.reason}>
+                        — {rule.reason}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      title={t("del")}
+                      onClick={() => handleDeleteAdvancedAppRule(idx)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="cat-add-row" style={{ flexWrap: "wrap" }}>
+              <select
+                className="input input-xs"
+                value={newAppRule.action}
+                onChange={(e) =>
+                  setNewAppRule((prev) => ({ ...prev, action: e.target.value }))
+                }
+              >
+                <option value="allow">{t("appActionAllow")}</option>
+                <option value="block">{t("appActionBlock")}</option>
+              </select>
+              <select
+                className="input input-xs"
+                value={newAppRule.match_type}
+                onChange={(e) =>
+                  setNewAppRule((prev) => ({ ...prev, match_type: e.target.value }))
+                }
+              >
+                <option value="hash">{t("appMatchHash")}</option>
+                <option value="path">{t("appMatchPath")}</option>
+                <option value="name">{t("appMatchName")}</option>
+              </select>
+              <select
+                className="input input-xs"
+                value={newAppRule.group}
+                onChange={(e) =>
+                  setNewAppRule((prev) => ({ ...prev, group: e.target.value }))
+                }
+              >
+                <option value="study">{t("groupStudy")}</option>
+                <option value="game">{t("groupGame")}</option>
+                <option value="entertainment">{t("groupEntertainment")}</option>
+                <option value="other">{t("groupOther")}</option>
+              </select>
+              <input
+                className="input input-xs"
+                style={{ flex: "1 1 220px" }}
+                placeholder={
+                  newAppRule.match_type === "hash"
+                    ? t("appPhHash")
+                    : newAppRule.match_type === "path"
+                      ? t("appPhPath")
+                      : t("appPhName")
+                }
+                value={newAppRule.value}
+                onChange={(e) =>
+                  setNewAppRule((prev) => ({ ...prev, value: e.target.value }))
+                }
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddAdvancedAppRule();
+                  }
+                }}
+              />
+              <input
+                className="input input-xs"
+                style={{ flex: "1 1 160px" }}
+                placeholder={t("appReasonPh")}
+                value={newAppRule.reason}
+                onChange={(e) =>
+                  setNewAppRule((prev) => ({ ...prev, reason: e.target.value }))
+                }
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddAdvancedAppRule();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleAddAdvancedAppRule}
               >
                 {t("addBtn")}
               </button>

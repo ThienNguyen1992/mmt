@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 
-from shared.app_names import resolve_app_display_name
 from sqlalchemy.orm import Session
 
+from app.core.helpers import as_utc
 from app.models.app_name import AppDisplayName
 from app.models.event import Event, EventType
+from app.shared_utils.app_names import resolve_app_display_name
 
 
 # Nạp ánh xạ tên tiến trình sang tên hiển thị ứng dụng cho một trẻ:
@@ -39,19 +40,6 @@ def _utc_today() -> date:
         date(2026, 5, 1)
     """
     return datetime.now(timezone.utc).date()
-
-
-# Chuẩn hóa datetime về múi giờ UTC nếu chưa có tzinfo:
-# 1. Giữ nguyên nếu dt đã có tzinfo, ngược lại gắn timezone.utc.
-def _as_utc(dt: datetime) -> datetime:
-    """Chuẩn hóa đối tượng datetime về múi giờ UTC nếu chưa có tzinfo.
-
-    Ví dụ Input:
-        dt=datetime(2026, 5, 1, 8, 0)
-    Ví dụ Output:
-        datetime(2026, 5, 1, 8, 0, tzinfo=timezone.utc)
-    """
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
 # Tạo đối tượng timezone cố định từ số phút lệch UTC:
@@ -111,6 +99,171 @@ def _fetch_child_events(
     )
 
 
+def _aggregate_daily_app_usage(
+    events: list[Event],
+    names: dict[str, str],
+) -> list[dict]:
+    """Tổng hợp thời lượng từng ứng dụng từ danh sách Event app_stop đã truy vấn."""
+    totals: Counter[str] = Counter()
+    for ev in events:
+        if ev.type == EventType.app_stop and ev.subject:
+            totals[ev.subject] += max(0, int(ev.duration_sec or 0))
+    return [
+        {
+            "app": app_name,
+            "display_name": resolve_app_display_name(app_name, overrides=names),
+            "duration_sec": sec,
+            "minutes": round(sec / 60.0, 1),
+        }
+        for app_name, sec in totals.most_common()
+    ]
+
+
+def _aggregate_daily_hourly(
+    events: list[Event],
+    day: date,
+    tz_offset_min: int,
+) -> list[dict]:
+    """Phân bố thời lượng sử dụng từ Event app_stop thành 24 khung giờ địa phương."""
+    tz = _tz(tz_offset_min)
+    day_start = datetime(day.year, day.month, day.day, tzinfo=tz)
+    day_end = day_start + timedelta(days=1)
+    buckets: list[float] = [0.0] * 24
+    for ev in events:
+        if ev.type != EventType.app_stop:
+            continue
+        end = as_utc(ev.ts).astimezone(tz)
+        start = end - timedelta(seconds=max(0, int(ev.duration_sec or 0)))
+        cursor = max(start, day_start)
+        stop = min(end, day_end)
+        while cursor < stop:
+            next_hour = cursor.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+            seg_end = min(next_hour, stop)
+            buckets[cursor.hour] += (seg_end - cursor).total_seconds()
+            cursor = seg_end
+    return [
+        {"hour": h, "duration_sec": int(round(sec)), "minutes": round(sec / 60.0, 1)}
+        for h, sec in enumerate(buckets)
+    ]
+
+
+def get_daily_report(
+    db: Session,
+    child_id: str,
+    target_date: date | None = None,
+    tz_offset_min: int = 0,
+) -> dict:
+    """Tổng hợp báo cáo ngày (tóm tắt, theo ứng dụng, 24 giờ) chỉ với 1 truy vấn Event."""
+    day = target_date or _local_today(tz_offset_min)
+    names = load_app_names(db, child_id)
+    events = _fetch_child_events(
+        db,
+        child_id,
+        (EventType.app_stop, EventType.blocked_app, EventType.blocked_domain),
+        day,
+        day,
+        tz_offset_min,
+    )
+    total_sec = 0
+    blocked_count = 0
+    for ev in events:
+        if ev.type == EventType.app_stop:
+            total_sec += max(0, int(ev.duration_sec or 0))
+        elif ev.type in (EventType.blocked_app, EventType.blocked_domain):
+            blocked_count += 1
+    return {
+        "date": day.isoformat(),
+        "total_minutes": round(total_sec / 60.0, 1),
+        "blocked_count": blocked_count,
+        "apps": _aggregate_daily_app_usage(events, names),
+        "hourly": _aggregate_daily_hourly(events, day, tz_offset_min),
+    }
+
+
+def get_transparency_report(db: Session, child_id: str, num_days: int = 7) -> dict:
+    """Tổng hợp toàn bộ dữ liệu xuất minh bạch trong 7 ngày chỉ với 1 truy vấn Event."""
+    names = load_app_names(db, child_id)
+    last_day = _utc_today()
+    first_day = last_day - timedelta(days=max(1, num_days) - 1)
+    events = _fetch_child_events(
+        db,
+        child_id,
+        (
+            EventType.app_stop,
+            EventType.domain_query,
+            EventType.blocked_app,
+            EventType.blocked_domain,
+        ),
+        first_day,
+        last_day,
+    )
+    today_app_totals: Counter[str] = Counter()
+    all_app_totals: Counter[str] = Counter()
+    by_day: defaultdict[date, int] = defaultdict(int)
+    domain_counts: Counter[str] = Counter()
+    blocked_domains: Counter[str] = Counter()
+    blocked_apps: Counter[str] = Counter()
+
+    for ev in events:
+        ev_day = as_utc(ev.ts).date()
+        if ev.type == EventType.app_stop:
+            dur = max(0, int(ev.duration_sec or 0))
+            by_day[ev_day] += dur
+            if ev.subject:
+                all_app_totals[ev.subject] += dur
+                if ev_day == last_day:
+                    today_app_totals[ev.subject] += dur
+        elif ev.type == EventType.domain_query and ev.subject:
+            domain_counts[ev.subject] += 1
+        elif ev.type == EventType.blocked_domain and ev.subject:
+            blocked_domains[ev.subject] += 1
+        elif ev.type == EventType.blocked_app and ev.subject:
+            blocked_apps[ev.subject] += 1
+
+    trend: list[dict] = []
+    cur = first_day
+    while cur <= last_day:
+        sec = by_day[cur]
+        trend.append({"date": cur.isoformat(), "duration_sec": sec, "minutes": round(sec / 60.0, 1)})
+        cur += timedelta(days=1)
+
+    return {
+        "daily_apps": [
+            {
+                "app": app_name,
+                "display_name": resolve_app_display_name(app_name, overrides=names),
+                "duration_sec": sec,
+                "minutes": round(sec / 60.0, 1),
+            }
+            for app_name, sec in today_app_totals.most_common()
+        ],
+        "weekly_trend": trend,
+        "top_apps": [
+            {
+                "app": name,
+                "display_name": resolve_app_display_name(name, overrides=names),
+                "duration_sec": sec,
+                "minutes": round(sec / 60.0, 1),
+            }
+            for name, sec in all_app_totals.most_common(10)
+        ],
+        "top_domains": [{"domain": dom, "count": cnt} for dom, cnt in domain_counts.most_common(10)],
+        "blocked": {
+            "domains": [
+                {"subject": subj, "count": cnt} for subj, cnt in blocked_domains.most_common(20)
+            ],
+            "apps": [
+                {
+                    "subject": subj,
+                    "display_name": resolve_app_display_name(subj, overrides=names),
+                    "count": cnt,
+                }
+                for subj, cnt in blocked_apps.most_common(20)
+            ],
+        },
+    }
+
+
 # Tính tổng thời lượng sử dụng từng ứng dụng của trẻ trong một ngày:
 # 1. Nạp tên hiển thị ứng dụng, xác định ngày cần xem và lấy các Event app_stop trong ngày.
 # 2. Cộng dồn duration_sec theo từng subject vào Counter và trả về danh sách sắp giảm dần kèm display_name và số phút.
@@ -127,19 +280,7 @@ def get_daily_app_usage(
     names = load_app_names(db, child_id)
     day = target_date or _local_today(tz_offset_min)
     events = _fetch_child_events(db, child_id, EventType.app_stop, day, day, tz_offset_min)
-    totals: Counter[str] = Counter()
-    for ev in events:
-        if ev.subject:
-            totals[ev.subject] += max(0, int(ev.duration_sec or 0))
-    return [
-        {
-            "app": app_name,
-            "display_name": resolve_app_display_name(app_name, overrides=names),
-            "duration_sec": sec,
-            "minutes": round(sec / 60.0, 1),
-        }
-        for app_name, sec in totals.most_common()
-    ]
+    return _aggregate_daily_app_usage(events, names)
 
 
 # Tổng hợp số liệu tóm tắt trong ngày của trẻ:
@@ -156,20 +297,25 @@ def get_daily_summary(
         {"date": "2026-05-01", "total_minutes": 42.5, "blocked_count": 3}
     """
     day = target_date or _local_today(tz_offset_min)
-    used = _fetch_child_events(db, child_id, EventType.app_stop, day, day, tz_offset_min)
-    blocked = _fetch_child_events(
+    events = _fetch_child_events(
         db,
         child_id,
-        (EventType.blocked_app, EventType.blocked_domain),
+        (EventType.app_stop, EventType.blocked_app, EventType.blocked_domain),
         day,
         day,
         tz_offset_min,
     )
-    total_sec = sum(max(0, int(ev.duration_sec or 0)) for ev in used)
+    total_sec = 0
+    blocked_count = 0
+    for ev in events:
+        if ev.type == EventType.app_stop:
+            total_sec += max(0, int(ev.duration_sec or 0))
+        else:
+            blocked_count += 1
     return {
         "date": day.isoformat(),
         "total_minutes": round(total_sec / 60.0, 1),
-        "blocked_count": len(blocked),
+        "blocked_count": blocked_count,
     }
 
 
@@ -190,26 +336,9 @@ def get_daily_hourly_usage(
     Ví dụ Output:
         [{"hour": 0, "duration_sec": 0, "minutes": 0.0}, ..., {"hour": 23, ...}]
     """
-    tz = _tz(tz_offset_min)
     day = target_date or _local_today(tz_offset_min)
-    day_start = datetime(day.year, day.month, day.day, tzinfo=tz)
-    day_end = day_start + timedelta(days=1)
     events = _fetch_child_events(db, child_id, EventType.app_stop, day, day, tz_offset_min)
-    buckets: list[float] = [0.0] * 24
-    for ev in events:
-        end = _as_utc(ev.ts).astimezone(tz)
-        start = end - timedelta(seconds=max(0, int(ev.duration_sec or 0)))
-        cursor = max(start, day_start)
-        stop = min(end, day_end)
-        while cursor < stop:
-            next_hour = cursor.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
-            seg_end = min(next_hour, stop)
-            buckets[cursor.hour] += (seg_end - cursor).total_seconds()
-            cursor = seg_end
-    return [
-        {"hour": h, "duration_sec": int(round(sec)), "minutes": round(sec / 60.0, 1)}
-        for h, sec in enumerate(buckets)
-    ]
+    return _aggregate_daily_hourly(events, day, tz_offset_min)
 
 
 # Tổng hợp xu hướng sử dụng thiết bị theo từng ngày trong num_days gần nhất:
@@ -238,7 +367,7 @@ def get_weekly_trend(
 
     by_day: defaultdict[date, int] = defaultdict(int)
     for ev in events:
-        by_day[_as_utc(ev.ts).astimezone(tz).date()] += max(0, int(ev.duration_sec or 0))
+        by_day[as_utc(ev.ts).astimezone(tz).date()] += max(0, int(ev.duration_sec or 0))
 
     trend: list[dict] = []
     cur = first_day
@@ -454,7 +583,7 @@ def get_activity_slots(
                 apps_grid[d_idx][s_idx].add(resolve_app_display_name(subject, overrides=names))
 
     for ev in events:
-        ev_local = _as_utc(ev.ts).astimezone(tz)
+        ev_local = as_utc(ev.ts).astimezone(tz)
         if ev.type in (EventType.blocked_app, EventType.blocked_domain):
             _mark_point(ev_local, ev.subject, is_block=True)
             continue

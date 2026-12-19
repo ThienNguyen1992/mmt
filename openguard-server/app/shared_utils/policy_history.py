@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from shared.app_names import resolve_app_display_name
+from app.shared_utils.app_names import resolve_app_display_name
 
 CATEGORY_VI: dict[str, str] = {
     "social_media": "mạng xã hội",
@@ -145,6 +145,34 @@ def summarize_policy_change(
                 else "Tắt tìm kiếm an toàn.",
             )
         )
+
+    old_app_rules = old.get("app_rules") or {}
+    new_app_rules = new.get("app_rules") or {}
+    old_mode = str(old_app_rules.get("mode", "blacklist"))
+    new_mode = str(new_app_rules.get("mode", "blacklist"))
+    if old_mode != new_mode:
+        mode_vi = (
+            "chỉ cho phép theo danh sách (Whitelist)"
+            if new_mode == "whitelist"
+            else "chặn theo danh sách (Blacklist)"
+        )
+        changes.append(("🛡️", f"Chế độ kiểm soát ứng dụng đổi sang: {mode_vi}."))
+
+    old_gq = old_app_rules.get("group_quotas_min") or {}
+    new_gq = new_app_rules.get("group_quotas_min") or {}
+    group_vi = {
+        "study": "Học tập",
+        "game": "Trò chơi",
+        "entertainment": "Giải trí",
+        "other": "Khác",
+    }
+    for grp in ("study", "game", "entertainment", "other"):
+        if old_gq.get(grp) != new_gq.get(grp):
+            label = group_vi.get(grp, grp)
+            if grp in new_gq:
+                changes.append(("⏱️", f"Ngân sách nhóm {label}: {new_gq[grp]} phút/ngày."))
+            else:
+                changes.append(("⏱️", f"Ngân sách nhóm {label}: không giới hạn riêng."))
 
     old_apps = _app_rule_map(old)
     new_apps = _app_rule_map(new)

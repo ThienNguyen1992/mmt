@@ -11,11 +11,10 @@ import threading
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-from shared.app_names import APP_DISPLAY_NAMES
-
 from agent.core.app_display import lookup_file_description
 from agent.core.local_store import _write_lock, get_connection
 from agent.core.logger import get_logger
+from agent.shared_utils.app_names import APP_DISPLAY_NAMES
 
 logger = get_logger("app_name_registry")
 

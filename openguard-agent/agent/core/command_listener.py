@@ -7,8 +7,8 @@ from collections.abc import Callable
 from urllib.parse import urlparse
 
 import websocket
-from shared.backoff import compute_backoff_with_jitter
 
+from agent.core.backoff import compute_backoff_with_jitter
 from agent.core.cert_pinning import (
     compute_cert_fingerprint,
     create_pinned_ssl_context,
@@ -23,6 +23,10 @@ logger = get_logger("command_listener")
 class CommandListener(threading.Thread):
     """WebSocket listener nhận lệnh khẩn (< 5s), tự refresh JWT khi 4401 & TLS 1.2+."""
 
+    # Các bước:
+    # 1. Khởi tạo `threading.Thread` ở chế độ daemon với tên `OGK-CommandListener`.
+    # 2. Lưu URL WebSocket, hàm cung cấp/làm mới token, đường dẫn CA và fingerprint chứng chỉ kỳ vọng.
+    # 3. Lưu các callback xử lý lệnh (`on_lock_now`, `on_unlock`, `on_add_minutes`, `on_wipe_local_cache`), thông số backoff/ping và biến trạng thái.
     def __init__(
         self,
         ws_url: str,
@@ -69,6 +73,10 @@ class CommandListener(threading.Thread):
         self._last_close_code: int | None = None
         self._backoff = initial_backoff_sec
 
+    # Các bước:
+    # 1. Kiểm tra nếu `ws_url` không bắt đầu bằng `wss://` thì trả về `None`.
+    # 2. Tạo `SSLContext` ép TLS 1.2+ qua `create_pinned_ssl_context` và cấu hình `cert_reqs=ssl.CERT_REQUIRED`.
+    # 3. Gắn thêm `ca_certs` nếu có `self.ca_cert_path` và trả về dict `sslopt`.
     def _build_sslopt(self) -> dict | None:
         """Tạo cấu hình `sslopt` cho kết nối `wss://` với TLS 1.2+ và xác thực chứng chỉ.
 
@@ -85,6 +93,10 @@ class CommandListener(threading.Thread):
             sslopt["ca_certs"] = self.ca_cert_path
         return sslopt
 
+    # Các bước:
+    # 1. Bỏ qua và trả `True` nếu không cấu hình `expected_fingerprint` hoặc socket chưa hỗ trợ `getpeercert`.
+    # 2. Lấy chứng chỉ peer dạng nhị phân DER và tính SHA-256 fingerprint thực tế.
+    # 3. So sánh với `expected_fingerprint`; ghi log cảnh báo MITM và trả `False` nếu không khớp, ngược lại trả `True`.
     def _verify_pinned_peer_cert(self, ws) -> bool:
         """Kiểm tra SHA-256 fingerprint của chứng chỉ peer WebSocket để chống tấn công MITM.
 
@@ -111,6 +123,10 @@ class CommandListener(threading.Thread):
             return False
         return True
 
+    # Các bước:
+    # 1. Giải mã chuỗi JSON `raw_message` và kiểm tra kết quả là một `dict`.
+    # 2. Xử lý các loại lệnh `pong`, `lock_now`, `unlock`, `add_minutes`, `wipe_local_cache` và gọi callback tương ứng.
+    # 3. Ghi log cảnh báo và trả về `False` nếu lệnh không hợp lệ hoặc không được hỗ trợ.
     def dispatch_command(self, raw_message: str) -> bool:
         """Giải mã JSON từ WebSocket và gọi callback tương ứng với loại lệnh khẩn.
 
@@ -150,6 +166,9 @@ class CommandListener(threading.Thread):
         logger.warning("Nhận loại lệnh WebSocket không hỗ trợ: %s", cmd_type)
         return False
 
+    # Các bước:
+    # 1. Tính thời gian chờ `delay` có jitter dựa trên `self._backoff` và `self.max_backoff_sec`.
+    # 2. Nhân đôi `self._backoff` (giới hạn tối đa `self.max_backoff_sec`) cho lần thử kế tiếp và trả về `delay`.
     def next_reconnect_delay(self) -> float:
         """Tính thời gian chờ kết nối lại theo exponential backoff kèm jitter [0, 0.2 * backoff].
 
@@ -164,6 +183,9 @@ class CommandListener(threading.Thread):
         self._backoff = min(self.max_backoff_sec, self._backoff * 2.0)
         return delay
 
+    # Các bước:
+    # 1. Nếu mã đóng là `4401` và có `refresh_token_fn`, gọi làm mới JWT, đặt lại backoff và trả về `0.1` giây.
+    # 2. Nếu làm mới token lỗi hoặc không phải mã `4401`, tính thời gian chờ qua `next_reconnect_delay()`.
     def handle_disconnect(self, close_status_code: int | None) -> float:
         """Xử lý sau khi WebSocket đóng: mã 4401 tự refresh JWT ngay, lỗi khác chờ backoff.
 
@@ -179,6 +201,10 @@ class CommandListener(threading.Thread):
                 logger.error("Refresh JWT sau 4401 thất bại: %s", exc)
         return self.next_reconnect_delay()
 
+    # Các bước:
+    # 1. Đặt lại `_last_close_code`, lấy access token hiện tại và tạo header `Authorization: Bearer`.
+    # 2. Định nghĩa các callback `_on_open`, `_on_message`, `_on_error`, `_on_close` cho `WebSocketApp`.
+    # 3. Khởi tạo `WebSocketApp`, chạy `run_forever` với `sslopt`/ping và trả về `_last_close_code`.
     def connect_once(self) -> int | None:
         """Mở một phiên kết nối WebSocket tới Server và chạy vòng lặp nhận tin nhắn tới khi đóng.
 
@@ -188,6 +214,9 @@ class CommandListener(threading.Thread):
         token = self.token_provider()
         headers = [f"Authorization: Bearer {token}"]
 
+        # Các bước:
+        # 1. Kiểm tra chứng chỉ ghim qua `_verify_pinned_peer_cert(ws)`; nếu sai thì đóng kết nối ngay.
+        # 2. Đặt lại `self._backoff` về giá trị ban đầu và ghi log kết nối thành công.
         def _on_open(ws):
             """Xác thực cert ghim khi vừa mở WebSocket và đặt lại thời gian backoff ban đầu.
 
@@ -200,6 +229,8 @@ class CommandListener(threading.Thread):
             self._backoff = self.initial_backoff_sec
             logger.info("Kết nối WebSocket CommandListener thành công")
 
+        # Các bước:
+        # 1. Chuyển chuỗi `message` nhận được cho `self.dispatch_command` xử lý.
         def _on_message(_ws, message: str):
             """Nhận chuỗi thông điệp từ Server và chuyển cho `dispatch_command` xử lý.
 
@@ -208,6 +239,8 @@ class CommandListener(threading.Thread):
             """
             self.dispatch_command(message)
 
+        # Các bước:
+        # 1. Ghi log cảnh báo chi tiết lỗi kết nối WebSocket.
         def _on_error(_ws, error):
             """Ghi nhật ký cảnh báo khi kết nối WebSocket gặp lỗi.
 
@@ -216,6 +249,8 @@ class CommandListener(threading.Thread):
             """
             logger.warning("WebSocket lỗi: %s", error)
 
+        # Các bước:
+        # 1. Lưu `close_status_code` vào `self._last_close_code` khi kết nối đóng.
         def _on_close(_ws, close_status_code, _close_msg):
             """Lưu mã trạng thái đóng kết nối để quyết định chiến lược kết nối lại.
 
@@ -240,6 +275,9 @@ class CommandListener(threading.Thread):
         )
         return self._last_close_code
 
+    # Các bước:
+    # 1. Lặp chừng nào `stop_event` chưa bật: gọi `connect_once()` để duy trì kết nối WebSocket.
+    # 2. Nếu chưa dừng sau khi ngắt kết nối, tính thời gian chờ qua `handle_disconnect(close_code)` và đợi trên `stop_event`.
     def run(self) -> None:
         """Vòng lặp chính giữ kết nối WebSocket liên tục với backoff cho tới khi gọi `stop()`."""
         while not self.stop_event.is_set():
@@ -249,6 +287,9 @@ class CommandListener(threading.Thread):
             wait_sec = self.handle_disconnect(close_code)
             self.stop_event.wait(timeout=wait_sec)
 
+    # Các bước:
+    # 1. Bật cờ `self.stop_event` để kết thúc vòng lặp `run`.
+    # 2. Nếu đang có phiên `_current_ws`, thử gọi `close()` để ngắt kết nối ngay.
     def stop(self) -> None:
         """Báo hiệu dừng luồng CommandListener và đóng phiên WebSocket hiện tại nếu có."""
         self.stop_event.set()

@@ -13,6 +13,8 @@ from agent.core.logger import get_logger
 logger = get_logger("cert_pinning")
 
 
+# Các bước:
+# 1. Băm dữ liệu chứng chỉ DER bằng SHA-256 và trả về chuỗi hex viết thường.
 def compute_cert_fingerprint(cert_der: bytes) -> str:
     """Tính SHA-256 hex fingerprint (chữ thường) từ chứng chỉ định dạng DER.
 
@@ -22,6 +24,9 @@ def compute_cert_fingerprint(cert_der: bytes) -> str:
     return hashlib.sha256(cert_der).hexdigest().lower()
 
 
+# Các bước:
+# 1. Mở và đọc toàn bộ nội dung văn bản của tệp chứng chỉ PEM.
+# 2. Chuyển đổi chứng chỉ PEM sang định dạng nhị phân DER và tính SHA-256 fingerprint.
 def load_expected_fingerprint(pem_path: str) -> str:
     """Đọc tệp chứng chỉ PEM và trích xuất SHA-256 fingerprint tương ứng.
 
@@ -34,6 +39,9 @@ def load_expected_fingerprint(pem_path: str) -> str:
     return compute_cert_fingerprint(cert_der)
 
 
+# Các bước:
+# 1. Tạo `SSLContext` mặc định kèm `cafile` nếu `ca_cert_path` được cung cấp.
+# 2. Ép phiên bản TLS tối thiểu là `TLSv1_2` và trả về đối tượng `SSLContext`.
 def create_pinned_ssl_context(ca_cert_path: str | None = None) -> ssl.SSLContext:
     """Tạo SSLContext ép buộc tối thiểu TLS 1.2+ và nạp CA tùy chọn.
 
@@ -49,6 +57,10 @@ def create_pinned_ssl_context(ca_cert_path: str | None = None) -> ssl.SSLContext
     return ctx
 
 
+# Các bước:
+# 1. Tạo `SSLContext` TLS 1.2+ và mở kết nối TCP tới `(host, port)` rồi bọc socket bằng TLS.
+# 2. Lấy chứng chỉ peer dạng DER và tính SHA-256 fingerprint thực tế.
+# 3. So sánh với `expected_fingerprint`; ghi log cảnh báo MITM và trả `False` nếu lệch, ngược lại trả `True`.
 def verify_server_certificate(
     host: str,
     port: int,
@@ -80,6 +92,9 @@ def verify_server_certificate(
 class PinnedHTTPSAdapter(HTTPAdapter):
     """HTTPAdapter ép TLS 1.2+ và ghim SHA-256 fingerprint trên mỗi kết nối."""
 
+    # Các bước:
+    # 1. Lưu `expected_fingerprint` dạng chữ thường và `ca_cert_path`.
+    # 2. Gọi `super().__init__(**kwargs)` của `HTTPAdapter`.
     def __init__(self, expected_fingerprint: str, ca_cert_path: str | None = None, **kwargs):
         """Khởi tạo HTTPAdapter với SHA-256 fingerprint cần ghim và đường dẫn CA.
 
@@ -90,6 +105,9 @@ class PinnedHTTPSAdapter(HTTPAdapter):
         self.ca_cert_path = ca_cert_path
         super().__init__(**kwargs)
 
+    # Các bước:
+    # 1. Tạo `SSLContext` ép TLS 1.2+ từ `self.ca_cert_path`.
+    # 2. Khởi tạo `PoolManager` với `ssl_context` và `assert_fingerprint=self.expected_fingerprint`.
     def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
         """Khởi tạo urllib3 PoolManager kèm SSLContext TLS 1.2+ và assert_fingerprint.
 
@@ -107,6 +125,10 @@ class PinnedHTTPSAdapter(HTTPAdapter):
         )
 
 
+# Các bước:
+# 1. Tạo đối tượng `requests.Session` mới và gắn `session.verify = ca_cert_path` nếu có.
+# 2. Xác định fingerprint từ `expected_fingerprint` hoặc đọc từ `pinned_cert_path`.
+# 3. Nếu có fingerprint, mount `PinnedHTTPSAdapter` cho tiền tố `https://` và trả về `session`.
 def build_pinned_session(
     pinned_cert_path: str | None = None,
     ca_cert_path: str | None = None,

@@ -4,10 +4,9 @@
 
 ## Cấu trúc các project thành phần
 
-- `openguard-shared/` — Package dùng chung (`shared.network_constants`, `schedule`, `subnet`...) cài editable `-e ../openguard-shared`
-- `openguard-server/` — Backend API (FastAPI + SQLite WAL + TLS 1.2+ + WebSocket) & Dashboard (`dashboard/`)
-- `openguard-agent/` — Windows Service (`OGKAgent`), DNS Proxy `127.0.0.1:53`, App Controller, Firewall & Tray UI
-- `network-labs/` — Thực nghiệm & giáo cụ môn Mạng máy tính (TCP handshake, UDP vs TCP, DNS dump, subnetting)
-- `docs/` — Tài liệu thiết kế chung (ERD, API Contract, Báo cáo, Sơ đồ mạng)
+- `openguard-server/` — Backend API (FastAPI + SQLite WAL + TLS 1.2+ + WebSocket + Ed25519)
+- `openguard-agent/` — Windows Service (`OGKAgent`), DNS Proxy `127.0.0.1:53`, App Controller, Firewall & Tray UI (`OGKAgentTray`)
+- `openguard-web/` — Frontend React 19 + Vite SPA cho Admin, Phụ huynh & Chế độ Trẻ em (`child-view`)
+- `docs/` & `guide/` — Tài liệu thiết kế (ERD, API Contract, Báo cáo) & Bộ hướng dẫn cài đặt, kiểm thử, chi tiết từng module
 
-Mỗi thư mục con có `.venv`, `pyproject.toml`, `pytest.ini`, `README.md` riêng để build/chạy độc lập.
+Hai mã nguồn Python (`openguard-server/` và `openguard-agent/`) hoạt động hoàn toàn độc lập với `.venv`, `pyproject.toml`, `pytest.ini`, `README.md` riêng; 4 tiện ích logic chung (`app_names.py`, `policy_history.py`, `request_limits.py`, `schedule_utils.py`) được đặt tại `shared_utils/` ở cả hai phía và kiểm tra đồng bộ tự động qua `pytest`.

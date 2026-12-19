@@ -5,6 +5,11 @@
 2. Danh bạ ``overrides`` do thiết bị của trẻ báo lên (tên đọc từ file ``.exe`` thật trên máy).
 3. Metadata ``FileDescription`` / ``ProductName`` trong PE header của file ``.exe`` trên Windows.
 4. Chuẩn hóa fallback từ tên file (bỏ ``.exe``, thay ``_``/``-`` bằng khoảng trắng).
+
+Ví dụ khi không có trong ``APP_DISPLAY_NAMES``:
+- ``r5apex.exe`` -> đọc ``FileDescription`` / ``overrides`` -> ``"Apex Legends"``.
+- ``my_custom-app.exe`` (thiếu PE metadata) -> fallback -> ``"My Custom App"``.
+- Đổi tên ``notepad.exe`` -> ``game.exe``: PE vẫn đọc ra ``"Notepad"`` (chặn vẫn theo SHA-256).
 """
 
 from __future__ import annotations

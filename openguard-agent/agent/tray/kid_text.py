@@ -86,6 +86,10 @@ _LOCK_REASON_VI = {
 }
 
 
+# Các bước:
+# 1. Chuyển process_name sang chữ thường.
+# 2. Duyệt _APP_GROUP_EMOJI; nếu tên tiến trình chứa từ khóa của nhóm nào thì trả về emoji của nhóm đó.
+# 3. Nếu không khớp nhóm nào, trả về _DEFAULT_APP_EMOJI.
 def app_emoji(process_name: str) -> str:
     """Biểu tượng minh họa cho một ứng dụng theo tên tiến trình.
 
@@ -99,6 +103,10 @@ def app_emoji(process_name: str) -> str:
     return _DEFAULT_APP_EMOJI
 
 
+# Các bước:
+# 1. Làm tròn số phút không âm thành số nguyên total.
+# 2. Nếu total == 0, trả về "chưa tới 1 phút" (nếu minutes > 0) hoặc "0 phút".
+# 3. Tách total thành giờ và phút bằng divmod(total, 60) và định dạng chuỗi tiếng Việt phù hợp.
 def format_minutes(minutes: float) -> str:
     """Đọc số phút theo cách tự nhiên cho trẻ.
 
@@ -116,6 +124,10 @@ def format_minutes(minutes: float) -> str:
     return f"{mins} phút"
 
 
+# Các bước:
+# 1. Nếu is_locked là True, tra lý do trong _LOCK_REASON_VI và trả về bộ (emoji, text, "danger").
+# 2. Định dạng remaining_min qua format_minutes().
+# 3. Trả về mức "danger" nếu <= 10 phút, "warn" nếu <= 25 phút, ngược lại trả về mức "ok".
 def time_left_message(
     remaining_min: float, is_locked: bool = False, lock_reason: str = ""
 ) -> tuple[str, str, str]:
@@ -135,6 +147,11 @@ def time_left_message(
     return "😊", f"Em còn {left} để dùng máy hôm nay.", "ok"
 
 
+# Các bước:
+# 1. Khởi tạo các bộ gom apps, sites và blocked.
+# 2. Duyệt từng mục trong items: phân loại app_start/app_stop/app_usage để cộng phút dùng app, domain_query để đếm lượt web, và blocked_app/blocked_domain để đếm mục bị chặn.
+# 3. Sắp xếp danh sách apps (lọc minutes > 0), sites và blocked theo thứ tự giảm dần.
+# 4. Tính tổng blocked_count và total_minutes rồi trả về dict tóm tắt.
 def summarize_today(items: list[dict[str, Any]]) -> dict[str, Any]:
     """Gộp dữ liệu ``/today-usage`` thành các dòng dễ hiểu cho trẻ.
 
@@ -194,6 +211,9 @@ def summarize_today(items: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+# Các bước:
+# 1. Nếu count <= 0, trả về câu khen ngợi chưa có gì bị chặn.
+# 2. Ngược lại, trả về câu thông báo nhẹ nhàng kèm số lần bị chặn hôm nay.
 def blocked_summary(count: int) -> str:
     """Câu tóm tắt số lần bị chặn, giọng nhẹ nhàng.
 
@@ -205,6 +225,9 @@ def blocked_summary(count: int) -> str:
     return f"🛡️ Hôm nay có {count} lần trang web hoặc ứng dụng bị chặn để giữ an toàn cho em."
 
 
+# Các bước:
+# 1. Nếu count <= 0, trả về câu khen ngợi từ trước tới nay chưa có gì bị chặn.
+# 2. Ngược lại, trả về câu thông báo nhẹ nhàng kèm tổng số lần bị chặn trong lịch sử.
 def blocked_history_summary(count: int) -> str:
     """Câu tóm tắt số lần bị chặn trong toàn bộ lịch sử, giọng nhẹ nhàng.
 
@@ -219,15 +242,22 @@ def blocked_history_summary(count: int) -> str:
     )
 
 
+# Các bước:
+# 1. Import hàm summarize_policy_change từ agent.shared_utils.policy_history.
+# 2. Gọi hàm này với old, new và app_name_resolver=resolve_local_display_name rồi trả về kết quả.
 def summarize_policy_change(
     old: dict[str, Any] | None, new: dict[str, Any] | None
 ) -> list[tuple[str, str]]:
     """Đổi hai phiên bản policy thành các câu dễ hiểu cho trẻ (icon, câu)."""
-    from shared.policy_history import summarize_policy_change as _shared_summarize
+    from agent.shared_utils.policy_history import summarize_policy_change as _shared_summarize
 
     return _shared_summarize(old, new, app_name_resolver=resolve_local_display_name)
 
 
+# Các bước:
+# 1. Tính tổng số trang pages và giới hạn trang hiện tại page trong [1, pages]; trả về "" nếu pages <= 1.
+# 2. Định nghĩa hàm nội bộ link(target) để dựng query string giữ nguyên token và trang của các mục khác.
+# 3. Dựng HTML cho nút Trước, nhãn Trang X/Y và nút Sau, rồi bọc trong thẻ <nav class='pager'>.
 def _pager_html(query_name: str, section: dict[str, Any], history: dict[str, Any]) -> str:
     """Dựng thanh chuyển trang, giữ nguyên token và số trang của các mục khác.
 
@@ -241,6 +271,10 @@ def _pager_html(query_name: str, section: dict[str, Any], history: dict[str, Any
     if pages <= 1:
         return ""
 
+    # Các bước:
+    # 1. Thêm token vào params nếu history có token.
+    # 2. Duyệt _PAGE_QUERY để gán trang target cho query_name và giữ nguyên trang hiện tại của các mục khác.
+    # 3. Mã hóa params thành chuỗi query URL "?..." và trả về.
     def link(target: int) -> str:
         params: dict[str, Any] = {}
         if history.get("token"):
@@ -272,6 +306,10 @@ def _pager_html(query_name: str, section: dict[str, Any], history: dict[str, Any
     )
 
 
+# Các bước:
+# 1. Đọc loại thông báo ntype từ notif.
+# 2. Tùy theo từng giá trị ntype (blocked_app, domain_blocked, quota_warning, grace_period, lock_screen, override_granted, group_quota_exhausted, clock_tamper, parent_reply), dựng cặp (tiêu đề, nội dung) tiếng Việt đơn giản.
+# 3. Nếu ntype không thuộc các loại trên, trả về tiêu đề mặc định và message gốc.
 def nt4_text(notif: dict[str, Any]) -> tuple[str, str]:
     """Tiêu đề và nội dung thông báo NT4 cho trẻ, dựng từ các trường dạng mã.
 
@@ -341,6 +379,9 @@ def nt4_text(notif: dict[str, Any]) -> tuple[str, str]:
 _WEEKDAYS_VI = ("Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật")
 
 
+# Các bước:
+# 1. Nếu now là None thì lấy datetime.now().
+# 2. Ghép tên thứ tiếng Việt từ _WEEKDAYS_VI[now.weekday()] với ngày dạng dd/mm/yyyy và trả về.
 def today_heading(now=None) -> str:
     """Dòng ngày hôm nay bằng tiếng Việt.
 
@@ -417,6 +458,11 @@ _PAGE_CSS = (
 )
 
 
+# Các bước:
+# 1. Gọi summarize_today(items), đọc trạng thái khóa/mạng/thời lượng từ status và tính phần trăm pin còn lại.
+# 2. Dựng HTML cho phần danh sách ứng dụng đã dùng (app_rows) và danh sách trang web (site_html) kèm bộ phân trang.
+# 3. Dựng HTML cho mục bị chặn (blocked_rows, blocked_line) và lịch sử đổi luật (rule_rows) kèm bộ phân trang.
+# 4. Escape mọi chuỗi dữ liệu thiết bị, ghép cùng _PAGE_CSS vào khung HTML hoàn chỉnh và trả về.
 def render_today_page(
     items: list[dict[str, Any]],
     status: dict[str, Any],

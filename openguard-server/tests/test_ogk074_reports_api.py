@@ -62,14 +62,14 @@ def test_reports_idor_and_child_view_isolation(reports_api_env) -> None:
         c_other.name = "Be Ngoai"
         db.add_all([c_an, c_binh, c_other])
         db.commit()
-        an_id, binh_id, other_id = c_an.id, c_binh.id, c_other.id
+        an_id, other_id = c_an.id, c_other.id
     finally:
         db.close()
 
     login_a = client.post(
         "/auth/login", json={"email": "pa-074@example.com", "password": "Pass123!"}
     )
-    csrf_a = login_a.json()["csrf_token"]
+    assert login_a.json()["csrf_token"]
 
     # Parent A can read all 5 endpoints + activity-slots for own child
     for ep in ("daily", "weekly", "top-apps", "top-domains", "blocked"):

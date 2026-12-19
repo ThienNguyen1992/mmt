@@ -111,22 +111,60 @@ class DomainMatcher:
     custom_blocked: set[str] = field(default_factory=set)
     custom_allowed: set[str] = field(default_factory=set)
 
+    def __post_init__(self) -> None:
+        """Lập chỉ mục tên miền theo nhãn để phân loại O(số nhãn) thay vì quét toàn bộ từ điển."""
+        self._exact_index: dict[str, tuple[int, str]] = {}
+        self._keyword_index: dict[str, tuple[int, str]] = {}
+        self._indexed_len: int = -1
+        self._rebuild_category_index()
+
+    def _rebuild_category_index(self) -> None:
+        exact: dict[str, tuple[int, str]] = {}
+        keywords: dict[str, tuple[int, str]] = {}
+        for raw_domain, category in self.category_map.items():
+            raw_len = len(raw_domain)
+            norm = normalize_rule_domain(raw_domain)
+            if not norm:
+                continue
+            target = keywords if "." not in norm else exact
+            prev = target.get(norm)
+            if prev is None or raw_len > prev[0]:
+                target[norm] = (raw_len, category)
+        self._exact_index = exact
+        self._keyword_index = keywords
+        self._indexed_len = len(self.category_map)
+
     # Các bước thực hiện:
-    # 1. Chuẩn hóa qname và khởi tạo kết quả khớp tốt nhất cùng độ dài lớn nhất.
-    # 2. Duyệt từng cặp (domain, category) trong category_map; nếu domain_matches đúng và dài hơn best_len thì cập nhật.
-    # 3. Trả về category của luật khớp dài nhất (hoặc None).
+    # 1. Chuẩn hóa qname và kiểm tra chỉ mục O(số nhãn) theo hậu tố tên miền.
+    # 2. Nếu có luật từ khóa không dấu chấm, đối chiếu trên các nhãn trước TLD.
+    # 3. Trả về category của luật có độ dài khớp lớn nhất (hoặc None).
     def classify(self, qname: str) -> Optional[str]:
         """Tìm nhóm nội dung của tên miền theo quy tắc khớp dài nhất (longest-match).
 
         Ví dụ Input: qname="video.youtube.com"
         Ví dụ Output: "entertainment"
         """
+        if len(self.category_map) != self._indexed_len:
+            self._rebuild_category_index()
         q = normalize_domain(qname)
+        if not q:
+            return None
         best_match: Optional[str] = None
         best_len = -1
-        for domain, category in self.category_map.items():
-            if domain_matches(q, domain) and len(domain) > best_len:
-                best_match, best_len = category, len(domain)
+
+        labels = q.split(".")
+        for i in range(len(labels)):
+            cand = ".".join(labels[i:])
+            hit = self._exact_index.get(cand)
+            if hit is not None and hit[0] > best_len:
+                best_len, best_match = hit
+
+        if self._keyword_index and len(labels) > 1:
+            for lbl in labels[:-1]:
+                hit = self._keyword_index.get(lbl)
+                if hit is not None and hit[0] > best_len:
+                    best_len, best_match = hit
+
         return best_match
 
     # Các bước thực hiện:

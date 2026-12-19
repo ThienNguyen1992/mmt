@@ -11,7 +11,8 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from shared.schedule_utils import get_current_slot_index
+
+from app.shared_utils.schedule_utils import get_current_slot_index
 
 AGENT_DIR = Path(__file__).resolve().parents[3] / "openguard-agent"
 if str(AGENT_DIR) not in sys.path:

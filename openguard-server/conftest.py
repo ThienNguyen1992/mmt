@@ -8,9 +8,8 @@ from sqlalchemy.pool import StaticPool
 
 SERVER_DIR = Path(__file__).resolve().parent
 ROOT_DIR = SERVER_DIR.parent
-SHARED_DIR = ROOT_DIR / "openguard-shared"
 
-for p in (SERVER_DIR, SHARED_DIR, ROOT_DIR):
+for p in (SERVER_DIR, ROOT_DIR):
     if p.exists() and str(p) not in sys.path:
         sys.path.insert(0, str(p))
 

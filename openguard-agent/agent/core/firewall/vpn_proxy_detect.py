@@ -156,10 +156,7 @@ def scan_proxy_processes() -> list[BypassFinding]:
         logger.debug("tasklist loi khi quet proxy process: %s", exc)
         return []
 
-    names: list[str] = []
-    for row in csv.reader(io.StringIO(proc.stdout or "")):
-        if row:
-            names.append(row[0])
+    names = [row[0] for row in csv.reader(io.StringIO(proc.stdout or "")) if row]
     return parse_proxy_process_names(names)
 
 

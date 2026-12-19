@@ -64,6 +64,18 @@ export const api = {
   me: () => apiRequest("/auth/me"),
   login: (email, password) =>
     apiRequest("/auth/login", { method: "POST", body: { email, password } }),
+  verifyTotpLogin: (challenge_token, otp_code) =>
+    apiRequest("/auth/login/totp", { method: "POST", body: { challenge_token, otp_code } }),
+  getTotpStatus: () => apiRequest("/auth/totp/status"),
+  setupTotp: () => apiRequest("/auth/totp/setup", { method: "POST" }),
+  enableTotp: (otp_code) =>
+    apiRequest("/auth/totp/enable", { method: "POST", body: { otp_code } }),
+  disableTotp: (password, otp_code) =>
+    apiRequest("/auth/totp/disable", { method: "POST", body: { password, otp_code } }),
+  createChildViewCode: (child_id) =>
+    apiRequest("/auth/child-view-code", { method: "POST", body: { child_id } }),
+  childLogin: (code) =>
+    apiRequest("/auth/child-login", { method: "POST", body: { code } }),
   logout: () => apiRequest("/auth/logout", { method: "POST" }),
   adminListParents: (page = 1, page_size = 10) =>
     apiRequest(`/admin/parents?page=${page}&page_size=${page_size}`),
@@ -125,4 +137,12 @@ export const api = {
     ),
   listAudit: (child_id = "") =>
     apiRequest(child_id ? `/audit?child_id=${encodeURIComponent(child_id)}` : "/audit"),
+  listRewards: (child_id = "") =>
+    apiRequest(child_id ? `/rewards?child_id=${encodeURIComponent(child_id)}` : "/rewards"),
+  createReward: (payload) => apiRequest("/rewards", { method: "POST", body: payload }),
+  submitReward: (task_id, child_note = "") =>
+    apiRequest(`/rewards/${task_id}/submit`, { method: "POST", body: { child_note } }),
+  reviewReward: (task_id, action, parent_note = "") =>
+    apiRequest(`/rewards/${task_id}/review`, { method: "POST", body: { action, parent_note } }),
+  deleteReward: (task_id) => apiRequest(`/rewards/${task_id}`, { method: "DELETE" }),
 };

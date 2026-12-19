@@ -5,11 +5,11 @@ import math
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from shared.policy_history import summarize_policy_change
 from sqlalchemy.orm import Session
 
 from app.core.csrf import csrf_protect
 from app.core.deps import get_current_device, get_current_parent
+from app.core.helpers import get_client_ip, get_owned_device
 from app.core.ws_manager import manager
 from app.database import get_db
 from app.models.audit import AuditLog
@@ -32,6 +32,7 @@ from app.schemas.policy import (
     PolicyUpdateRequest,
 )
 from app.services.policy_service import create_new_policy_version, get_latest_policy
+from app.shared_utils.policy_history import summarize_policy_change
 
 router = APIRouter(prefix="/policy", tags=["policy"])
 
@@ -56,20 +57,15 @@ def update_policy(
     Ví dụ Output:
         PolicyResponse(policy_id="pol-2", device_id="dev-1", version=2, ...)
     """
-    device = (
-        db.query(Device)
-        .join(Child)
-        .filter(Device.id == device_id, Child.parent_id == parent.id)
-        .first()
+    device = get_owned_device(
+        db, device_id, parent.id, detail="Không tìm thấy thiết bị thuộc tài khoản này"
     )
-    if not device:
-        raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị thuộc tài khoản này")
 
     old_policy = get_latest_policy(db, device_id)
     old_value = old_policy.content_json if old_policy else None
     new_policy = create_new_policy_version(db, device_id, payload.content, commit=False)
 
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     db.add(
         AuditLog(
             parent_id=parent.id,
@@ -108,14 +104,9 @@ def get_policy_history(
     parent: Parent = Depends(get_current_parent),
 ):
     """Lấy lịch sử thay đổi policy của thiết bị (mới nhất trước, phân trang 10 mục/trang)."""
-    device = (
-        db.query(Device)
-        .join(Child)
-        .filter(Device.id == device_id, Child.parent_id == parent.id)
-        .first()
+    get_owned_device(
+        db, device_id, parent.id, detail="Không tìm thấy thiết bị thuộc tài khoản này"
     )
-    if not device:
-        raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị thuộc tài khoản này")
 
     rows = (
         db.query(Policy)
@@ -199,6 +190,10 @@ SECURITY_ALERT_MESSAGES = {
     "child_account_is_admin": (
         "The Windows account signed in on '{device}' is in the Administrators group. "
         "A child with admin rights can stop or uninstall protection: use a standard account."
+    ),
+    "clock_tamper_detected": (
+        "Unusual system clock rollback was detected on '{device}'. "
+        "Screen-time quota remains protected by the monotonic ClockGuard."
     ),
 }
 
@@ -325,7 +320,7 @@ def report_disconnect(
 
     child = db.query(Child).filter(Child.id == device.child_id).first()
     if child is not None:
-        client_ip = request.client.host if request.client else "unknown"
+        client_ip = get_client_ip(request)
         db.add(
             AuditLog(
                 parent_id=child.parent_id,

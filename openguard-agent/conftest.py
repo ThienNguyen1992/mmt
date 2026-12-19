@@ -5,9 +5,8 @@ import pytest
 
 AGENT_DIR = Path(__file__).resolve().parent
 ROOT_DIR = AGENT_DIR.parent
-SHARED_DIR = ROOT_DIR / "openguard-shared"
 
-for p in (AGENT_DIR, SHARED_DIR, ROOT_DIR):
+for p in (AGENT_DIR, ROOT_DIR):
     if p.exists() and str(p) not in sys.path:
         sys.path.insert(0, str(p))
 

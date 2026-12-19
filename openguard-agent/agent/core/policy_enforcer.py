@@ -14,6 +14,8 @@ from agent.core.logger import get_logger
 logger = get_logger("policy_enforcer")
 
 
+# Các bước:
+# 1. Tuần tự hóa `content` thành chuỗi JSON với khóa sắp xếp cố định (`sort_keys=True`), không khoảng trắng thừa và giữ nguyên UTF-8.
 def canonical_json(content: dict) -> str:
     """Chuẩn hóa dictionary thành chuỗi JSON định dạng cố định để ký/xác thực chữ ký số.
 
@@ -23,6 +25,10 @@ def canonical_json(content: dict) -> str:
     return json.dumps(content, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+# Các bước:
+# 1. Nạp khóa công khai PEM và kiểm tra đúng kiểu `Ed25519PublicKey`.
+# 2. Giải mã Base64 chữ ký và xác thực đối chiếu với `content_json` mã hóa UTF-8.
+# 3. Trả về `True` nếu hợp lệ, hoặc `False` nếu sai khóa/chữ ký/ngoại lệ.
 def verify_policy_signature_pem(content_json: str, signature_b64: str, pub_pem_str: str) -> bool:
     """Xác thực chữ ký Ed25519 chỉ dùng Public Key (Agent không giữ Private Key).
 
@@ -43,6 +49,9 @@ def verify_policy_signature_pem(content_json: str, signature_b64: str, pub_pem_s
 class PolicyEnforcer:
     """Quản lý nạp, xác thực Ed25519 và lưu trữ bộ nhớ đệm policy của thiết bị."""
 
+    # Các bước:
+    # 1. Lưu `device_id`, `_public_key_pem` và khởi tạo `current_policy = None`.
+    # 2. Nếu có `device_id`, gọi `_load_from_cache()` để nạp policy đã lưu sẵn.
     def __init__(self, device_id: str | None, public_key_pem: str | None = None):
         """Khởi tạo PolicyEnforcer và nạp sẵn policy hợp lệ từ cache SQLite nếu có.
 
@@ -55,6 +64,9 @@ class PolicyEnforcer:
         if self.device_id:
             self._load_from_cache()
 
+    # Các bước:
+    # 1. Trả về `self._public_key_pem` nếu đã truyền sẵn khi khởi tạo.
+    # 2. Ngược lại đọc `policy_public_key_pem` từ cấu hình qua `load_config()`.
     def _get_pub_key(self) -> str | None:
         """Lấy chuỗi Public Key Ed25519 dạng PEM từ bộ nhớ hoặc từ `agent_config.json`.
 
@@ -64,6 +76,10 @@ class PolicyEnforcer:
             return self._public_key_pem
         return load_config().get("policy_public_key_pem")
 
+    # Các bước:
+    # 1. Truy vấn bản ghi policy của `self.device_id` từ bảng `policy_cache` trong SQLite.
+    # 2. Lấy khóa công khai và xác thực chữ ký Ed25519; nếu thiếu khóa hoặc sai chữ ký thì ghi log nghiêm trọng và bỏ qua.
+    # 3. Giải mã JSON nội dung và gán vào `self.current_policy`.
     def _load_from_cache(self) -> None:
         """Đọc policy từ bảng `policy_cache` và bỏ qua nếu phát hiện bị sửa đổi trái phép."""
         with get_connection() as conn:
@@ -85,6 +101,11 @@ class PolicyEnforcer:
             "signature": row["signature"],
         }
 
+    # Các bước:
+    # 1. Lấy khóa công khai Ed25519; nếu thiếu thì ghi log lỗi và trả về `False`.
+    # 2. Chuẩn hóa `content` bằng `canonical_json` và xác thực chữ ký; từ chối nếu chữ ký không hợp lệ.
+    # 3. Ghi đè `policy_cache` và thêm vào `policy_history` (nếu nội dung thay đổi) trong khóa `_write_lock`.
+    # 4. Cập nhật `self.current_policy`, ghi log thành công và trả về `True`.
     def apply_new_policy(
         self,
         version: int,
@@ -164,6 +185,8 @@ class PolicyEnforcer:
         logger.info("Áp dụng policy mới thành công, version=%s", version)
         return True
 
+    # Các bước:
+    # 1. Trả về trường `version` của `self.current_policy`, hoặc `0` nếu chưa có policy.
     def get_current_version(self) -> int:
         """Trả về số phiên bản (version) của policy đang áp dụng (0 nếu chưa có).
 
@@ -171,6 +194,8 @@ class PolicyEnforcer:
         """
         return self.current_policy["version"] if self.current_policy else 0
 
+    # Các bước:
+    # 1. Trả về `policy_id` từ `self.current_policy` (mặc định `"0"` nếu chưa có policy).
     def get_current_policy_id(self) -> str:
         """Trả về mã `policy_id` đang áp dụng (hoặc `"0"` nếu chưa có policy).
 
@@ -178,6 +203,8 @@ class PolicyEnforcer:
         """
         return self.current_policy.get("policy_id", "0") if self.current_policy else "0"
 
+    # Các bước:
+    # 1. Trả về dictionary `content` của `self.current_policy`, hoặc `None` nếu chưa có.
     def get_content(self) -> dict | None:
         """Trả về dictionary nội dung của policy hiện tại hoặc None nếu chưa có.
 

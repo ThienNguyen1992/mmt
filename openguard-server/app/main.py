@@ -25,6 +25,7 @@ from app.routers import (
     privacy,
     reports,
     requests,
+    rewards,
 )
 from app.services.retention_service import run_retention_loop
 
@@ -60,6 +61,16 @@ async def lifespan(app: FastAPI):
         cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(child_requests)").fetchall()]
         if cols and "requested_date" not in cols:
             conn.exec_driver_sql("ALTER TABLE child_requests ADD COLUMN requested_date VARCHAR(10)")
+        parent_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(parents)").fetchall()]
+        if parent_cols:
+            if "totp_secret_enc" not in parent_cols:
+                conn.exec_driver_sql("ALTER TABLE parents ADD COLUMN totp_secret_enc TEXT")
+            if "totp_enabled" not in parent_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE parents ADD COLUMN totp_enabled BOOLEAN NOT NULL DEFAULT 0"
+                )
+            if "totp_backup_hashes_json" not in parent_cols:
+                conn.exec_driver_sql("ALTER TABLE parents ADD COLUMN totp_backup_hashes_json TEXT")
     ensure_default_admin()
     stop_event = asyncio.Event()
     retention_task = asyncio.create_task(run_retention_loop(stop_event))
@@ -89,6 +100,7 @@ app.include_router(commands.router)
 app.include_router(dashboard.router)
 app.include_router(reports.router)
 app.include_router(requests.router)
+app.include_router(rewards.router)
 app.include_router(audit.router)
 app.include_router(privacy.router)
 

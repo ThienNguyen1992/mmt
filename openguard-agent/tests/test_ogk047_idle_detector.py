@@ -72,11 +72,11 @@ def test_idle_over_180s_pauses_quota_counting_via_ipc_telemetry(isolated_db: Pat
     assert counter._quota_used_sec == 2 * TICK_INTERVAL_SEC
 
 
-def test_idle_threshold_matches_thirty_seconds() -> None:
+def test_idle_threshold_matches_five_minutes() -> None:
     from agent.core.idle_detector import IdleDetector
 
-    # Tạm thời đặt ngưỡng 30s: không tính giờ khi không có thao tác >= 30s
-    assert IDLE_THRESHOLD_SEC == 30
+    # Ngưỡng 5 phút (300s): không tính giờ khi không có thao tác >= 300s
+    assert IDLE_THRESHOLD_SEC == 300
     det = IdleDetector()
-    assert det.is_idle(override_idle_sec=29.0) is False
-    assert det.is_idle(override_idle_sec=30.0) is True
+    assert det.is_idle(override_idle_sec=299.0) is False
+    assert det.is_idle(override_idle_sec=300.0) is True

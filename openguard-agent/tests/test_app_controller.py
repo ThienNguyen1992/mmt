@@ -75,7 +75,7 @@ def test_app_controller_worker_flushes_session_on_lock_and_stop(
     runtime.child_id = "child-e6"
     runtime._user_fg_process = "winword.exe"
 
-    monkeypatch.setattr(ac, "scan_running_processes", lambda: [])
+    monkeypatch.setattr(ac, "scan_running_processes", list)
     monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: [])
 
     worker = AppControllerWorker(runtime=runtime, interval_sec=0.05)
@@ -109,7 +109,7 @@ def test_app_controller_worker_flushes_session_on_lock_and_stop(
 def test_agent_runtime_wires_app_controller_worker(
     isolated_agent_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(ac, "scan_running_processes", lambda: [])
+    monkeypatch.setattr(ac, "scan_running_processes", list)
     runtime = AgentRuntime(start_network=False)
     runtime.start()
     try:

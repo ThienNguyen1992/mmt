@@ -3,7 +3,8 @@
 from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
-from shared.schedule_utils import WEEKLY_SLOTS
+
+from app.shared_utils.schedule_utils import WEEKLY_SLOTS
 
 
 class AppRule(BaseModel):

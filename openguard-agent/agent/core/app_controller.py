@@ -5,11 +5,11 @@ from __future__ import annotations
 import hashlib
 import os
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Optional
 
 import psutil
-from shared.app_names import resolve_app_display_name
 
 from agent.core.app_name_registry import record_app_name
 from agent.core.config import load_config
@@ -18,6 +18,7 @@ from agent.core.foreground_app import AppSessionTracker
 from agent.core.logger import get_logger
 from agent.core.notifier import push_notification
 from agent.core.safety_allowlist import is_always_allowed_app
+from agent.shared_utils.app_names import resolve_app_display_name
 
 logger = get_logger("app_controller")
 
@@ -94,7 +95,8 @@ def scan_running_processes() -> list[RunningApp]:
     return apps
 
 
-_hash_cache: dict[str, tuple[int, int, str]] = {}
+_MAX_HASH_CACHE_SIZE = 1024
+_hash_cache: OrderedDict[str, tuple[int, int, str]] = OrderedDict()
 _hash_lock = threading.Lock()
 
 
@@ -105,7 +107,7 @@ def clear_hash_cache() -> None:
 
 
 def compute_file_hash(path: Optional[str]) -> Optional[str]:
-    """Tính mã băm SHA-256 của tệp tại `path`, dùng cache theo cặp (st_mtime_ns, st_size).
+    """Tính mã băm SHA-256 của tệp tại `path`, dùng cache LRU theo cặp (st_mtime_ns, st_size).
 
     Ví dụ Input: path="C:/Windows/System32/notepad.exe"
     Ví dụ Output: "e3b0c44298fc1c149afbf4c8996fb924..." (hoặc None nếu không đọc được)
@@ -120,6 +122,7 @@ def compute_file_hash(path: Optional[str]) -> Optional[str]:
     with _hash_lock:
         cached = _hash_cache.get(path)
         if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            _hash_cache.move_to_end(path)
             return cached[2]
 
     h = hashlib.sha256()
@@ -133,7 +136,36 @@ def compute_file_hash(path: Optional[str]) -> Optional[str]:
     digest = h.hexdigest().lower()
     with _hash_lock:
         _hash_cache[path] = (st.st_mtime_ns, st.st_size, digest)
+        _hash_cache.move_to_end(path)
+        while len(_hash_cache) > _MAX_HASH_CACHE_SIZE:
+            _hash_cache.popitem(last=False)
     return digest
+
+
+def _match_app_rule(app: RunningApp, rules: list) -> tuple[dict, str] | None:
+    """Tìm luật ứng dụng khớp nhất với `app` theo thứ tự ưu tiên hash > path > name."""
+    if not rules:
+        return None
+    name_lower = (app.name or "").strip().lower()
+    path_lower = (app.exe_path or "").strip().lower()
+    has_hash_rule = any(r.get("match_type") == "hash" for r in rules)
+    file_hash = compute_file_hash(app.exe_path) if has_hash_rule else None
+
+    for match_type in ("hash", "path", "name"):
+        for rule in rules:
+            if rule.get("match_type") != match_type:
+                continue
+            value = str(rule.get("value", "")).strip().lower()
+            if not value:
+                continue
+            matched = (
+                (match_type == "hash" and file_hash is not None and file_hash == value)
+                or (match_type == "path" and path_lower == value)
+                or (match_type == "name" and name_lower == value)
+            )
+            if matched:
+                return rule, match_type
+    return None
 
 
 def evaluate_app(app: RunningApp, app_rules: dict) -> tuple[str, Optional[str], str]:
@@ -156,27 +188,11 @@ def evaluate_app(app: RunningApp, app_rules: dict) -> tuple[str, Optional[str], 
     rules = app_rules.get("rules") or []
     default_action = "block" if mode == "whitelist" else "allow"
 
-    name_lower = (app.name or "").strip().lower()
-    path_lower = (app.exe_path or "").strip().lower()
-    has_hash_rule = any(r.get("match_type") == "hash" for r in rules)
-    file_hash = compute_file_hash(app.exe_path) if has_hash_rule else None
-
-    for match_type in ("hash", "path", "name"):
-        for rule in rules:
-            if rule.get("match_type") != match_type:
-                continue
-            value = str(rule.get("value", "")).strip().lower()
-            if not value:
-                continue
-            matched = (
-                (match_type == "hash" and file_hash is not None and file_hash == value)
-                or (match_type == "path" and path_lower == value)
-                or (match_type == "name" and name_lower == value)
-            )
-            if matched:
-                action = str(rule.get("action", "allow")).lower()
-                reason = f"rule_{match_type}_{action}"
-                return action, str(rule.get("group") or "other"), reason
+    hit = _match_app_rule(app, rules)
+    if hit is not None:
+        rule, match_type = hit
+        action = str(rule.get("action", "allow")).lower()
+        return action, str(rule.get("group") or "other"), f"rule_{match_type}_{action}"
 
     reason = "whitelist_not_listed" if default_action == "block" else "default_allow"
     return default_action, "other", reason
@@ -192,28 +208,11 @@ def find_matched_app_rule_reason(app: RunningApp, app_rules: dict) -> Optional[s
     """
     if is_protected_process(app):
         return None
-    rules = app_rules.get("rules") or []
-    name_lower = (app.name or "").strip().lower()
-    path_lower = (app.exe_path or "").strip().lower()
-    has_hash_rule = any(r.get("match_type") == "hash" for r in rules)
-    file_hash = compute_file_hash(app.exe_path) if has_hash_rule else None
-
-    for match_type in ("hash", "path", "name"):
-        for rule in rules:
-            if rule.get("match_type") != match_type:
-                continue
-            value = str(rule.get("value", "")).strip().lower()
-            if not value:
-                continue
-            matched = (
-                (match_type == "hash" and file_hash is not None and file_hash == value)
-                or (match_type == "path" and path_lower == value)
-                or (match_type == "name" and name_lower == value)
-            )
-            if matched:
-                text = str(rule.get("reason") or "").strip()
-                return text or None
-    return None
+    hit = _match_app_rule(app, app_rules.get("rules") or [])
+    if hit is None:
+        return None
+    text = str(hit[0].get("reason") or "").strip()
+    return text or None
 
 
 def terminate_process(pid: int, grace_timeout: float = 2.0) -> bool:
@@ -296,8 +295,13 @@ class AppController:
             "group_quotas_min": {},
         }
 
+        running_apps = scan_running_processes()
+        alive_pids: set[int] = set()
         blocked: list[RunningApp] = []
-        for app in scan_running_processes():
+        cfg: dict | None = None
+
+        for app in running_apps:
+            alive_pids.add(app.pid)
             action, group, reason = evaluate_app(app, app_rules)
 
             if action == "allow" and group and self.screen_time_counter is not None:
@@ -317,7 +321,8 @@ class AppController:
                     if app.pid not in self._already_notified:
                         self._already_notified.add(app.pid)
                         self._notify_child(app, reason, custom_reason=custom_reason)
-                        cfg = load_config()
+                        if cfg is None:
+                            cfg = load_config()
                         enqueue_event(
                             event_type="blocked_app",
                             subject=app.name,
@@ -328,7 +333,7 @@ class AppController:
                         if self.on_block_event:
                             self.on_block_event(app, group, reason)
 
-        self._cleanup_notified_cache()
+        self._cleanup_notified_cache(alive_pids)
         return blocked
 
     @staticmethod
@@ -365,10 +370,12 @@ class AppController:
             },
         )
 
-    def _cleanup_notified_cache(self) -> None:
+    def _cleanup_notified_cache(self, alive_pids: set[int] | None = None) -> None:
         """Dọn khỏi tập `_already_notified` các PID đã thoát để tránh rò rỉ bộ nhớ."""
+        if not self._already_notified:
+            return
         try:
-            alive = {p.pid for p in psutil.process_iter(["pid"])}
+            alive = alive_pids if alive_pids is not None else {p.pid for p in psutil.process_iter(["pid"])}
             self._already_notified &= alive
         except Exception:
             pass

@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from typing import Any, Callable
 
-from agent.core.local_store import get_state, set_state
+from agent.core.local_store import get_states, set_states
 
 # Ngưỡng lệch giờ tối đa cho phép (giây) trước khi coi là bị chỉnh đồng hồ trái phép
 CLOCK_DRIFT_THRESHOLD_SEC = 120
@@ -84,8 +84,9 @@ class ClockGuard:
         Ví dụ Input: now_wall=1700001000.0, now_uptime=120.0
         Ví dụ Output: None (cập nhật _safe_anchor và phát cảnh báo nếu phát hiện chỉnh lùi giờ)
         """
-        prev_wall_raw = get_state("clock_last_wall_utc")
-        prev_uptime_raw = get_state("clock_last_uptime_sec")
+        states = get_states(["clock_last_wall_utc", "clock_last_uptime_sec"])
+        prev_wall_raw = states.get("clock_last_wall_utc")
+        prev_uptime_raw = states.get("clock_last_uptime_sec")
         if prev_wall_raw is None or prev_uptime_raw is None:
             return
         try:
@@ -118,8 +119,12 @@ class ClockGuard:
         Ví dụ Input: wall_ts=1700001000.0, uptime_sec=120.0
         Ví dụ Output: None
         """
-        set_state("clock_last_wall_utc", f"{wall_ts:.3f}")
-        set_state("clock_last_uptime_sec", f"{uptime_sec:.3f}")
+        set_states(
+            {
+                "clock_last_wall_utc": f"{wall_ts:.3f}",
+                "clock_last_uptime_sec": f"{uptime_sec:.3f}",
+            }
+        )
 
     def check(self) -> bool:
         """Kiểm tra xem đồng hồ hệ thống có bị nhảy lệch bất thường từ lần check trước không.

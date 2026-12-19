@@ -5,11 +5,12 @@ import platform
 import threading
 import time
 from collections.abc import Callable
+from contextlib import contextmanager
 
 import requests
-from shared.backoff import compute_backoff_with_jitter
 
 from agent.core.app_name_registry import get_pending_names, mark_names_synced
+from agent.core.backoff import compute_backoff_with_jitter
 from agent.core.cert_pinning import build_pinned_session, load_expected_fingerprint
 from agent.core.config import load_config, save_config
 from agent.core.event_queue import (
@@ -76,6 +77,23 @@ def _get_session(
     )
 
 
+@contextmanager
+def _session_scope(
+    verify_cert_path: str | None = None,
+    pinned_cert_path: str | None = None,
+    session: requests.Session | None = None,
+):
+    """Dùng session truyền vào hoặc tạo phiên TLS tạm và tự đóng khi xong."""
+    if session is not None:
+        yield session
+        return
+    http = _get_session(verify_cert_path, pinned_cert_path, None)
+    try:
+        yield http
+    finally:
+        http.close()
+
+
 # Các bước:
 # 1. Tạo session HTTP có SSL pinning và gửi POST `/enroll/device` kèm mã enroll, fingerprint và tên máy.
 # 2. Kiểm tra lỗi HTTP, lưu `device_id`, `child_id`, cặp token, khóa công khai Ed25519 và fingerprint vào config.
@@ -92,18 +110,18 @@ def enroll(
     Ví dụ Input: server_base_url="https://127.0.0.1:8443", code="AB12CD34"
     Ví dụ Output: {"device_id": "dev-1", "child_id": "child-1", "access_token": "..."}
     """
-    http = _get_session(verify_cert_path, pinned_cert_path, session)
-    resp = http.post(
-        f"{server_base_url.rstrip('/')}/enroll/device",
-        json={
-            "code": code,
-            "fingerprint": get_device_fingerprint(),
-            "device_name": device_name or platform.node(),
-        },
-        timeout=10,
-    )
-    resp.raise_for_status()
-    data = resp.json()
+    with _session_scope(verify_cert_path, pinned_cert_path, session) as http:
+        resp = http.post(
+            f"{server_base_url.rstrip('/')}/enroll/device",
+            json={
+                "code": code,
+                "fingerprint": get_device_fingerprint(),
+                "device_name": device_name or platform.node(),
+            },
+            timeout=10,
+        )
+        resp.raise_for_status()
+        data = resp.json()
 
     cfg = load_config()
     cfg.update(
@@ -144,17 +162,17 @@ def refresh_access_token(
         if expected_old_token is not None and current_token and current_token != expected_old_token:
             return current_token
 
-        http = _get_session(verify_cert_path, pinned_cert_path, session)
-        resp = http.post(
-            f"{server_base_url.rstrip('/')}/enroll/refresh",
-            json={"refresh_token": cfg["refresh_token"]},
-            timeout=10,
-        )
-        resp.raise_for_status()
-        new_token = resp.json()["access_token"]
-        cfg["access_token"] = new_token
-        save_config(cfg)
-        return new_token
+        with _session_scope(verify_cert_path, pinned_cert_path, session) as http:
+            resp = http.post(
+                f"{server_base_url.rstrip('/')}/enroll/refresh",
+                json={"refresh_token": cfg["refresh_token"]},
+                timeout=10,
+            )
+            resp.raise_for_status()
+            new_token = resp.json()["access_token"]
+            cfg["access_token"] = new_token
+            save_config(cfg)
+            return new_token
 
 
 # Các bước:
@@ -175,27 +193,28 @@ def call_with_auto_refresh(
         server_base_url="https://127.0.0.1:8443"
     Ví dụ Output: Đối tượng requests.Response với status_code=200
     """
-    http = _get_session(verify_cert_path, pinned_cert_path, session)
-    cfg = load_config()
-    current_token = cfg.get("access_token", "")
-    headers = dict(kwargs.pop("headers", {}))
-    headers["Authorization"] = f"Bearer {current_token}"
+    with _session_scope(verify_cert_path, pinned_cert_path, session) as http:
+        cfg = load_config()
+        current_token = cfg.get("access_token", "")
+        headers = dict(kwargs.pop("headers", {}))
+        headers["Authorization"] = f"Bearer {current_token}"
 
-    req_fn = getattr(http, method_name.lower())
-    resp = req_fn(url, headers=headers, **kwargs)
-    if resp.status_code == 401:
-        if resp.headers.get("X-Device-Revoked") == "1":
-            return resp
-        new_token = refresh_access_token(
-            server_base_url,
-            verify_cert_path=verify_cert_path,
-            pinned_cert_path=pinned_cert_path,
-            session=http,
-            expected_old_token=current_token,
-        )
-        headers["Authorization"] = f"Bearer {new_token}"
+        req_fn = getattr(http, method_name.lower())
         resp = req_fn(url, headers=headers, **kwargs)
-    return resp
+        if resp.status_code == 401:
+            headers_map = getattr(resp, "headers", None) or {}
+            if headers_map.get("X-Device-Revoked") == "1":
+                return resp
+            new_token = refresh_access_token(
+                server_base_url,
+                verify_cert_path=verify_cert_path,
+                pinned_cert_path=pinned_cert_path,
+                session=http,
+                expected_old_token=current_token,
+            )
+            headers["Authorization"] = f"Bearer {new_token}"
+            resp = req_fn(url, headers=headers, **kwargs)
+        return resp
 
 
 # Các bước:
@@ -365,6 +384,24 @@ class HeartbeatWorker(threading.Thread):
         self.stop_event = threading.Event()
         self.last_rtt_ms: float | None = None
         self.consecutive_failures = 0
+        self._owned_session: requests.Session | None = None
+        self._owned_session_fp: str | None = None
+
+    def _worker_session(self) -> requests.Session:
+        """Tái sử dụng một requests.Session (TLS keep-alive) cho các lần heartbeat định kỳ."""
+        if self.session is not None:
+            return self.session
+        expected_fp = None if self.pinned_cert_path else load_config().get("pinned_cert_sha256")
+        if self._owned_session is None or expected_fp != self._owned_session_fp:
+            if self._owned_session is not None:
+                self._owned_session.close()
+            self._owned_session = build_pinned_session(
+                pinned_cert_path=self.pinned_cert_path,
+                ca_cert_path=self.verify_cert_path,
+                expected_fingerprint=expected_fp,
+            )
+            self._owned_session_fp = expected_fp
+        return self._owned_session
 
     # Các bước:
     # 1. Lấy trạng thái từ `state_provider`, gửi heartbeat và cập nhật RTT, bộ đếm lỗi, `offline_tracker`.
@@ -380,6 +417,7 @@ class HeartbeatWorker(threading.Thread):
         if offline_since is None and self.offline_tracker is not None:
             offline_since = self.offline_tracker.get_offline_since_iso()
         started = time.perf_counter()
+        active_session = self._worker_session()
         try:
             data = send_heartbeat(
                 self.server_base_url,
@@ -389,7 +427,7 @@ class HeartbeatWorker(threading.Thread):
                 offline_since_iso=offline_since,
                 verify_cert_path=self.verify_cert_path,
                 pinned_cert_path=self.pinned_cert_path,
-                session=self.session,
+                session=active_session,
                 security_flags=state.get("security_flags") or None,
             )
             self.last_rtt_ms = (time.perf_counter() - started) * 1000.0
@@ -408,7 +446,7 @@ class HeartbeatWorker(threading.Thread):
                         self.policy_enforcer,
                         verify_cert_path=self.verify_cert_path,
                         pinned_cert_path=self.pinned_cert_path,
-                        session=self.session,
+                        session=active_session,
                     )
                     if applied and self.on_policy_updated is not None:
                         self.on_policy_updated(self.policy_enforcer.get_content())
@@ -423,9 +461,10 @@ class HeartbeatWorker(threading.Thread):
             return data
         except requests.HTTPError as exc:
             resp = getattr(exc, "response", None)
+            resp_headers = getattr(resp, "headers", None) or {} if resp is not None else {}
             if resp is not None and (
                 resp.status_code in (404, 410)
-                or resp.headers.get("X-Device-Revoked") == "1"
+                or resp_headers.get("X-Device-Revoked") == "1"
             ):
                 logger.warning(
                     "Thiết bị đã bị xóa/thu hồi trên Server (HTTP %s). Dừng theo dõi.",
@@ -478,8 +517,11 @@ class HeartbeatWorker(threading.Thread):
     # Các bước:
     # 1. Bật `self.stop_event` để dừng vòng lặp `HeartbeatWorker`.
     def stop(self) -> None:
-        """Báo hiệu dừng luồng HeartbeatWorker."""
+        """Báo hiệu dừng luồng HeartbeatWorker và đóng session nếu tự quản lý."""
         self.stop_event.set()
+        if self._owned_session is not None:
+            self._owned_session.close()
+            self._owned_session = None
 
 
 class EventSyncWorker(threading.Thread):
@@ -517,6 +559,24 @@ class EventSyncWorker(threading.Thread):
         self.offline_tracker = offline_tracker
         self.stop_event = threading.Event()
         self.consecutive_failures = 0
+        self._owned_session: requests.Session | None = None
+        self._owned_session_fp: str | None = None
+
+    def _worker_session(self) -> requests.Session:
+        """Tái sử dụng một requests.Session (TLS keep-alive) cho các lần đồng bộ sự kiện."""
+        if self.session is not None:
+            return self.session
+        expected_fp = None if self.pinned_cert_path else load_config().get("pinned_cert_sha256")
+        if self._owned_session is None or expected_fp != self._owned_session_fp:
+            if self._owned_session is not None:
+                self._owned_session.close()
+            self._owned_session = build_pinned_session(
+                pinned_cert_path=self.pinned_cert_path,
+                ca_cert_path=self.verify_cert_path,
+                expected_fingerprint=expected_fp,
+            )
+            self._owned_session_fp = expected_fp
+        return self._owned_session
 
     # Các bước:
     # 1. Lặp lấy từng lô sự kiện chờ đồng bộ (`get_pending_batch`) cho tới khi hết hoặc dừng.
@@ -530,6 +590,7 @@ class EventSyncWorker(threading.Thread):
         total_synced = 0
         url = f"{self.server_base_url.rstrip('/')}/events/batch"
 
+        active_session = self._worker_session()
         while not self.stop_event.is_set():
             batch = get_pending_batch(limit=self.batch_size, max_retries=self.max_retries)
             if not batch:
@@ -543,14 +604,14 @@ class EventSyncWorker(threading.Thread):
                     self.server_base_url,
                     verify_cert_path=self.verify_cert_path,
                     pinned_cert_path=self.pinned_cert_path,
-                    session=self.session,
+                    session=active_session,
                     json={"events": batch},
                     timeout=15,
                 )
                 if _is_permanent_rejection(resp):
                     # Server vẫn liên lạc được nhưng từ chối nội dung lô (vd 422): tách lẻ
                     # từng event để chỉ cách ly event lỗi, không làm mất cả lô hợp lệ.
-                    total_synced += self._sync_individually(url, batch)
+                    total_synced += self._sync_individually(url, batch, session=active_session)
                     self.consecutive_failures = 0
                     if self.offline_tracker is not None:
                         self.offline_tracker.record_success()
@@ -570,13 +631,13 @@ class EventSyncWorker(threading.Thread):
                 break
 
         if self.consecutive_failures == 0 and not self.stop_event.is_set():
-            self._sync_app_names()
+            self._sync_app_names(session=active_session)
         return total_synced
 
     # Các bước:
     # 1. Lấy tối đa 100 tên ứng dụng chưa đồng bộ từ `get_pending_names`.
     # 2. Gửi POST `/events/app-names`; nếu cả lô bị 4xx vĩnh viễn thì tách gửi lẻ từng mục và đánh dấu đã đồng bộ.
-    def _sync_app_names(self) -> int:
+    def _sync_app_names(self, session: requests.Session | None = None) -> int:
         """Gửi danh bạ tên app (đọc từ file .exe) lên Server; lỗi mạng chỉ thử lại lượt sau.
 
         Ví dụ Output: 2 (số cặp tên đã gửi xong)
@@ -590,7 +651,7 @@ class EventSyncWorker(threading.Thread):
             options = {
                 "verify_cert_path": self.verify_cert_path,
                 "pinned_cert_path": self.pinned_cert_path,
-                "session": self.session,
+                "session": session if session is not None else self.session,
                 "timeout": 15,
             }
             resp = call_with_auto_refresh(
@@ -619,13 +680,16 @@ class EventSyncWorker(threading.Thread):
     # Các bước:
     # 1. Duyệt từng sự kiện trong `batch` và gửi POST đơn lẻ lên `/events/batch`.
     # 2. Nếu bị 4xx vĩnh viễn thì gọi `quarantine_events` để cách ly; ngược lại gọi `mark_synced`.
-    def _sync_individually(self, url: str, batch: list[dict]) -> int:
+    def _sync_individually(
+        self, url: str, batch: list[dict], session: requests.Session | None = None
+    ) -> int:
         """Gửi lại từng event của lô bị từ chối; event bị 4xx vĩnh viễn sẽ bị cách ly.
 
         Ví dụ Input: batch=[event_hop_le, event_subject_la_url]
         Ví dụ Output: 1 (event hợp lệ đã đồng bộ, event lỗi bị cách ly khỏi hàng đợi)
         """
         synced = 0
+        active_session = session if session is not None else self.session
         for item in batch:
             key = item["idempotency_key"]
             resp = call_with_auto_refresh(
@@ -634,7 +698,7 @@ class EventSyncWorker(threading.Thread):
                 self.server_base_url,
                 verify_cert_path=self.verify_cert_path,
                 pinned_cert_path=self.pinned_cert_path,
-                session=self.session,
+                session=active_session,
                 json={"events": [item]},
                 timeout=15,
             )
@@ -680,5 +744,8 @@ class EventSyncWorker(threading.Thread):
     # Các bước:
     # 1. Bật `self.stop_event` để dừng vòng lặp `EventSyncWorker`.
     def stop(self) -> None:
-        """Báo hiệu dừng luồng EventSyncWorker."""
+        """Báo hiệu dừng luồng EventSyncWorker và đóng session nếu tự quản lý."""
         self.stop_event.set()
+        if self._owned_session is not None:
+            self._owned_session.close()
+            self._owned_session = None

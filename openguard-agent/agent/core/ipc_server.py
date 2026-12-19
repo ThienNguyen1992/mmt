@@ -8,12 +8,11 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from shared.network_constants import IPC_PORT
-
 from agent.core.dns_proxy.domain_matcher import normalize_reported_domain
 from agent.core.event_queue import enqueue_event
 from agent.core.local_store import get_connection
 from agent.core.logger import get_logger
+from agent.core.network_constants import IPC_PORT
 from agent.core.notifier import pop_pending_notifications
 
 logger = get_logger("ipc_server")
@@ -25,6 +24,10 @@ TODAY_SITES_LIMIT = 50
 PAGE_SIZE = 10
 
 
+# Các bước:
+# 1. Lấy mốc thời gian hiện tại (hoặc `now`) theo múi giờ máy cục bộ.
+# 2. Xác định mốc 00:00:00 đầu ngày và mốc đầu ngày kế tiếp (`+1 day`).
+# 3. Đổi cả hai mốc sang UTC và định dạng `%Y-%m-%d %H:%M:%S` để trả về.
 def _local_day_bounds_utc(now: datetime | None = None) -> tuple[str, str]:
     """Trả về [đầu ngày, cuối ngày) theo giờ máy, đổi sang UTC để so với cột `ts`.
 
@@ -43,6 +46,10 @@ def _local_day_bounds_utc(now: datetime | None = None) -> tuple[str, str]:
     )
 
 
+# Các bước:
+# 1. Phân tích chuỗi thời gian ISO (thay `Z` bằng `+00:00`), gắn múi giờ UTC nếu thiếu và chuyển sang giờ máy.
+# 2. Nếu lỗi phân tích kiểu hoặc giá trị thì trả về nguyên chuỗi ban đầu.
+# 3. Định dạng chuỗi kết quả theo `HH:MM dd/mm/yyyy` hoặc `HH:MM` tùy `with_date`.
 def _format_local_time(ts: str, with_date: bool = False) -> str:
     """Đổi mốc thời gian ISO (UTC) sang giờ máy, dạng "HH:MM" hoặc "HH:MM dd/mm/yyyy".
 
@@ -59,6 +66,8 @@ def _format_local_time(ts: str, with_date: bool = False) -> str:
     return moment.strftime("%H:%M %d/%m/%Y" if with_date else "%H:%M")
 
 
+# Các bước:
+# 1. Đọc và trả về giá trị timestamp heartbeat mới nhất từ biến `_last_tray_heartbeat`.
 def get_last_tray_heartbeat() -> float:
     """Trả về Unix timestamp lần cuối nhận được tín hiệu heartbeat từ Tray UI.
 
@@ -67,6 +76,9 @@ def get_last_tray_heartbeat() -> float:
     return _last_tray_heartbeat["ts"]
 
 
+# Các bước:
+# 1. Thử nạp `run_full_diagnostics` từ `agent.core.network_diag` và thực thi chẩn đoán mạng.
+# 2. Nếu chưa có mô-đun (`ImportError`), trả về dict trạng thái chờ `pending_e10_network_diag`.
 def handle_diagnostics_request() -> dict:
     """Chẩn đoán mạng qua IPC (ARP, Ping gateway/WAN, kiểm tra cổng TCP máy chủ).
 
@@ -80,6 +92,9 @@ def handle_diagnostics_request() -> dict:
         return {"status": "diagnostics_ready", "details": "pending_e10_network_diag"}
 
 
+# Các bước:
+# 1. Thử nạp `verify_ipc_token` từ `agent.core.ipc_token` và xác thực chuỗi `token`.
+# 2. Nếu mô-đun chưa tồn tại (`ImportError`), tạm trả về `True`.
 def _verify_token(token: str) -> bool:
     """Xác thực chuỗi X-IPC-Token nhận được từ Tray UI thông qua `ipc_token`.
 
@@ -99,13 +114,30 @@ class IPCHandler(BaseHTTPRequestHandler):
 
     runtime = None  # được gắn trên class con bởi IPCServer
 
+    # Các bước:
+    # 1. Bỏ qua không ghi log HTTP mặc định để tránh lỗi stdout trong Windows Service.
     def log_message(self, format, *args):  # noqa: A002
         """Tắt ghi log HTTP mặc định ra stdout nhằm tránh lỗi trong Windows Service.
 
         Ví dụ Input: format="%s %s %s", args=("GET", "/status", "200")
         Ví dụ Output: None
         """
-        pass  # tránh ghi stdout trong Windows Service
+        # tránh ghi stdout trong Windows Service
+
+    # Các bước:
+    # 1. Tuần tự hóa `body` thành chuỗi JSON UTF-8.
+    # 2. Gửi mã trạng thái HTTP `code`, header `Content-Type` và `Content-Length`.
+    # 3. Ghi toàn bộ payload byte ra `self.wfile`.
+    def _drain_small_body(self) -> None:
+        """Đọc bỏ body nhỏ trên POST trước khi đóng kết nối lỗi để tránh TCP RST trên Windows."""
+        if self.command != "POST":
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return
+        if 0 < length <= 65536:
+            self.rfile.read(length)
 
     def _send_json(self, code: int, body: dict) -> None:
         """Gửi phản hồi JSON UTF-8 kèm HTTP status code và header Content-Length.
@@ -117,9 +149,16 @@ class IPCHandler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
+        if code >= 400:
+            self.send_header("Connection", "close")
+            self.close_connection = True
         self.end_headers()
         self.wfile.write(raw)
 
+    # Các bước:
+    # 1. Đọc token từ header `X-IPC-Token`; nếu thiếu và `allow_query_token=True` thì lấy từ query `?token=`.
+    # 2. Gọi `_verify_token(token)`; nếu không hợp lệ thì trả HTTP 401 và `False`.
+    # 3. Trả về `True` khi xác thực thành công.
     def _check_auth(self, allow_query_token: bool = False) -> bool:
         """Kiểm tra xác thực `X-IPC-Token` (hoặc `?token=` nếu cho phép); trả 401 nếu sai.
 
@@ -131,10 +170,15 @@ class IPCHandler(BaseHTTPRequestHandler):
             qs = parse_qs(urlparse(self.path).query)
             token = (qs.get("token") or [""])[0]
         if not _verify_token(token):
+            self._drain_small_body()
             self._send_json(401, {"ok": False, "error": "IPC token không hợp lệ"})
             return False
         return True
 
+    # Các bước:
+    # 1. Phân tích đường dẫn URL; nếu là `/transparency` thì kiểm tra auth (cho phép query token) và trả trang HTML.
+    # 2. Với các endpoint còn lại, kiểm tra auth qua header `X-IPC-Token`.
+    # 3. Định tuyến tới `/status`, `/notifications`, `/today-usage`, `/diagnostics` hoặc trả 404 nếu không khớp.
     def do_GET(self) -> None:  # noqa: N802
         """Xử lý các endpoint GET: `/transparency`, `/status`, `/notifications`, `/today-usage`,
         và `/diagnostics`.
@@ -160,13 +204,25 @@ class IPCHandler(BaseHTTPRequestHandler):
         else:
             self._send_json(404, {"ok": False, "error": "Không tìm thấy endpoint IPC"})
 
+    # Các bước:
+    # 1. Kiểm tra xác thực IPC token, đọc `Content-Length` và parse JSON body (trả 400 nếu lỗi JSON).
+    # 2. Nếu `/tray/heartbeat`: cập nhật timestamp heartbeat, telemetry trên runtime và trả về trạng thái khóa.
+    # 3. Nếu `/request-extra-time`: kiểm tra số phút hợp lệ, đếm số lượt đã xin trong ngày theo giới hạn và ghi sự kiện `unlock_request`.
+    # 4. Nếu `/report-wrong-block`: chuẩn hóa tên miền, ghi sự kiện `wrong_block:<domain>` hoặc trả 404 nếu sai endpoint.
     def do_POST(self) -> None:  # noqa: N802
         """Xử lý các endpoint POST: `/tray/heartbeat`, `/request-extra-time`,
         và `/report-wrong-block`.
         """
         if not self._check_auth():
             return
-        length = int(self.headers.get("Content-Length", "0"))
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self._send_json(400, {"ok": False, "error": "Content-Length không hợp lệ"})
+            return
+        if length < 0 or length > 65536:
+            self._send_json(413, {"ok": False, "error": "Payload IPC quá lớn"})
+            return
         raw = self.rfile.read(length).decode("utf-8") if length else "{}"
         try:
             body = json.loads(raw)
@@ -192,7 +248,7 @@ class IPCHandler(BaseHTTPRequestHandler):
                 },
             )
         elif path == "/request-extra-time":
-            from shared.request_limits import max_extra_time_requests_for_time
+            from agent.shared_utils.request_limits import max_extra_time_requests_for_time
 
             try:
                 minutes = min(max(int(body.get("minutes", 15)), 1), 240)
@@ -253,6 +309,10 @@ class IPCHandler(BaseHTTPRequestHandler):
         else:
             self._send_json(404, {"ok": False, "error": "Không tìm thấy endpoint IPC"})
 
+    # Các bước:
+    # 1. Mở kết nối SQLite và truy vấn `pending_events` trong ngày hôm nay theo 3 nhóm riêng biệt.
+    # 2. Gộp bằng `UNION ALL` nhóm ứng dụng (top 30 theo thời lượng), tên miền (top 50 theo số lần) và mục bị chặn (top 30).
+    # 3. Chuyển các dòng kết quả thành list dict và trả về dưới khóa `items`.
     def _query_today_usage(self) -> dict:
         """Truy vấn hoạt động trong ngày từ `pending_events`, mỗi nhóm có hạn mức RIÊNG.
 
@@ -283,6 +343,10 @@ class IPCHandler(BaseHTTPRequestHandler):
                 """).fetchall()
         return {"items": [dict(r) for r in rows]}
 
+    # Các bước:
+    # 1. Lấy khoảng thời gian `[start, end)` của ngày hôm nay theo giờ máy đổi sang UTC.
+    # 2. Đếm tổng số tên miền `domain_query` duy nhất để tính tổng số trang và chuẩn hóa `page`.
+    # 3. Truy vấn danh sách tên miền theo trang (sắp xếp theo lượt giảm dần), định dạng `last_label` và trả về dict phân trang.
     def _query_today_sites(self, page: int = 1) -> dict:
         """Đếm lượt vào từng trang web trong NGÀY HÔM NAY (giờ máy), có phân trang.
 
@@ -324,6 +388,10 @@ class IPCHandler(BaseHTTPRequestHandler):
             ],
         }
 
+    # Các bước:
+    # 1. Xây dựng điều kiện lọc `blocked_app`/`blocked_domain` cho toàn bộ lịch sử hoặc chỉ trong ngày hôm nay.
+    # 2. Đếm tổng số bản ghi, tính số trang và truy vấn danh sách lượt chặn mới nhất theo `LIMIT`/`OFFSET`.
+    # 3. Giải mã tên hiển thị ứng dụng (nếu là `blocked_app`), định dạng nhãn thời gian và trả về dict phân trang.
     def _query_today_blocked(self, page: int = 1, all_time: bool = False) -> dict:
         """Lấy từng lượt bị chặn, mới nhất trước, có phân trang.
 
@@ -371,6 +439,10 @@ class IPCHandler(BaseHTTPRequestHandler):
             )
         return {"page": page, "pages": pages, "total": int(total or 0), "items": items}
 
+    # Các bước:
+    # 1. Lấy lịch sử policy của `device_id` từ SQLite và lọc các bản ghi có `content_json` hợp lệ.
+    # 2. Tính phân trang và lấy lát cắt các bản ghi thuộc trang `page`.
+    # 3. So sánh từng bản ghi với phiên bản liền trước qua `summarize_policy_change` và trả về danh sách thay đổi.
     def _query_policy_history(self, page: int = 1) -> dict:
         """Lấy lịch sử đổi luật của bố mẹ (toàn bộ thời gian), mới nhất trước, 10 mục/trang.
 
@@ -411,12 +483,18 @@ class IPCHandler(BaseHTTPRequestHandler):
             )
         return {"page": page, "pages": pages, "total": total, "items": items}
 
+    # Các bước:
+    # 1. Phân tích query string của URL để lấy số trang cho `sites_page`, `blocked_page`, `policy_page` và token xác thực.
+    # 2. Truy vấn dữ liệu lịch sử trang web, mục bị chặn, lịch sử policy và dữ liệu sử dụng hôm nay.
+    # 3. Kết xuất HTML bằng `render_today_page`, mã hóa UTF-8 và gửi phản hồi HTTP 200.
     def _serve_transparency_html(self) -> None:
         """Kết xuất trang "Hôm nay em đã dùng gì?" cho trẻ (tiếng Việt, có hình minh họa)."""
         from agent.tray.kid_text import render_today_page
 
         qs = parse_qs(urlparse(self.path).query)
 
+        # Các bước:
+        # 1. Đọc tham số trang `name` từ query string `qs` và ép về số nguyên >= 1 (mặc định 1 nếu lỗi).
         def page_of(name: str) -> int:
             try:
                 return max(1, int((qs.get(name) or ["1"])[0]))
@@ -445,6 +523,9 @@ class IPCHandler(BaseHTTPRequestHandler):
 class IPCServer:
     """Vỏ bọc ThreadingHTTPServer chạy IPC nội bộ trên 127.0.0.1."""
 
+    # Các bước:
+    # 1. Lưu tham chiếu `runtime` và tạo class con `BoundIPCHandler` gắn thuộc tính `runtime`.
+    # 2. Khởi tạo `ThreadingHTTPServer` lắng nghe trên `127.0.0.1:port` và lưu cổng thực tế vào `self.port`.
     def __init__(self, runtime, port: int = IPC_PORT):
         """Khởi tạo HTTP server IPC gắn với `runtime` tại cổng loopback chỉ định.
 
@@ -457,6 +538,9 @@ class IPCServer:
         self.port = int(self._httpd.server_address[1])
         self._thread: threading.Thread | None = None
 
+    # Các bước:
+    # 1. Tạo và khởi chạy luồng daemon `IPCServer` gọi `self._httpd.serve_forever`.
+    # 2. Ghi log thông báo địa chỉ lắng nghe `http://127.0.0.1:<port>`.
     def start(self) -> None:
         """Khởi động luồng daemon lắng nghe kết nối IPC HTTP."""
         self._thread = threading.Thread(
@@ -467,6 +551,8 @@ class IPCServer:
         self._thread.start()
         logger.info("IPC HTTP server lắng nghe tại http://127.0.0.1:%s", self.port)
 
+    # Các bước:
+    # 1. Gọi `self._httpd.shutdown()` để dừng vòng lặp phục vụ và `server_close()` để đóng socket.
     def stop(self) -> None:
         """Ngừng vòng lặp phục vụ và đóng socket của IPC HTTP server."""
         self._httpd.shutdown()

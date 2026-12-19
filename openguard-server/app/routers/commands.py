@@ -10,11 +10,11 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.core.csrf import csrf_protect
 from app.core.deps import get_current_parent
+from app.core.helpers import get_client_ip, get_owned_device
 from app.core.security import decode_access_token
 from app.core.ws_manager import manager
 from app.database import get_db
 from app.models.audit import AuditLog
-from app.models.child import Child
 from app.models.device import Device
 from app.models.parent import Parent
 
@@ -37,15 +37,13 @@ def _authenticate_ws(websocket: WebSocket, db: Session) -> Device | None:
     """
     auth_header = websocket.headers.get("authorization", "")
     token = auth_header.removeprefix("Bearer ").strip() if auth_header.startswith("Bearer ") else ""
-    print(f"Authenticating WebSocket: token={token}, query_params={websocket.query_params}")
-    
+
     if not token:
         token = websocket.query_params.get("token", "")
     if not token:
         return None
     try:
         payload = decode_access_token(token)
-        print(f"Decoded access token payload: {payload}")
     except PyJWTError:
         return None
     if payload.get("type") != "access":
@@ -75,14 +73,11 @@ async def websocket_endpoint(websocket: WebSocket, device_id: str):
     db = next(db_gen)
     try:
         device = _authenticate_ws(websocket, db)
-        print(f"WebSocket connected: device_id={device_id}, authenticated={bool(device)}")
     finally:
         try:
             next(db_gen)
         except StopIteration:
             pass
-
-    print(f"Device from DB: {device.id if device else None}, device_id param: {device_id}")
 
     if not device or device.id != device_id:
         await websocket.close(code=4401)
@@ -125,14 +120,7 @@ async def send_emergency_command(
         {"delivered": True, "command": {"type": "lock_now", "issued_at": "2026-..."}}
         (delivered=False nghĩa là lệnh đã được xếp hàng chờ thiết bị kết nối lại)
     """
-    device = (
-        db.query(Device)
-        .join(Child)
-        .filter(Device.id == device_id, Child.parent_id == parent.id)
-        .first()
-    )
-    if not device:
-        raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị")
+    device = get_owned_device(db, device_id, parent.id)
 
     if command.get("type") not in ALLOWED_EMERGENCY_COMMANDS:
         raise HTTPException(status_code=422, detail="Loại lệnh khẩn không hợp lệ")
@@ -144,7 +132,7 @@ async def send_emergency_command(
     # Thiết bị offline -> xếp hàng, giao qua WebSocket khi kết nối lại hoặc qua Heartbeat
     sent = await manager.enqueue_or_send_command(device_id, payload)
 
-    ip = request.client.host if request.client else "unknown"
+    ip = get_client_ip(request)
     db.add(
         AuditLog(
             parent_id=parent.id,

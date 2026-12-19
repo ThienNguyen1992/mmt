@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from app.core.csrf import csrf_protect, validate_csrf_value
+from app.core.csrf import csrf_protect, verify_csrf_token
 from app.core.dashboard_auth import (
     SESSION_COOKIE_NAME,
     get_current_viewer,
@@ -16,6 +16,7 @@ from app.core.dashboard_auth import (
     get_optional_parent,
 )
 from app.core.deps import get_current_parent
+from app.core.helpers import as_utc, get_client_ip, get_owned_device
 from app.database import get_db
 from app.models.audit import AuditLog
 from app.models.child import Child, has_duplicate_child_name
@@ -45,8 +46,7 @@ def _is_device_online(last_seen_at: datetime | None, now: datetime) -> bool:
     """
     if last_seen_at is None:
         return False
-    seen = last_seen_at if last_seen_at.tzinfo else last_seen_at.replace(tzinfo=timezone.utc)
-    return (now - seen).total_seconds() <= ONLINE_THRESHOLD_SEC
+    return (now - as_utc(last_seen_at)).total_seconds() <= ONLINE_THRESHOLD_SEC
 
 
 # Web
@@ -70,6 +70,8 @@ def api_me(
         "parent_id": viewer.parent_id,
         "email": parent.email if parent else "",
         "role": viewer.role,
+        "child_id": viewer.child_id,
+        "totp_enabled": bool(parent.totp_enabled) if parent else False,
         "csrf_token": get_form_csrf(request),
     }
 
@@ -96,12 +98,10 @@ def api_overview(
             status_code=403, detail="Chỉ tài khoản phụ huynh mới được xem tổng quan trẻ"
         )
     now = datetime.now(timezone.utc)
-    children = (
-        db.query(Child)
-        .filter(Child.parent_id == viewer.parent_id)
-        .order_by(Child.created_at)
-        .all()
-    )
+    children_q = db.query(Child).filter(Child.parent_id == viewer.parent_id)
+    if viewer.role == "child-view" and viewer.child_id:
+        children_q = children_q.filter(Child.id == viewer.child_id)
+    children = children_q.order_by(Child.created_at).all()
     child_ids = [c.id for c in children]
 
     pending_requests_count = 0
@@ -124,13 +124,18 @@ def api_overview(
         if expired_any:
             db.commit()
 
+    devices_by_child: dict[str, list[Device]] = {cid: [] for cid in child_ids}
+    if child_ids:
+        for dev in (
+            db.query(Device)
+            .filter(Device.child_id.in_(child_ids), Device.is_active == True)  # noqa: E712
+            .all()
+        ):
+            devices_by_child[dev.child_id].append(dev)
+
     items = []
     for child in children:
-        devices = (
-            db.query(Device)
-            .filter(Device.child_id == child.id, Device.is_active == True)  # noqa: E712
-            .all()
-        )
+        devices = devices_by_child.get(child.id, [])
         items.append(
             {
                 "id": child.id,
@@ -150,7 +155,7 @@ def api_overview(
     return {
         "children": items,
         "pending_requests_count": pending_requests_count,
-        "alerts": _fetch_unread_alerts(db, child_ids),
+        "alerts": [] if viewer.role == "child-view" else _fetch_unread_alerts(db, child_ids),
     }
 
 # Bước 1: Trả về rỗng nếu child_ids trống
@@ -181,11 +186,7 @@ def _fetch_unread_alerts(db: Session, child_ids: list[str]) -> list[dict]:
     )
     result = []
     for alert, device, child in rows:
-        ts = (
-            alert.created_at
-            if alert.created_at.tzinfo
-            else alert.created_at.replace(tzinfo=timezone.utc)
-        )
+        ts = as_utc(alert.created_at)
         result.append(
             {
                 "id": alert.id,
@@ -215,6 +216,8 @@ def api_list_device_alerts(
     Ví dụ Output:
         {"alerts": [{"id": "a-1", "device_name": "PC-BeAn", ...}]}
     """
+    if viewer.role == "child-view":
+        return {"alerts": []}
     child_ids = [
         row[0]
         for row in db.query(Child.id).filter(Child.parent_id == viewer.parent_id).all()
@@ -271,9 +274,7 @@ async def api_create_child(
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập tài khoản phụ huynh")
     sess_token = request.cookies.get(SESSION_COOKIE_NAME, "")
-    csrf_val = request.headers.get("X-CSRF-Token", "")
-    if not validate_csrf_value(csrf_val, sess_token):
-        raise HTTPException(status_code=403, detail="CSRF token không hợp lệ")
+    verify_csrf_token(request, sess_token)
 
     body = await request.json()
     cleaned_name = str(body.get("name", "")).strip()
@@ -289,7 +290,7 @@ async def api_create_child(
     db.add(child)
     db.flush()
 
-    ip = request.client.host if request.client else "unknown"
+    ip = get_client_ip(request)
     db.add(
         AuditLog(
             parent_id=parent.id,
@@ -322,14 +323,7 @@ def api_get_device_policy(
     """
     if parent is None:
         raise HTTPException(status_code=401, detail="Cần đăng nhập tài khoản phụ huynh")
-    device = (
-        db.query(Device)
-        .join(Child)
-        .filter(Device.id == device_id, Child.parent_id == parent.id)
-        .first()
-    )
-    if not device:
-        raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị")
+    device = get_owned_device(db, device_id, parent.id)
     policy = get_latest_policy(db, device_id)
     content = json.loads(policy.content_json) if policy else PolicyContent().model_dump()
     return {

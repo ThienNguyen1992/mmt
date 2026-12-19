@@ -47,3 +47,23 @@ class RefreshToken(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
+
+
+class ChildViewCode(Base):
+    """Mã 8 ký tự dùng 1 lần để trẻ đăng nhập phiên Web Dashboard chỉ đọc (`child-view`)."""
+
+    __tablename__ = "child_view_codes"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=gen_uuid)
+    code: Mapped[str] = mapped_column(String(16), unique=True, nullable=False, index=True)
+    parent_id: Mapped[str] = mapped_column(
+        String, ForeignKey("parents.id", ondelete="CASCADE"), nullable=False
+    )
+    child_id: Mapped[str] = mapped_column(
+        String, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )

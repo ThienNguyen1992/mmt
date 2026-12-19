@@ -11,7 +11,7 @@ import threading
 import time
 from typing import Callable, Iterable
 
-from shared.app_names import (
+from agent.shared_utils.app_names import (
     APP_DISPLAY_NAMES,
     _read_windows_file_description,
     resolve_app_display_name,

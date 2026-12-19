@@ -86,6 +86,7 @@ export default function AuditPage({ childId = "" }) {
               <th>{t("timeCol")}</th>
               <th>{t("roleCol")}</th>
               <th>{t("actionCol")}</th>
+              <th>{t("oldValueCol")}</th>
               <th>{t("newValueCol")}</th>
               <th>{t("ipCol")}</th>
             </tr>
@@ -93,7 +94,7 @@ export default function AuditPage({ childId = "" }) {
           <tbody>
             {visibleLogs.length === 0 ? (
               <tr>
-                <td colSpan={5} className="empty-cell">
+                <td colSpan={6} className="empty-cell">
                   {t("noAuditRecords")}
                 </td>
               </tr>
@@ -103,6 +104,16 @@ export default function AuditPage({ childId = "" }) {
                   <td>{new Date(l.created_at).toLocaleString(lang === "vi" ? "vi-VN" : "en-US")}</td>
                   <td>{roleLabels[l.actor_role] || l.actor_role}</td>
                   <td title={l.action}>{formatActionLabel(l.action)}</td>
+                  <td>
+                    {l.old_value ? (
+                      <details className="json-cell">
+                        <summary>{t("viewDetails")}</summary>
+                        <pre>{prettyValue(l.old_value)}</pre>
+                      </details>
+                    ) : (
+                      <span className="muted-xs">—</span>
+                    )}
+                  </td>
                   <td>
                     {l.new_value ? (
                       <details className="json-cell">

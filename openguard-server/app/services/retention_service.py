@@ -12,6 +12,7 @@ from app.models.audit import AuditLog
 from app.models.child_request import ChildRequest
 from app.models.device_alert import DeviceAlert
 from app.models.event import Event
+from app.models.reward_task import RewardTask
 
 # Số ngày lưu trữ dữ liệu tối đa mặc định trước khi tự động xóa vĩnh viễn.
 DEFAULT_RETENTION_DAYS = 90
@@ -49,12 +50,18 @@ def purge_expired_records(
         .filter(DeviceAlert.created_at < cutoff)
         .delete(synchronize_session=False)
     )
+    deleted_rewards = (
+        db.query(RewardTask)
+        .filter(RewardTask.created_at < cutoff)
+        .delete(synchronize_session=False)
+    )
     db.commit()
     return {
         "events_deleted": int(deleted_events),
         "audit_logs_deleted": int(deleted_audits),
         "child_requests_deleted": int(deleted_requests),
         "device_alerts_deleted": int(deleted_alerts),
+        "reward_tasks_deleted": int(deleted_rewards),
     }
 
 
@@ -83,5 +90,5 @@ async def run_retention_loop(
             db.close()
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=interval_sec)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             continue

@@ -9,7 +9,6 @@ from app.config import settings
 csrf_serializer = URLSafeTimedSerializer(settings.secret_key, salt="csrf-protection")
 
 
-# Done
 def generate_csrf_token(session_token: str) -> str:
     """Sinh CSRF token gắn chặt với session_token hiện tại.
 
@@ -18,7 +17,6 @@ def generate_csrf_token(session_token: str) -> str:
     """
     return csrf_serializer.dumps(session_token)
 
-# Done
 def validate_csrf_value(csrf_value: str | None, session_token: str) -> bool:
     """Kiểm tra CSRF token khớp session_token và chưa quá hạn phiên.
 
@@ -38,7 +36,6 @@ def validate_csrf_value(csrf_value: str | None, session_token: str) -> bool:
         return False
 
 
-# Done
 def verify_csrf_token(
     request: Request,
     session_token: str,
@@ -54,7 +51,6 @@ def verify_csrf_token(
         raise HTTPException(status_code=403, detail="CSRF token thiếu hoặc không hợp lệ")
 
 
-# Done
 def csrf_protect(request: Request) -> None:
     """Dependency bảo vệ mọi API ghi (POST/PUT/DELETE/PATCH) bằng header X-CSRF-Token.
 

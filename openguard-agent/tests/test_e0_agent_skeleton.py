@@ -1,14 +1,13 @@
 import logging
 
-from shared.network_constants import (
+from agent.core.config import load_config, save_config
+from agent.core.logger import get_logger
+from agent.core.network_constants import (
     ALL_COMPONENTS,
     DNS_PROXY_PORT,
     HTTPS_API_PORT,
     IPC_PORT,
 )
-
-from agent.core.config import load_config, save_config
-from agent.core.logger import get_logger
 
 
 def test_network_constants_consistent():

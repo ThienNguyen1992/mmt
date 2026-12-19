@@ -16,6 +16,9 @@ logger = get_logger("tray.notification_poller")
 class NotificationPoller:
     """Định kỳ gọi ``GET /notifications`` kèm ``X-IPC-Token`` để hiển thị pop-up NT4 cho trẻ."""
 
+    # Các bước:
+    # 1. Lưu URL IPC đã bỏ dấu "/" cuối, hàm lấy token, callback thông báo, chu kỳ polling, session HTTP và cờ use_tk.
+    # 2. Khởi tạo _stop_event (threading.Event) và biến _thread = None để quản lý luồng nền.
     def __init__(
         self,
         ipc_base_url: str,
@@ -40,6 +43,12 @@ class NotificationPoller:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
+    # Các bước:
+    # 1. Lấy token từ token_provider(); nếu rỗng thì trả về danh sách rỗng.
+    # 2. Gửi HTTP GET tới /notifications kèm header X-IPC-Token và timeout 3 giây; nếu status != 200 thì trả về [].
+    # 3. Đọc danh sách notifications từ JSON, định dạng từng thông báo qua format_nt4_popup().
+    # 4. Gọi on_notification nếu có, ngược lại hiển thị pop-up bất đồng bộ bằng show_popup_async().
+    # 5. Trả về danh sách thông báo nhận được (hoặc [] nếu có ngoại lệ).
     def poll_once(self) -> list[dict]:
         """Gọi ``GET /notifications`` một lần, định dạng và hiển thị từng thông báo nhận được.
 
@@ -74,6 +83,9 @@ class NotificationPoller:
             logger.debug("Poll notifications lỗi: %s", exc)
             return []
 
+    # Các bước:
+    # 1. Kiểm tra nếu _thread đã tồn tại và đang chạy thì thoát sớm.
+    # 2. Xóa cờ _stop_event, tạo daemon thread mới chạy _run_loop và khởi động luồng.
     def start(self) -> None:
         """Khởi chạy luồng nền ``tray-notif-poller`` nếu chưa chạy.
 
@@ -88,6 +100,9 @@ class NotificationPoller:
         )
         self._thread.start()
 
+    # Các bước:
+    # 1. Đặt cờ _stop_event để báo hiệu vòng lặp dừng lại.
+    # 2. Nếu _thread đang chạy thì gọi join(timeout=2.0) để chờ luồng kết thúc.
     def stop(self) -> None:
         """Dừng luồng thăm dò thông báo và chờ tối đa 2 giây để luồng kết thúc.
 
@@ -98,6 +113,8 @@ class NotificationPoller:
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
 
+    # Các bước:
+    # 1. Chờ theo chu kỳ interval_sec trên _stop_event; nếu chưa bị dừng thì gọi poll_once() và lặp lại.
     def _run_loop(self) -> None:
         """Vòng lặp định kỳ gọi ``poll_once()`` theo chu kỳ ``interval_sec`` cho đến khi dừng.
 

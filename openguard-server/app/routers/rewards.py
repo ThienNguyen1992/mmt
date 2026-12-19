@@ -1,0 +1,325 @@
+"""Router quản lý nhiệm vụ thưởng giờ khi trẻ hoàn thành công việc (F1 - CÓ THÌ TỐT)."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy.orm import Session
+
+from app.core.csrf import csrf_protect
+from app.core.dashboard_auth import get_current_viewer
+from app.core.deps import get_current_device, get_current_parent
+from app.core.helpers import get_client_ip, get_owned_child
+from app.core.ws_manager import manager
+from app.database import get_db
+from app.models.audit import AuditLog
+from app.models.child import Child
+from app.models.device import Device
+from app.models.event import Event, EventType
+from app.models.misc import Session as SessionModel
+from app.models.parent import Parent
+from app.models.reward_task import RewardTask
+from app.schemas.reward import (
+    RewardTaskCreateRequest,
+    RewardTaskReviewRequest,
+    RewardTaskSubmitRequest,
+)
+
+router = APIRouter(prefix="/rewards", tags=["rewards"])
+
+
+def _serialize_task(task: RewardTask, child_name: str = "") -> dict:
+    return {
+        "id": task.id,
+        "child_id": task.child_id,
+        "child_name": child_name,
+        "title": task.title,
+        "description": task.description,
+        "reward_minutes": task.reward_minutes,
+        "status": task.status,
+        "child_note": task.child_note,
+        "parent_note": task.parent_note,
+        "created_at": task.created_at.isoformat() if task.created_at else None,
+        "completed_at": task.completed_at.isoformat() if task.completed_at else None,
+        "reviewed_at": task.reviewed_at.isoformat() if task.reviewed_at else None,
+    }
+
+
+@router.get("/device")
+def list_device_reward_tasks(
+    db: Session = Depends(get_db),
+    device: Device = Depends(get_current_device),
+):
+    """Agent lấy danh sách nhiệm vụ của trẻ gắn với thiết bị để hiển thị minh bạch trên Tray."""
+    rows = (
+        db.query(RewardTask)
+        .filter(RewardTask.child_id == device.child_id)
+        .order_by(RewardTask.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    return {"items": [_serialize_task(r) for r in rows]}
+
+
+@router.post("/device/{task_id}/submit")
+def submit_device_reward_task(
+    task_id: str,
+    payload: RewardTaskSubmitRequest | None = None,
+    db: Session = Depends(get_db),
+    device: Device = Depends(get_current_device),
+):
+    """Agent Tray thay mặt trẻ báo đã hoàn thành nhiệm vụ được giao."""
+    task = (
+        db.query(RewardTask)
+        .filter(RewardTask.id == task_id, RewardTask.child_id == device.child_id)
+        .first()
+    )
+    if not task:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ")
+    if task.status != "assigned":
+        raise HTTPException(status_code=409, detail="Nhiệm vụ này đã được gửi hoặc xử lý")
+
+    now = datetime.now(timezone.utc)
+    task.status = "completed_pending"
+    task.child_note = (payload.child_note or "").strip() or None if payload else None
+    task.completed_at = now
+    db.commit()
+    return _serialize_task(task)
+
+
+@router.get("")
+def list_reward_tasks(
+    child_id: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+    viewer: SessionModel = Depends(get_current_viewer),
+):
+    """Liệt kê nhiệm vụ thưởng giờ cho phụ huynh hoặc trẻ (chống IDOR ở tầng truy vấn)."""
+    if viewer.role == "admin":
+        raise HTTPException(status_code=403, detail="Quản trị viên không xem dữ liệu của trẻ")
+    if viewer.role == "child-view" and viewer.child_id:
+        if child_id and child_id != viewer.child_id:
+            raise HTTPException(
+                status_code=403, detail="Chế độ trẻ em chỉ xem được nhiệm vụ của chính mình"
+            )
+        target_child_id = viewer.child_id
+    else:
+        target_child_id = child_id
+
+    q = db.query(RewardTask, Child).join(Child, RewardTask.child_id == Child.id).filter(
+        Child.parent_id == viewer.parent_id
+    )
+    if target_child_id:
+        q = q.filter(RewardTask.child_id == target_child_id)
+
+    rows = q.order_by(RewardTask.created_at.desc()).limit(100).all()
+    return {"items": [_serialize_task(task, child.name) for task, child in rows]}
+
+
+@router.post("", status_code=201, dependencies=[Depends(csrf_protect)])
+def create_reward_task(
+    request: Request,
+    payload: RewardTaskCreateRequest,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    """Phụ huynh giao một nhiệm vụ thưởng giờ mới cho trẻ."""
+    child = get_owned_child(db, payload.child_id, parent.id)
+
+    task = RewardTask(
+        parent_id=parent.id,
+        child_id=child.id,
+        title=payload.title,
+        description=(payload.description or "").strip() or None,
+        reward_minutes=payload.reward_minutes,
+        status="assigned",
+    )
+    db.add(task)
+    db.flush()
+
+    ip = get_client_ip(request)
+    db.add(
+        AuditLog(
+            parent_id=parent.id,
+            child_id=child.id,
+            actor_role=parent.role,
+            action="create_reward_task",
+            ip_address=ip,
+            new_value=json.dumps(
+                {
+                    "task_id": task.id,
+                    "title": task.title,
+                    "reward_minutes": task.reward_minutes,
+                },
+                ensure_ascii=False,
+            ),
+        )
+    )
+    db.commit()
+    db.refresh(task)
+    return _serialize_task(task, child.name)
+
+
+@router.post("/{task_id}/submit", dependencies=[Depends(csrf_protect)])
+def submit_reward_task(
+    task_id: str,
+    request: Request,
+    payload: RewardTaskSubmitRequest | None = None,
+    db: Session = Depends(get_db),
+    viewer: SessionModel = Depends(get_current_viewer),
+):
+    """Trẻ (hoặc phụ huynh thử ở child-view) đánh dấu đã hoàn thành nhiệm vụ."""
+    if viewer.role == "admin":
+        raise HTTPException(status_code=403, detail="Quản trị viên không thao tác trên nhiệm vụ trẻ")
+
+    row = (
+        db.query(RewardTask, Child)
+        .join(Child, RewardTask.child_id == Child.id)
+        .filter(RewardTask.id == task_id, Child.parent_id == viewer.parent_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ")
+    task, child = row
+    if viewer.role == "child-view" and viewer.child_id and task.child_id != viewer.child_id:
+        raise HTTPException(status_code=403, detail="Không có quyền thao tác nhiệm vụ của trẻ khác")
+    if task.status != "assigned":
+        raise HTTPException(status_code=409, detail="Nhiệm vụ này đã được gửi hoặc đã xử lý")
+
+    now = datetime.now(timezone.utc)
+    task.status = "completed_pending"
+    task.child_note = (payload.child_note or "").strip() or None if payload else None
+    task.completed_at = now
+
+    ip = get_client_ip(request)
+    db.add(
+        AuditLog(
+            parent_id=viewer.parent_id,
+            child_id=task.child_id,
+            actor_role=viewer.role,
+            action="submit_reward_task",
+            ip_address=ip,
+            old_value="assigned",
+            new_value=json.dumps({"task_id": task.id, "status": task.status}, ensure_ascii=False),
+        )
+    )
+    db.commit()
+    db.refresh(task)
+    return _serialize_task(task, child.name)
+
+
+@router.post("/{task_id}/review", dependencies=[Depends(csrf_protect)])
+async def review_reward_task(
+    task_id: str,
+    request: Request,
+    payload: RewardTaskReviewRequest,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    """Phụ huynh duyệt hoặc từ chối nhiệm vụ; khi duyệt sẽ tự cộng giờ thưởng xuống thiết bị."""
+    row = (
+        db.query(RewardTask, Child)
+        .join(Child, RewardTask.child_id == Child.id)
+        .filter(RewardTask.id == task_id, Child.parent_id == parent.id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ")
+    task, child = row
+    if task.status in ("approved", "rejected"):
+        raise HTTPException(status_code=409, detail="Nhiệm vụ này đã được xử lý trước đó")
+
+    now = datetime.now(timezone.utc)
+    old_status = task.status
+    task.status = "approved" if payload.action == "approve" else "rejected"
+    task.parent_note = (payload.parent_note or "").strip() or None
+    task.reviewed_at = now
+
+    delivered_count = 0
+    if payload.action == "approve":
+        devices = (
+            db.query(Device)
+            .filter(Device.child_id == task.child_id, Device.is_active == True)  # noqa: E712
+            .all()
+        )
+        cmd = {
+            "type": "add_minutes",
+            "minutes": task.reward_minutes,
+            "message": f"Great job! Parent rewarded +{task.reward_minutes} minutes for '{task.title}'.",
+            "issued_at": now.isoformat(),
+        }
+        for dev in devices:
+            if await manager.enqueue_or_send_command(dev.id, cmd):
+                delivered_count += 1
+        if devices:
+            db.add(
+                Event(
+                    idempotency_key=f"reward-{uuid.uuid4()}",
+                    ts=now,
+                    device_id=devices[0].id,
+                    child_id=task.child_id,
+                    type=EventType.override_granted,
+                    subject=f"reward_task:{task.reward_minutes}min",
+                    duration_sec=task.reward_minutes * 60,
+                )
+            )
+
+    ip = get_client_ip(request)
+    db.add(
+        AuditLog(
+            parent_id=parent.id,
+            child_id=task.child_id,
+            actor_role=parent.role,
+            action="approve_reward_task" if payload.action == "approve" else "reject_reward_task",
+            ip_address=ip,
+            old_value=old_status,
+            new_value=json.dumps(
+                {
+                    "task_id": task.id,
+                    "title": task.title,
+                    "reward_minutes": task.reward_minutes,
+                    "status": task.status,
+                },
+                ensure_ascii=False,
+            ),
+        )
+    )
+    db.commit()
+    db.refresh(task)
+    return {**_serialize_task(task, child.name), "devices_delivered": delivered_count}
+
+
+@router.delete("/{task_id}", dependencies=[Depends(csrf_protect)])
+def delete_reward_task(
+    task_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    """Phụ huynh xóa một nhiệm vụ thưởng giờ."""
+    row = (
+        db.query(RewardTask, Child)
+        .join(Child, RewardTask.child_id == Child.id)
+        .filter(RewardTask.id == task_id, Child.parent_id == parent.id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ")
+    task, _ = row
+
+    ip = get_client_ip(request)
+    db.add(
+        AuditLog(
+            parent_id=parent.id,
+            child_id=task.child_id,
+            actor_role=parent.role,
+            action="delete_reward_task",
+            ip_address=ip,
+            old_value=json.dumps({"task_id": task.id, "title": task.title}, ensure_ascii=False),
+        )
+    )
+    db.delete(task)
+    db.commit()
+    return {"deleted": True, "id": task_id}

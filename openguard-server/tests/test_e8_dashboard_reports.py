@@ -111,6 +111,7 @@ def test_audit_readonly_for_child_view_and_privacy_delete_all_triggers_agent_wip
 
     # Switch temporarily to child-view -> read-only /audit works, delete-all forbidden (401/403)!
     from datetime import datetime, timedelta, timezone
+
     from app.core.security import generate_session_token
     from app.models.misc import Session as SessionModel
 
@@ -248,6 +249,7 @@ def test_retention_90_days_deletes_only_expired_records(e8_env) -> None:
             "audit_logs_deleted": 1,
             "child_requests_deleted": 1,
             "device_alerts_deleted": 0,
+            "reward_tasks_deleted": 0,
         }
         assert db.query(Event).count() == 1
         assert db.query(AuditLog).count() == 1

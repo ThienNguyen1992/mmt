@@ -31,6 +31,10 @@ def authorize_child_report_access(child_id: str, viewer: SessionModel, db: Sessi
         raise HTTPException(
             status_code=403, detail="Tài khoản quản trị không có quyền xem báo cáo của trẻ"
         )
+    if viewer.role == "child-view" and viewer.child_id and viewer.child_id != child_id:
+        raise HTTPException(
+            status_code=403, detail="Chế độ trẻ em chỉ xem được báo cáo của chính mình"
+        )
 
     child = (
         db.query(Child).filter(Child.id == child_id, Child.parent_id == viewer.parent_id).first()
@@ -61,13 +65,10 @@ def report_daily(
          "blocked_count": 3, "apps": [...], "hourly": [...]}
     """
     child = authorize_child_report_access(child_id, viewer, db)
-    kw = {"target_date": target_date, "tz_offset_min": tz_offset_min}
-    return {
-        "child_id": child.id,
-        **report_service.get_daily_summary(db, child.id, **kw),
-        "apps": report_service.get_daily_app_usage(db, child.id, **kw),
-        "hourly": report_service.get_daily_hourly_usage(db, child.id, **kw),
-    }
+    daily = report_service.get_daily_report(
+        db, child.id, target_date=target_date, tz_offset_min=tz_offset_min
+    )
+    return {"child_id": child.id, **daily}
 
 
 # Web

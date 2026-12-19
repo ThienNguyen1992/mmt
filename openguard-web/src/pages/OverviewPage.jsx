@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
+import TotpCard from "../components/TotpCard";
 import { useI18n } from "../i18n.jsx";
 import { IconInbox, IconMonitor, IconUsers, IconWifi } from "../icons";
 
@@ -28,6 +29,7 @@ export default function OverviewPage({
   onOpenPolicy,
   onOpenReports,
   onEnterChildView,
+  onNotify,
 }) {
   const { t } = useI18n();
   const [data, setData] = useState({ children: [], pending_requests_count: 0 });
@@ -41,6 +43,7 @@ export default function OverviewPage({
   const [serverHost, setServerHost] = useState(defaultHost);
   const [enrollResult, setEnrollResult] = useState(null);
   const [enrollRemainingSec, setEnrollRemainingSec] = useState(null);
+  const [childCodeResult, setChildCodeResult] = useState(null);
   const [busyCmdKey, setBusyCmdKey] = useState(null);
   const [toast, setToast] = useState(null);
 
@@ -152,6 +155,15 @@ export default function OverviewPage({
     onEnterChildView(null, child);
   }
 
+  async function handleChildViewCode(child) {
+    try {
+      const res = await api.createChildViewCode(child.id);
+      setChildCodeResult(res);
+    } catch (e2) {
+      setToast({ kind: "error", text: e2.message });
+    }
+  }
+
   async function handleDeleteDevice(dev) {
     const confirmed = window.confirm(t("confirmDeleteDevice", { name: dev.name }));
     if (!confirmed) return;
@@ -192,6 +204,25 @@ export default function OverviewPage({
             aria-label="Close"
           >
             ×
+          </button>
+        </div>
+      )}
+
+      {childCodeResult && (
+        <div className="alert alert-ok enroll-alert">
+          <span>
+            <strong>{t("childViewCodeLabel")}</strong>
+            <span className="enroll-code">{childCodeResult.code}</span>
+            <span className="muted-xs" style={{ marginLeft: 8 }}>
+              ({childCodeResult.child_name})
+            </span>
+          </span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-xs"
+            onClick={() => setChildCodeResult(null)}
+          >
+            ✕
           </button>
         </div>
       )}
@@ -331,6 +362,12 @@ export default function OverviewPage({
                       >
                         {t("childView")}
                       </button>
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => handleChildViewCode(child)}
+                      >
+                        {t("childViewCodeBtn")}
+                      </button>
                     </>
                   )}
                 </div>
@@ -407,79 +444,82 @@ export default function OverviewPage({
       )}
 
       {canManage && (
-        <div className="grid-2 panel-row">
-          <section className="card">
-            <div className="card-head">
-              <h3>{t("addChildProfile")}</h3>
-              <p className="muted-sm">{t("addChildSub")}</p>
-            </div>
-            <form onSubmit={handleCreateChild} className="form-inline">
-              <input
-                className="input"
-                placeholder={t("childNamePlaceholder")}
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                required
-              />
-              <select
-                className="input"
-                value={newAgeGroup}
-                onChange={(e) => setNewAgeGroup(e.target.value)}
-              >
-                <option value="6-11">{t("ages6_11")}</option>
-                <option value="12-15">{t("ages12_15")}</option>
-              </select>
-              <button className="btn" type="submit">
-                {t("addChildBtn")}
-              </button>
-            </form>
-          </section>
-
-          <section className="card card-glow">
-            <div className="card-head">
-              <h3>{t("consentTitle")}</h3>
-              <p className="muted-sm">{t("consentSub")}</p>
-            </div>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={consentChecked}
-                onChange={(e) => setConsentChecked(e.target.checked)}
-              />
-              <span>{t("consentLabel")}</span>
-            </label>
-            <p className="muted-xs">{t("consentNote")}</p>
-            <div className="form-inline" style={{ marginTop: 10 }}>
-              <input
-                className="input"
-                value={serverHost}
-                onChange={(e) => setServerHost(e.target.value)}
-                placeholder={t("serverIpPlaceholder")}
-                title={t("serverIpTitle")}
-              />
-              {consentChecked ? (
-                <a
-                  className="btn"
-                  href={`/enroll/agent-bundle?server_host=${encodeURIComponent(serverHost)}`}
-                  download="OpenGuardKids-Agent-Setup.zip"
-                  style={{ textDecoration: "none", whiteSpace: "nowrap" }}
+        <>
+          <div className="grid-2 panel-row">
+            <section className="card">
+              <div className="card-head">
+                <h3>{t("addChildProfile")}</h3>
+                <p className="muted-sm">{t("addChildSub")}</p>
+              </div>
+              <form onSubmit={handleCreateChild} className="form-inline">
+                <input
+                  className="input"
+                  placeholder={t("childNamePlaceholder")}
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  required
+                />
+                <select
+                  className="input"
+                  value={newAgeGroup}
+                  onChange={(e) => setNewAgeGroup(e.target.value)}
                 >
-                  {t("downloadAgentBtn")}
-                </a>
-              ) : (
-                <button
-                  type="button"
-                  className="btn"
-                  disabled
-                  title={t("confirmConsentErr")}
-                  style={{ whiteSpace: "nowrap" }}
-                >
-                  {t("downloadAgentBtn")}
+                  <option value="6-11">{t("ages6_11")}</option>
+                  <option value="12-15">{t("ages12_15")}</option>
+                </select>
+                <button className="btn" type="submit">
+                  {t("addChildBtn")}
                 </button>
-              )}
-            </div>
-          </section>
-        </div>
+              </form>
+            </section>
+
+            <section className="card card-glow">
+              <div className="card-head">
+                <h3>{t("consentTitle")}</h3>
+                <p className="muted-sm">{t("consentSub")}</p>
+              </div>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={consentChecked}
+                  onChange={(e) => setConsentChecked(e.target.checked)}
+                />
+                <span>{t("consentLabel")}</span>
+              </label>
+              <p className="muted-xs">{t("consentNote")}</p>
+              <div className="form-inline" style={{ marginTop: 10 }}>
+                <input
+                  className="input"
+                  value={serverHost}
+                  onChange={(e) => setServerHost(e.target.value)}
+                  placeholder={t("serverIpPlaceholder")}
+                  title={t("serverIpTitle")}
+                />
+                {consentChecked ? (
+                  <a
+                    className="btn"
+                    href={`/enroll/agent-bundle?server_host=${encodeURIComponent(serverHost)}`}
+                    download="OpenGuardKids-Agent-Setup.zip"
+                    style={{ textDecoration: "none", whiteSpace: "nowrap" }}
+                  >
+                    {t("downloadAgentBtn")}
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled
+                    title={t("confirmConsentErr")}
+                    style={{ whiteSpace: "nowrap" }}
+                  >
+                    {t("downloadAgentBtn")}
+                  </button>
+                )}
+              </div>
+            </section>
+          </div>
+          <TotpCard onNotify={onNotify} />
+        </>
       )}
     </div>
   );

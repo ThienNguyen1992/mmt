@@ -12,6 +12,10 @@ from agent.core.logger import get_logger
 logger = get_logger()
 
 
+# Các bước:
+# 1. Lấy thư mục làm việc hiện tại làm gốc chuẩn hóa.
+# 2. Chuyển đường dẫn `ca_cert` và `pinned_cert` sang đường dẫn tuyệt đối nếu là đường dẫn tương đối.
+# 3. Trả về cặp chuỗi đường dẫn tuyệt đối `(ca, pinned)`.
 def _resolve_cert_paths(ca_cert: str, pinned_cert: str) -> tuple[str, str]:
     """Chuẩn hóa đường dẫn chứng chỉ CA và server cert thành đường dẫn tuyệt đối.
 
@@ -26,6 +30,11 @@ def _resolve_cert_paths(ca_cert: str, pinned_cert: str) -> tuple[str, str]:
     return str(ca), str(pinned)
 
 
+# Các bước:
+# 1. Nạp hàm `enroll` từ `agent.core.sync_client` và đọc/nhập mã ghép đôi 8 ký tự.
+# 2. Kiểm tra mã ghép đôi không rỗng; nếu rỗng thì ghi log lỗi và trả về mã thoát 1.
+# 3. Chuẩn hóa đường dẫn chứng chỉ CA/server, cập nhật và lưu cấu hình vào `agent_config.json`.
+# 4. Gọi `enroll` tới `https://{host}:{port}` rồi in `device_id` và trả về 0.
 def run_enroll_mode(
     code: str,
     host: str,
@@ -69,6 +78,11 @@ def run_enroll_mode(
     return 0
 
 
+# Các bước:
+# 1. Khởi tạo `ArgumentParser` với nhóm chế độ loại trừ lẫn nhau và các tham số kết nối/tùy chọn.
+# 2. Phân tích `argv` và điều phối theo cờ chế độ: `--enroll`, `--setup-acl`, `--install`, `--uninstall`, `--tray`, `--runtime`.
+# 3. Nếu không có cờ chế độ và đang chạy ở Session 0, khởi chạy `windows_service.main`.
+# 4. Ngược lại nạp cấu hình và chạy vòng lặp heartbeat skeleton cho đến khi nhận `KeyboardInterrupt`.
 def main(argv: list[str] | None = None) -> int:
     """Phân tích tham số dòng lệnh và điều phối chế độ enroll, tray hoặc runtime.
 

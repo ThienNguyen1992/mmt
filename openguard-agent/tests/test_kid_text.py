@@ -101,7 +101,7 @@ def test_today_page_is_vietnamese_with_pictures_and_escapes_input() -> None:
     assert "<html lang='vi'>" in page
     assert "Hôm nay em đã dùng gì?" in page and "Thứ Hai, 14/12/2026" in page
     assert "🎮" in page and "🦉" in page and "😊" in page
-    assert "21 phút" in page and "hocmai.vn · 2 lần" in page
+    assert "21 phút" in page and "hocmai.vn" in page and "2 lần" in page
     assert "<script>" not in page and "&lt;script&gt;x.exe&lt;/script&gt;" in page
     assert "không chụp màn hình" in page
 

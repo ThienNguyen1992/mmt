@@ -93,6 +93,7 @@ def test_child_view_displays_shared_usage_svg_and_readonly_audit(child_view_env)
         db.close()
 
     from datetime import datetime, timedelta, timezone
+
     from app.core.csrf import generate_csrf_token
     from app.core.security import generate_session_token
     from app.models.misc import Session as SessionModel
@@ -135,3 +136,89 @@ def test_child_view_displays_shared_usage_svg_and_readonly_audit(child_view_env)
         ).status_code
         == 403
     )
+
+
+def test_child_view_login_code_and_sibling_idor_isolation(child_view_env) -> None:
+    client, TestingSession = child_view_env
+    db = TestingSession()
+    try:
+        p = Parent(
+            email="p-cv-login@example.com",
+            password_hash=hash_password("StrongPass123!"),
+            role="parent",
+        )
+        db.add(p)
+        db.flush()
+        c1 = Child(parent_id=p.id, age_group="6-11")
+        c1.name = "Be Mot"
+        c2 = Child(parent_id=p.id, age_group="12-15")
+        c2.name = "Be Hai"
+        db.add_all([c1, c2])
+        db.flush()
+        db.add_all(
+            [
+                AuditLog(
+                    parent_id=p.id,
+                    child_id=c1.id,
+                    actor_role="parent",
+                    action="update_policy",
+                    ip_address="127.0.0.1",
+                    old_value="quota_weekday_min=90",
+                    new_value="quota_weekday_min=60",
+                ),
+                AuditLog(
+                    parent_id=p.id,
+                    child_id=c2.id,
+                    actor_role="parent",
+                    action="create_child",
+                    ip_address="127.0.0.1",
+                    new_value="age_group=12-15",
+                ),
+            ]
+        )
+        db.commit()
+        c1_id, c2_id = c1.id, c2.id
+    finally:
+        db.close()
+
+    # Parent logs in and generates one-time child-view code for c1
+    login_res = client.post(
+        "/auth/login",
+        json={"email": "p-cv-login@example.com", "password": "StrongPass123!"},
+    )
+    assert login_res.status_code == 200
+    p_csrf = login_res.json()["csrf_token"]
+
+    code_res = client.post(
+        "/auth/child-view-code",
+        json={"child_id": c1_id},
+        headers={"X-CSRF-Token": p_csrf},
+    )
+    assert code_res.status_code == 200
+    code = code_res.json()["code"]
+    assert len(code) == 8
+
+    # Child logs in using the 8-char code (new session replaces parent session)
+    client.cookies.clear()
+    child_login_res = client.post("/auth/child-login", json={"code": code})
+    assert child_login_res.status_code == 200
+    assert child_login_res.json()["role"] == "child-view"
+    assert child_login_res.json()["child_id"] == c1_id
+
+    # One-time code cannot be reused
+    assert client.post("/auth/child-login", json={"code": code}).status_code == 401
+
+    me_res = client.get("/auth/me")
+    assert me_res.status_code == 200
+    assert me_res.json()["role"] == "child-view"
+    assert me_res.json()["child_id"] == c1_id
+
+    # Query-level anti-IDOR: c1 child-view can read c1, blocked 403 on sibling c2
+    assert client.get(f"/reports/{c1_id}/daily").status_code == 200
+    assert client.get(f"/reports/{c2_id}/daily").status_code == 403
+    assert client.get(f"/audit?child_id={c2_id}").status_code == 403
+
+    audit_res = client.get("/audit")
+    assert audit_res.status_code == 200
+    assert all(item["child_id"] == c1_id for item in audit_res.json()["items"])
+    assert any(item["old_value"] == "quota_weekday_min=90" for item in audit_res.json()["items"])

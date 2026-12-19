@@ -112,10 +112,8 @@ def generate_lab_certs(
         x509.DNSName("openguard-server.local"),
         x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
     ]
-    for dns_name in extra_dns or []:
-        san_entries.append(x509.DNSName(dns_name))
-    for ip_str in extra_ips or []:
-        san_entries.append(x509.IPAddress(ipaddress.ip_address(ip_str)))
+    san_entries.extend(x509.DNSName(dns_name) for dns_name in (extra_dns or []))
+    san_entries.extend(x509.IPAddress(ipaddress.ip_address(ip_str)) for ip_str in (extra_ips or []))
 
     server_cert = (
         x509.CertificateBuilder()

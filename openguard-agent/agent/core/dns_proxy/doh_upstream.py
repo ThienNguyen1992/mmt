@@ -5,9 +5,8 @@ from __future__ import annotations
 import ssl
 import urllib.request
 
-from shared.network_constants import DOH_UPSTREAM_HOST
-
 from agent.core.logger import get_logger
+from agent.core.network_constants import DOH_UPSTREAM_HOST
 
 logger = get_logger("dns.doh_upstream")
 # URL mặc định của máy chủ DoH tin cậy để gửi truy vấn DNS qua HTTPS POST.

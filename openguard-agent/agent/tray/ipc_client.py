@@ -1,9 +1,13 @@
 """Client giao tiếp HTTP loopback giữa Tray UI (User Session) và OGKAgent Service (Session 0)."""
 
 import requests
-from shared.network_constants import IPC_PORT
+
+from agent.core.network_constants import IPC_PORT
 
 
+# Các bước:
+# 1. Thử import read_ipc_token từ agent.core.ipc_token và gọi để lấy token.
+# 2. Nếu không import được (ImportError), trả về chuỗi rỗng "".
 def _read_token() -> str:
     """Đọc mã xác thực IPC dùng chung từ tệp token cục bộ (trả về chuỗi rỗng nếu thiếu module).
 
@@ -21,6 +25,9 @@ def _read_token() -> str:
 class IPCClient:
     """Client cho Tray UI (user session) giao tiếp với OGKAgent Service (Session 0)."""
 
+    # Các bước:
+    # 1. Chuẩn hóa base_url bằng cách bỏ dấu "/" ở cuối và lưu lại.
+    # 2. Lưu token truyền tường minh (nếu có) và thời gian chờ timeout.
     def __init__(
         self,
         base_url: str = f"http://127.0.0.1:{IPC_PORT}",
@@ -36,6 +43,9 @@ class IPCClient:
         self._explicit_token = token
         self.timeout = timeout
 
+    # Các bước:
+    # 1. Chọn token truyền tường minh nếu có, ngược lại gọi _read_token().
+    # 2. Trả về dict chứa header "X-IPC-Token" nếu token không rỗng, ngược lại trả về dict rỗng.
     def _headers(self) -> dict[str, str]:
         """Tạo header HTTP ``X-IPC-Token`` để xác thực mọi yêu cầu gửi tới IPC Server.
 
@@ -45,6 +55,10 @@ class IPCClient:
         tok = self._explicit_token if self._explicit_token is not None else _read_token()
         return {"X-IPC-Token": tok} if tok else {}
 
+    # Các bước:
+    # 1. Gửi yêu cầu HTTP GET tới endpoint /status kèm header xác thực và timeout.
+    # 2. Gọi raise_for_status() để kiểm tra lỗi HTTP.
+    # 3. Trích xuất và trả về trường "data" từ JSON phản hồi.
     def get_status(self) -> dict:
         """Lấy ảnh chụp trạng thái hoạt động hiện tại của thiết bị từ endpoint ``GET /status``.
 
@@ -59,6 +73,10 @@ class IPCClient:
         resp.raise_for_status()
         return resp.json()["data"]
 
+    # Các bước:
+    # 1. Gửi yêu cầu HTTP GET tới endpoint /notifications kèm header xác thực và timeout.
+    # 2. Gọi raise_for_status() để kiểm tra lỗi HTTP.
+    # 3. Trích xuất và trả về danh sách ở trường "notifications" từ JSON phản hồi.
     def pop_notifications(self) -> list[dict]:
         """Lấy và rút các thông báo NT4 đang chờ hiển thị từ endpoint ``GET /notifications``.
 
@@ -73,6 +91,10 @@ class IPCClient:
         resp.raise_for_status()
         return resp.json()["notifications"]
 
+    # Các bước:
+    # 1. Gửi yêu cầu HTTP GET tới endpoint /today-usage kèm header xác thực và timeout.
+    # 2. Gọi raise_for_status() để kiểm tra lỗi HTTP.
+    # 3. Trích xuất và trả về trường "data" từ JSON phản hồi.
     def get_today_usage(self) -> dict:
         """Lấy thống kê ứng dụng và tên miền đã dùng hôm nay từ endpoint ``GET /today-usage``.
 
@@ -87,6 +109,10 @@ class IPCClient:
         resp.raise_for_status()
         return resp.json()["data"]
 
+    # Các bước:
+    # 1. Gửi yêu cầu HTTP POST tới /tray/heartbeat với payload gồm idle_sec, foreground_process và session_locked.
+    # 2. Gọi raise_for_status() để kiểm tra lỗi HTTP.
+    # 3. Trả về toàn bộ JSON phản hồi từ server.
     def send_tray_heartbeat(
         self,
         idle_sec: float | None = None,
@@ -111,6 +137,10 @@ class IPCClient:
         resp.raise_for_status()
         return resp.json()
 
+    # Các bước:
+    # 1. Gửi yêu cầu HTTP POST tới /request-extra-time với payload {"minutes": minutes} và header xác thực.
+    # 2. Gọi raise_for_status() để kiểm tra lỗi HTTP.
+    # 3. Trả về toàn bộ JSON phản hồi từ server.
     def request_extra_time(self, minutes: int = 15) -> dict:
         """Gửi yêu cầu xin thêm thời gian sử dụng tới phụ huynh qua ``POST /request-extra-time``.
 
@@ -126,6 +156,10 @@ class IPCClient:
         resp.raise_for_status()
         return resp.json()
 
+    # Các bước:
+    # 1. Gửi yêu cầu HTTP POST tới /report-wrong-block với payload {"subject": subject} và header xác thực.
+    # 2. Gọi raise_for_status() để kiểm tra lỗi HTTP.
+    # 3. Trả về toàn bộ JSON phản hồi từ server.
     def report_wrong_block(self, subject: str) -> dict:
         """Gửi phản hồi báo trang web hoặc ứng dụng bị chặn nhầm qua ``POST /report-wrong-block``.
 

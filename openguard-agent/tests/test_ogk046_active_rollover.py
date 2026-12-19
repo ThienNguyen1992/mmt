@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from shared.schedule_utils import get_current_slot_index
 
 from agent.core import config as cfg
 from agent.core import event_queue, local_store
 from agent.core.screen_time import TICK_INTERVAL_SEC, ScreenTimeCounter
+from agent.shared_utils.schedule_utils import get_current_slot_index
 
 
 class _DummyRuntime:

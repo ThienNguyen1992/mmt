@@ -7,10 +7,9 @@ import time
 from datetime import datetime
 from typing import Any, Callable
 
-from shared.schedule_utils import is_allowed_now
-
 from agent.core.dns_proxy.domain_matcher import extract_registrable_domain
 from agent.core.event_queue import enqueue_event
+from agent.shared_utils.schedule_utils import is_allowed_now
 
 # Khoảng thời gian tối thiểu (giây) giữa 2 lần ghi log cho cùng một tên miền hợp lệ.
 QUERY_DEBOUNCE_SEC = 60.0

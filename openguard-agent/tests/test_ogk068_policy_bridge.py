@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from shared.schedule_utils import get_current_slot_index
 
 from agent.core import config as cfg
 from agent.core import event_queue, local_store
@@ -23,6 +22,7 @@ from agent.core.dns_proxy.server import DNSProxyServer
 from agent.core.dns_proxy.upstream_resolver import UpstreamResolver
 from agent.core.fail_mode import FailModeEvaluator
 from agent.core.offline_tracker import OfflineTracker
+from agent.shared_utils.schedule_utils import get_current_slot_index
 
 
 class _FakeEnforcer:

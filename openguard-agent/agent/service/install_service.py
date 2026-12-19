@@ -1,6 +1,5 @@
 """Trình cài đặt, cấu hình khôi phục SCM và gỡ bỏ Windows Service OGKAgent."""
 
-import os
 import subprocess
 import sys
 

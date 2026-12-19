@@ -14,8 +14,9 @@ logger = get_logger("local_store")
 _write_lock = threading.RLock()
 # Khóa bảo vệ quá trình khởi tạo lược đồ bảng một lần duy nhất cho mỗi đường dẫn DB
 _schema_lock = threading.Lock()
-# Tập các đường dẫn DB đã được khởi tạo schema trong phiên chạy hiện tại
+# Tập các đường dẫn DB đã được khởi tạo schema và cấu hình WAL trong phiên chạy hiện tại
 _initialized_dbs: set[str] = set()
+_wal_dbs: set[str] = set()
 
 # Câu lệnh SQL tạo các bảng SQLite cục bộ (chỉ thực thi 1 lần cho mỗi file DB)
 _SCHEMA_SQL = """
@@ -141,10 +142,13 @@ def get_connection(ensure_schema: bool = True):
     existed = os.path.exists(db_path)
     if not existed:
         _initialized_dbs.discard(db_path)
+        _wal_dbs.discard(db_path)
         ensure_app_data_dir()
     conn = sqlite3.connect(db_path, timeout=15, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
+    if db_path not in _wal_dbs:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        _wal_dbs.add(db_path)
     conn.execute("PRAGMA synchronous=NORMAL;")
     conn.execute("PRAGMA foreign_keys=ON;")
     if ensure_schema and db_path not in _initialized_dbs:
@@ -181,15 +185,37 @@ def set_state(key: str, value: str) -> None:
     Ví dụ Input: key="usage_date", value="2026-12-12"
     Ví dụ Output: None
     """
+    set_states({key: value})
+
+
+def set_states(values: dict[str, str]) -> None:
+    """Lưu hoặc cập nhật hàng loạt cặp khóa-giá trị vào `agent_state` trong một giao dịch."""
+    if not values:
+        return
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rows = [(k, str(v), now_iso) for k, v in values.items()]
     with _write_lock, get_connection() as conn:
-        conn.execute(
+        conn.executemany(
             """
             INSERT INTO agent_state (key, value, updated_at) VALUES (?, ?, ?)
             ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
             """,
-            (key, str(value), datetime.now(timezone.utc).isoformat()),
+            rows,
         )
         conn.commit()
+
+
+def get_states(keys: list[str]) -> dict[str, str]:
+    """Đọc nhiều khóa từ `agent_state` trong một lần truy vấn SQLite."""
+    if not keys:
+        return {}
+    placeholders = ",".join("?" for _ in keys)
+    with get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT key, value FROM agent_state WHERE key IN ({placeholders})",
+            keys,
+        ).fetchall()
+    return {r["key"]: r["value"] for r in rows}
 
 
 def get_state(key: str, default: str | None = None) -> str | None:

@@ -5,11 +5,10 @@ from __future__ import annotations
 import sys
 from typing import Any
 
-from shared.network_constants import DOH_UPSTREAM_HOST, DOH_UPSTREAM_PORT, HTTPS_API_PORT
-
 from agent.core.dns_proxy.doh_upstream import DoHUpstreamClient
 from agent.core.firewall.rule_manager import FirewallRuleManager, FirewallRuleSpec
 from agent.core.logger import get_logger
+from agent.core.network_constants import DOH_UPSTREAM_HOST, DOH_UPSTREAM_PORT, HTTPS_API_PORT
 
 logger = get_logger("firewall.dns_lockdown")
 

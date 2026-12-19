@@ -67,7 +67,13 @@ def list_audit_logs_for_viewer(
         [AuditLog(id="log-2", action="create_child"), AuditLog(id="log-1", ...)]
     """
     q = db.query(AuditLog).filter(AuditLog.parent_id == viewer.parent_id)
-    if child_id:
+    if viewer.role == "child-view" and viewer.child_id:
+        if child_id and child_id != viewer.child_id:
+            raise HTTPException(
+                status_code=403, detail="Chế độ trẻ em chỉ xem được nhật ký của chính mình"
+            )
+        q = q.filter(AuditLog.child_id == viewer.child_id)
+    elif child_id:
         owned = (
             db.query(Child.id)
             .filter(Child.id == child_id, Child.parent_id == viewer.parent_id)

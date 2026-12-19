@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +13,7 @@ from agent.core.dns_proxy.blocklist_loader import (
     load_category_map,
 )
 from agent.core.dns_proxy.dns_packet import (
+    DNSMessage,
     DNSParseError,
     build_servfail_response,
     parse_query,
@@ -82,6 +84,9 @@ class DNSProxyServer:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._executor: ThreadPoolExecutor | None = None
+        self._matcher_lock = threading.Lock()
+        self._cached_domain_rules: dict | None = None
+        self._cached_matcher: DomainMatcher | None = None
 
     # Các bước thực hiện:
     # 1. Gọi policy_bridge.is_locked() nếu có policy_bridge, ngược lại trả về False.
@@ -111,19 +116,26 @@ class DNSProxyServer:
         return {}, False
 
     # Các bước thực hiện:
-    # 1. Khởi tạo DomainMatcher với category_map, danh sách nhóm bị chặn, custom_blocked và custom_allowed đã làm sạch.
+    # 1. Kiểm tra cache matcher theo bản chụp domain_rules hiện tại dưới _matcher_lock.
+    # 2. Nếu rules thay đổi hoặc chưa cache, khởi tạo DomainMatcher mới và cập nhật cache.
     def _build_matcher(self, domain_rules: dict) -> DomainMatcher:
-        """Dựng đối tượng ``DomainMatcher`` từ cấu hình ``domain_rules`` hiện tại.
+        """Dựng hoặc tái sử dụng đối tượng ``DomainMatcher`` từ ``domain_rules`` hiện tại.
 
         Ví dụ Input: domain_rules={"age_preset": "6-11", "custom_blocked_domains": ["bad.com"]}
         Ví dụ Output: DomainMatcher(blocked_categories={"social_media", "inappropriate"}, ...)
         """
-        return DomainMatcher(
-            category_map=self._category_map,
-            blocked_categories=get_blocked_categories_for_policy(domain_rules),
-            custom_blocked=_clean_rules(domain_rules.get("custom_blocked_domains")),
-            custom_allowed=_clean_rules(domain_rules.get("custom_allowed_domains")),
-        )
+        with self._matcher_lock:
+            if self._cached_matcher is not None and domain_rules == self._cached_domain_rules:
+                return self._cached_matcher
+            matcher = DomainMatcher(
+                category_map=self._category_map,
+                blocked_categories=get_blocked_categories_for_policy(domain_rules),
+                custom_blocked=_clean_rules(domain_rules.get("custom_blocked_domains")),
+                custom_allowed=_clean_rules(domain_rules.get("custom_allowed_domains")),
+            )
+            self._cached_domain_rules = copy.deepcopy(domain_rules)
+            self._cached_matcher = matcher
+            return matcher
 
     # Các bước thực hiện:
     # 1. Lấy từ điển custom_block_reasons từ domain_rules và chuẩn hóa các cặp khóa-giá trị khác rỗng.
@@ -181,19 +193,19 @@ class DNSProxyServer:
     # 1. Kiểm tra cache qua resolver.get_cached; nếu có thì trả về ngay.
     # 2. Gọi resolver.forward chuyển tiếp tới upstream; nếu None thì trả về gói SERVFAIL.
     # 3. Lưu phản hồi vào cache qua resolver.store_cache và trả về kết quả.
-    def _forward_and_cache(self, raw_query: bytes, qname: str, qtype: int, txn_id: int) -> bytes:
+    def _forward_and_cache(self, raw_query: bytes, query: DNSMessage) -> bytes:
         """Tra cứu cache DNS trước, nếu hụt thì chuyển tiếp upstream và lưu cache.
 
-        Ví dụ Input: raw_query=b"...", qname="example.com", qtype=1, txn_id=0x1234
+        Ví dụ Input: raw_query=b"...", query=DNSMessage(...)
         Ví dụ Output: b"..." (gói phản hồi DNS từ cache, upstream, hoặc SERVFAIL)
         """
-        cached = self.resolver.get_cached(qname, qtype, txn_id)
+        cached = self.resolver.get_cached(query.qname, query.qtype, query.txn_id)
         if cached is not None:
             return cached
         upstream_resp = self.resolver.forward(raw_query)
         if upstream_resp is None:
-            return build_servfail_response(parse_query(raw_query))
-        self.resolver.store_cache(qname, qtype, upstream_resp)
+            return build_servfail_response(query)
+        self.resolver.store_cache(query.qname, query.qtype, upstream_resp)
         return upstream_resp
 
     # Các bước thực hiện:
@@ -218,7 +230,7 @@ class DNSProxyServer:
         #    đang khóa máy hay Fail-Closed (tổng đài 111, trường học, cứu hộ khẩn cấp).
         if is_always_allowed_domain(query.qname) or is_emergency_domain(query.qname):
             self._record_allow(query.qname)
-            return self._forward_and_cache(raw_query, query.qname, query.qtype, query.txn_id)
+            return self._forward_and_cache(raw_query, query)
 
         # 1b. Chặn các tên miền khởi tạo DoH công cộng ngay ở tầng DNS (OGK-104)
         if self.block_doh and is_doh_bootstrap_domain(query.qname):
@@ -263,7 +275,7 @@ class DNSProxyServer:
 
         # 5. Cho phép -> ghi nhận eTLD+1 và phân giải qua Cache -> Upstream
         self._record_allow(query.qname)
-        return self._forward_and_cache(raw_query, query.qname, query.qtype, query.txn_id)
+        return self._forward_and_cache(raw_query, query)
 
     # Các bước thực hiện:
     # 1. Kiểm tra nếu luồng lắng nghe đang chạy thì bỏ qua; tạo socket UDP (IPv4 hoặc IPv6) và tắt SIO_UDP_CONNRESET nếu có.
@@ -326,7 +338,10 @@ class DNSProxyServer:
                     continue
                 logger.warning("DNSProxyServer recvfrom lỗi, thoát vòng lặp: %s", exc)
                 break
-            self._executor.submit(self._handle_packet, data, client_addr)
+            try:
+                self._executor.submit(self._handle_packet, data, client_addr)
+            except RuntimeError:
+                break
 
     # Các bước thực hiện:
     # 1. Gọi self.resolve(data) để tạo gói phản hồi (bắt mọi ngoại lệ và ghi log lỗi).

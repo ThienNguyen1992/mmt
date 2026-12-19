@@ -8,16 +8,15 @@ import time
 from datetime import datetime
 from typing import Any, Callable
 
-from shared.schedule_utils import is_allowed_now
-
 from agent.core.clock_guard import ClockGuard
 from agent.core.config import load_config
 from agent.core.event_queue import enqueue_event
 from agent.core.foreground_app import get_foreground_app_group
 from agent.core.idle_detector import IdleDetector
-from agent.core.local_store import get_state, set_state
+from agent.core.local_store import get_states, set_states
 from agent.core.notifier import push_notification
 from agent.core.session_lock_monitor import SessionLockMonitor
+from agent.shared_utils.schedule_utils import is_allowed_now
 
 # Chu kỳ mỗi nhịp đếm thời gian sử dụng máy (giây)
 TICK_INTERVAL_SEC = 5
@@ -72,9 +71,9 @@ class ScreenTimeCounter:
 
     # Các bước:
     # 1. Đọc cấu hình và trích xuất `drift_sec` từ `info`.
-    # 2. Đẩy thông báo `clock_tamper` và xếp hàng sự kiện `clock_tamper_detected`.
+    # 2. Đẩy thông báo `clock_tamper`, gắn cờ an ninh trên runtime và xếp hàng sự kiện `quota_warning` chuẩn F3.
     def _on_clock_tamper(self, info: dict[str, Any]) -> None:
-        """Xử lý sự kiện phát hiện gian lận đồng hồ: đẩy cảnh báo NT4 và xếp hàng sự kiện.
+        """Xử lý sự kiện phát hiện gian lận đồng hồ: đẩy cảnh báo NT4, cờ an ninh và log sự kiện.
 
         Ví dụ Input: info={"kind": "same_boot_drift", "drift_sec": -3600}
         Ví dụ Output: None
@@ -85,9 +84,12 @@ class ScreenTimeCounter:
             "clock_tamper",
             {"drift_sec": drift_sec, "message": "Unusual system clock change detected!"},
         )
+        mark_fn = getattr(self.runtime, "mark_clock_tamper", None)
+        if callable(mark_fn):
+            mark_fn()
         enqueue_event(
-            event_type="clock_tamper_detected",
-            subject=f"{info.get('kind', 'drift')}:{drift_sec}s",
+            event_type="quota_warning",
+            subject=f"clock_tamper:{info.get('kind', 'drift')}:{drift_sec}s",
             device_id=cfg.get("device_id") or None,
             child_id=cfg.get("child_id") or None,
         )
@@ -224,10 +226,11 @@ class ScreenTimeCounter:
     # 2. Nếu khác ngày thì đặt bộ đếm về 0 và lưu lại vào SQLite.
     def _load_today_usage(self) -> None:
         """Nạp thời lượng đã dùng trong ngày hôm nay từ bảng `agent_state` của SQLite."""
-        saved_date = get_state("usage_date", "")
+        states = get_states(["usage_date", "quota_used_sec", "quota_used_sec_by_group"])
+        saved_date = states.get("usage_date", "")
         if saved_date == self._current_date:
-            self._quota_used_sec = int(get_state("quota_used_sec", "0") or 0)
-            raw_groups = get_state("quota_used_sec_by_group", "{}") or "{}"
+            self._quota_used_sec = int(states.get("quota_used_sec") or 0)
+            raw_groups = states.get("quota_used_sec_by_group") or "{}"
             try:
                 parsed = json.loads(raw_groups)
                 if isinstance(parsed, dict):
@@ -242,12 +245,27 @@ class ScreenTimeCounter:
             self._save_today_usage()
 
     # Các bước:
-    # 1. Lưu `usage_date`, `quota_used_sec` và chuỗi JSON `quota_used_sec_by_group` qua `set_state`.
+    # 1. Lưu `usage_date`, `quota_used_sec` và chuỗi JSON `quota_used_sec_by_group` trong 1 giao dịch SQLite.
     def _save_today_usage(self) -> None:
         """Lưu bền vững ngày hiện tại, tổng giây đã dùng và giây theo từng nhóm vào SQLite."""
-        set_state("usage_date", self._current_date)
-        set_state("quota_used_sec", str(self._quota_used_sec))
-        set_state("quota_used_sec_by_group", json.dumps(self._quota_used_sec_by_group))
+        set_states(
+            {
+                "usage_date": self._current_date,
+                "quota_used_sec": str(self._quota_used_sec),
+                "quota_used_sec_by_group": json.dumps(self._quota_used_sec_by_group),
+            }
+        )
+
+    def _clear_daily_state(self, today_str: str) -> None:
+        """Đặt lại toàn bộ bộ đếm sử dụng, cảnh báo và ân hạn sang ngày `today_str`."""
+        self._current_date = today_str
+        self._quota_used_sec = 0
+        self._quota_used_sec_by_group = {}
+        self._sent_warnings.clear()
+        self._locked_emitted_reason = None
+        self._in_grace = False
+        self._grace_elapsed_sec = 0
+        self._exhausted_groups_notified.clear()
 
     # Các bước:
     # 1. Giữ khóa `_lock`, cập nhật `_current_date` và đưa toàn bộ bộ đếm, cảnh báo, cờ khóa/ân hạn về trạng thái ban đầu.
@@ -255,15 +273,8 @@ class ScreenTimeCounter:
     def reset_counters(self) -> None:
         """Đặt lại toàn bộ bộ đếm sử dụng, cảnh báo và trạng thái ân hạn về 0."""
         with self._lock:
-            self._current_date = self._safe_today_str()
-            self._quota_used_sec = 0
-            self._quota_used_sec_by_group = {}
-            self._sent_warnings.clear()
-            self._locked_emitted_reason = None
+            self._clear_daily_state(self._safe_today_str())
             self._schedule_locked = False
-            self._in_grace = False
-            self._grace_elapsed_sec = 0
-            self._exhausted_groups_notified.clear()
             self._save_today_usage()
 
     # Các bước:
@@ -298,14 +309,7 @@ class ScreenTimeCounter:
         """
         if today_str == self._current_date:
             return
-        self._current_date = today_str
-        self._quota_used_sec = 0
-        self._quota_used_sec_by_group = {}
-        self._sent_warnings.clear()
-        self._locked_emitted_reason = None
-        self._in_grace = False
-        self._grace_elapsed_sec = 0
-        self._exhausted_groups_notified.clear()
+        self._clear_daily_state(today_str)
         if hasattr(self.runtime, "_extra_minutes_today"):
             self.runtime._extra_minutes_today = 0
         if getattr(self.runtime, "_lock_reason", "") == "quota_exceeded" and hasattr(
@@ -480,9 +484,13 @@ class ScreenTimeCounter:
                 return
 
             inc = max(0, int(elapsed_sec))
-            self._quota_used_sec += inc
-
             _, fg_group = get_foreground_app_group(content, override_process_name=override_fg)
+            group_quotas = (content.get("app_rules") or {}).get("group_quotas_min") or {}
+            # Nhóm học tập ("study") không bị giới hạn riêng được miễn trừ khỏi tổng quota ngày (F1)
+            study_unlimited = fg_group == "study" and "study" not in group_quotas
+            if not study_unlimited:
+                self._quota_used_sec += inc
+
             if fg_group:
                 self._quota_used_sec_by_group[fg_group] = (
                     self._quota_used_sec_by_group.get(fg_group, 0) + inc
@@ -524,8 +532,8 @@ class ScreenTimeCounter:
                 },
             )
             enqueue_event(
-                event_type="group_quota_exhausted",
-                subject=group,
+                event_type="quota_warning",
+                subject=f"group_quota_exhausted:{group}",
                 policy_id=policy_id,
                 device_id=cfg.get("device_id") or None,
                 child_id=cfg.get("child_id") or None,

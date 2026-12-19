@@ -10,9 +10,8 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from shared.network_constants import HTTPS_API_PORT, LOOPBACK_IP
-
 from agent.core.config import load_config
+from agent.core.network_constants import HTTPS_API_PORT, LOOPBACK_IP
 
 # Biểu thức chính quy trích xuất IP gateway mặc định từ lệnh `route print 0.0.0.0`
 _ROUTE_ZERO_RE = re.compile(

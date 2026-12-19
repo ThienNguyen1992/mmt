@@ -42,7 +42,13 @@ def pop_pending_notifications() -> list[dict]:
             placeholders = ",".join("?" for _ in ids)
             conn.execute(f"DELETE FROM notifications WHERE id IN ({placeholders})", ids)
             conn.commit()
-    return [
-        {"type": r["notif_type"], **json.loads(r["payload"]), "created_at": r["created_at"]}
-        for r in rows
-    ]
+    result: list[dict] = []
+    for r in rows:
+        try:
+            data = json.loads(r["payload"])
+            if not isinstance(data, dict):
+                data = {"message": str(data)}
+        except (TypeError, ValueError):
+            data = {}
+        result.append({"type": r["notif_type"], **data, "created_at": r["created_at"]})
+    return result

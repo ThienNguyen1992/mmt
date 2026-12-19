@@ -5,8 +5,8 @@ from __future__ import annotations
 import ctypes
 import sys
 
-# Ngưỡng không có thao tác chuột/phím (giây) để coi là đang rảnh (tạm thời 30s)
-IDLE_THRESHOLD_SEC = 30
+# Ngưỡng không có thao tác chuột/phím (giây) để coi là đang rảnh (5 phút = 300 giây)
+IDLE_THRESHOLD_SEC = 300
 
 
 class _LastInputInfo(ctypes.Structure):

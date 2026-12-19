@@ -3,7 +3,7 @@
 
 service_a = Analysis(
     ['agent/service/windows_service.py'],
-    pathex=['.', '../openguard-shared'],
+    pathex=['.'],
     binaries=[],
     datas=[('../openguard-server/data/domain_categories.csv', 'data')],
     hiddenimports=[
@@ -15,11 +15,12 @@ service_a = Analysis(
         'win32crypt',
         'win32security',
         'ntsecuritycon',
-        'shared.network_constants',
-        'shared.schedule_utils',
-        'shared.backoff',
-        'shared.http_lite',
-        'shared.payload_encoding',
+        'agent.core.network_constants',
+        'agent.core.backoff',
+        'agent.shared_utils.app_names',
+        'agent.shared_utils.policy_history',
+        'agent.shared_utils.request_limits',
+        'agent.shared_utils.schedule_utils',
     ],
     hookspath=[],
     hooksconfig={},
@@ -46,7 +47,7 @@ service_exe = EXE(
 
 tray_a = Analysis(
     ['agent/tray/tray_app.py'],
-    pathex=['.', '../openguard-shared'],
+    pathex=['.'],
     binaries=[],
     datas=[('agent/tray/icon.ico', 'agent/tray')],
     hiddenimports=[
@@ -55,7 +56,9 @@ tray_a = Analysis(
         'tkinter',
         'tkinter.simpledialog',
         'tkinter.messagebox',
-        'shared.network_constants',
+        'agent.core.network_constants',
+        'agent.shared_utils.app_names',
+        'agent.shared_utils.policy_history',
     ],
     hookspath=[],
     hooksconfig={},

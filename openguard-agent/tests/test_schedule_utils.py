@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from shared.schedule_utils import WEEKLY_SLOTS, get_current_slot_index, is_allowed_now
+from agent.shared_utils.schedule_utils import WEEKLY_SLOTS, get_current_slot_index, is_allowed_now
 
 
 def test_get_current_slot_index_boundaries():

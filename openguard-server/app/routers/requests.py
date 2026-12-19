@@ -9,11 +9,12 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
-from app.core.csrf import validate_csrf_value
+from app.core.csrf import verify_csrf_token
 from app.core.dashboard_auth import (
     SESSION_COOKIE_NAME,
     get_optional_parent,
 )
+from app.core.helpers import as_utc, get_client_ip
 from app.core.ws_manager import manager
 from app.database import get_db
 from app.models.audit import AuditLog
@@ -45,9 +46,7 @@ def request_local_date(req: ChildRequest, tz_offset_min: int | None = None) -> s
     """Lấy ngày YYYY-MM-DD lúc gửi yêu cầu."""
     if req.requested_date:
         return req.requested_date
-    dt = req.created_at
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+    dt = as_utc(req.created_at)
     if tz_offset_min is not None:
         return dt.astimezone(timezone(timedelta(minutes=int(tz_offset_min)))).strftime("%Y-%m-%d")
     return dt.astimezone().strftime("%Y-%m-%d")
@@ -159,8 +158,7 @@ async def respond_child_request(
         csrf_val = request.headers.get("X-CSRF-Token") or str(form.get("csrf_token", ""))
 
     sess_token = request.cookies.get(SESSION_COOKIE_NAME, "")
-    if not validate_csrf_value(csrf_val, sess_token):
-        raise HTTPException(status_code=403, detail="CSRF token thiếu hoặc không hợp lệ")
+    verify_csrf_token(request, sess_token, form_token=csrf_val)
 
     child_req = (
         db.query(ChildRequest)
@@ -260,7 +258,7 @@ async def respond_child_request(
             },
         )
 
-    ip = request.client.host if request.client else "unknown"
+    ip = get_client_ip(request)
     db.add(
         AuditLog(
             parent_id=parent.id,
