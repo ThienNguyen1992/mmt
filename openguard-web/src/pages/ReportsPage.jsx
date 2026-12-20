@@ -152,7 +152,6 @@ export default function ReportsPage({ childId, childName, user, onBack }) {
           >
             {showDetails ? t("kidHideDetails") : t("kidShowDetails")}
           </button>
-          <span className="muted-xs">{t("kidDetailHint")}</span>
         </div>
       )}
 

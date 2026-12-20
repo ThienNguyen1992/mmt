@@ -222,3 +222,90 @@ def test_child_view_login_code_and_sibling_idor_isolation(child_view_env) -> Non
     assert audit_res.status_code == 200
     assert all(item["child_id"] == c1_id for item in audit_res.json()["items"])
     assert any(item["old_value"] == "quota_weekday_min=90" for item in audit_res.json()["items"])
+
+
+def test_child_view_reads_current_policy_default_and_device(child_view_env) -> None:
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    from app.core.security import generate_session_token
+    from app.models.misc import Session as SessionModel
+    from app.models.policy import Policy
+
+    client, TestingSession = child_view_env
+    db = TestingSession()
+    try:
+        p = Parent(
+            email="p-cur-pol@example.com",
+            password_hash=hash_password("StrongPass123!"),
+            role="parent",
+        )
+        db.add(p)
+        db.flush()
+        c_no_dev = Child(parent_id=p.id, age_group="6-11")
+        c_no_dev.name = "Be ChuaCoMay"
+        c_with_dev = Child(parent_id=p.id, age_group="6-11")
+        c_with_dev.name = "Be CoMay"
+        db.add_all([c_no_dev, c_with_dev])
+        db.flush()
+        d = Device(child_id=c_with_dev.id, fingerprint_enc="fp-pol", name="Laptop CoMay")
+        db.add(d)
+        db.flush()
+        db.add(
+            Policy(
+                device_id=d.id,
+                version=2,
+                content_json=json.dumps(
+                    {
+                        "quota_weekday_min": 45,
+                        "quota_weekend_min": 90,
+                        "weekly_schedule": "A" * 336,
+                        "app_rules": {"mode": "blacklist", "rules": []},
+                        "domain_rules": {
+                            "age_preset": "6-11",
+                            "blocked_categories": ["gaming"],
+                            "custom_blocked_domains": ["example.com"],
+                            "custom_allowed_domains": [],
+                            "safesearch_enforce": True,
+                        },
+                    }
+                ),
+                signature="sig",
+            )
+        )
+        c1_id, c2_id = c_no_dev.id, c_with_dev.id
+        tok1 = generate_session_token()
+        tok2 = generate_session_token()
+        exp = datetime.now(timezone.utc) + timedelta(hours=1)
+        db.add_all(
+            [
+                SessionModel(
+                    parent_id=p.id, child_id=c1_id, role="child-view",
+                    session_token=tok1, expires_at=exp,
+                ),
+                SessionModel(
+                    parent_id=p.id, child_id=c2_id, role="child-view",
+                    session_token=tok2, expires_at=exp,
+                ),
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    # Child without device still receives default policy (version 0)
+    client.cookies.set("ogk_session", tok1)
+    r1 = client.get(f"/reports/{c1_id}/current-policy")
+    assert r1.status_code == 200
+    assert r1.json()["version"] == 0
+    assert r1.json()["content"]["quota_weekday_min"] == 90
+    assert client.get(f"/reports/{c2_id}/current-policy").status_code == 403
+
+    # Child with device sees latest device policy + anti-IDOR enforced
+    client.cookies.set("ogk_session", tok2)
+    r2 = client.get(f"/reports/{c2_id}/current-policy")
+    assert r2.status_code == 200
+    assert r2.json()["version"] == 2
+    assert r2.json()["device_name"] == "Laptop CoMay"
+    assert r2.json()["content"]["quota_weekday_min"] == 45
+    assert r2.json()["content"]["domain_rules"]["blocked_categories"] == ["gaming"]

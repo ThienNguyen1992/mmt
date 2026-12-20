@@ -8,8 +8,10 @@ from agent.tray.kid_text import (
     app_emoji,
     blocked_summary,
     format_minutes,
+    format_seconds,
     nt4_text,
     render_today_page,
+    status_seconds,
     summarize_today,
     time_left_message,
     today_heading,
@@ -32,6 +34,26 @@ def test_minutes_read_naturally() -> None:
     assert format_minutes(12) == "12 phút"
     assert format_minutes(60) == "1 giờ"
     assert format_minutes(75) == "1 giờ 15 phút"
+
+
+def test_seconds_read_naturally() -> None:
+    assert format_seconds(0) == "0 giây"
+    assert format_seconds(45) == "45 giây"
+    assert format_seconds(307) == "5 phút 7 giây"
+    assert format_seconds(2700) == "45 phút 0 giây"
+    assert format_seconds(4530) == "1 giờ 15 phút 30 giây"
+    assert format_seconds(3605) == "1 giờ 0 phút 5 giây"
+
+
+def test_status_seconds_prefers_exact_seconds() -> None:
+    assert status_seconds({"quota_remaining_sec": 125, "quota_remaining_min": 9}, "quota_remaining") == 125
+    assert status_seconds({"quota_remaining_min": 2.5}, "quota_remaining") == 150
+    assert status_seconds({}, "quota_used") == 0
+
+
+def test_time_left_message_with_seconds() -> None:
+    face, text, level = time_left_message(5.5, with_seconds=True)
+    assert level == "danger" and "5 phút 30 giây" in text
 
 
 def test_app_pictures_by_group() -> None:

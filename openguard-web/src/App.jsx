@@ -3,6 +3,7 @@ import { api, setStoredCsrf } from "./api/client";
 import { useI18n } from "./i18n.jsx";
 import AdminPage from "./pages/AdminPage";
 import AuditPage from "./pages/AuditPage";
+import ChangePasswordPage from "./pages/ChangePasswordPage";
 import LoginPage from "./pages/LoginPage";
 import OverviewPage from "./pages/OverviewPage";
 import PolicyEditorPage from "./pages/PolicyEditorPage";
@@ -142,7 +143,7 @@ export default function App() {
   }, [user]);
 
   useEffect(() => {
-    if (!user || user.role === "admin" || user.role === "child-view") {
+    if (!user || user.role === "admin" || user.role === "child-view" || user.must_change_password) {
       setAlerts([]);
       return;
     }
@@ -210,6 +211,20 @@ export default function App() {
             setTab("overview");
           }
         }}
+      />
+    );
+  }
+
+  if (user.must_change_password) {
+    return (
+      <ChangePasswordPage
+        email={user.email}
+        onDone={async () => {
+          const me = await api.me();
+          setUser(me);
+          setTab("overview");
+        }}
+        onSignOut={handleLogout}
       />
     );
   }

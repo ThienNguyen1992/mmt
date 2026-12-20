@@ -110,6 +110,7 @@ def admin_list_parents(
                 "email": p.email,
                 "created_at": p.created_at.isoformat(),
                 "locked": _is_locked(p),
+                "must_change_password": bool(p.must_change_password),
                 "failed_login_count": int(p.failed_login_count or 0),
                 "children": [
                     {
@@ -151,8 +152,12 @@ def admin_create_parent(
     if db.query(Parent).filter(Parent.email == payload.email).first():
         raise HTTPException(status_code=409, detail="Email đã được đăng ký")
 
+    # Mật khẩu do admin đặt chỉ là mật khẩu tạm: phụ huynh phải đổi ở lần đăng nhập đầu tiên
     parent = Parent(
-        email=payload.email, password_hash=hash_password(payload.password), role="parent"
+        email=payload.email,
+        password_hash=hash_password(payload.password),
+        role="parent",
+        must_change_password=True,
     )
     db.add(parent)
     db.flush()

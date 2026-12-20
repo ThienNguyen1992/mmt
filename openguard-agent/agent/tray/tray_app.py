@@ -18,7 +18,7 @@ from agent.core.ipc_token import read_ipc_token
 from agent.core.logger import get_logger
 from agent.core.network_constants import IPC_PORT
 from agent.core.session_lock_monitor import is_workstation_locked
-from agent.tray.kid_text import format_minutes
+from agent.tray.kid_text import format_seconds, status_seconds
 from agent.tray.notification_poller import NotificationPoller
 from agent.tray.popup_ui import (
     show_diagnostics_dialog,
@@ -35,8 +35,8 @@ STARTUP_NOTIFY_TITLE = "OpenGuard Kids"
 STARTUP_NOTIFY_MESSAGE = "🛡️ OpenGuard Kids đang bảo vệ máy tính này cho em!"
 # Chu kỳ (giây) Tray gửi telemetry và hỏi Service có cần khóa máy không
 TRAY_HEARTBEAT_INTERVAL_SEC = 1.0
-# Số nhịp heartbeat giữa hai lần vẽ lại icon/tooltip Tray (≈ 5 giây)
-TRAY_VISUAL_REFRESH_EVERY = 5
+# Số nhịp heartbeat giữa hai lần vẽ lại icon/tooltip Tray (mỗi 1 giây để đồng hồ chạy theo giây)
+TRAY_VISUAL_REFRESH_EVERY = 1
 
 # Danh sách các mục menu ngữ cảnh của Tray App (tuyệt đối không có nút Thoát/Quit).
 TRAY_MENU_LABELS: tuple[str, ...] = (
@@ -153,12 +153,13 @@ def derive_tray_visual_state(status: dict[str, Any] | None) -> tuple[str, str]:
     if status.get("is_locked"):
         return ("locked", "OpenGuard Kids — Máy đang tạm khóa")
     is_online = bool(status.get("online", status.get("is_online", False)))
-    rem_min = float(status.get("quota_remaining_min", 0) or 0)
+    rem_sec = status_seconds(status, "quota_remaining")
+    left = format_seconds(rem_sec)
     if not is_online:
-        return ("offline", f"OpenGuard Kids — Mất mạng · Còn {format_minutes(rem_min)}")
-    if rem_min <= 10:
-        return ("warning", f"OpenGuard Kids — Sắp hết giờ! Còn {format_minutes(rem_min)}")
-    return ("healthy", f"OpenGuard Kids — Đang bảo vệ · Còn {format_minutes(rem_min)}")
+        return ("offline", f"OpenGuard Kids — Mất mạng · Còn {left}")
+    if rem_sec <= 10 * 60:
+        return ("warning", f"OpenGuard Kids — Sắp hết giờ! Còn {left}")
+    return ("healthy", f"OpenGuard Kids — Đang bảo vệ · Còn {left}")
 
 
 # Các bước:

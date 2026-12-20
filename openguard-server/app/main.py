@@ -71,6 +71,10 @@ async def lifespan(app: FastAPI):
                 )
             if "totp_backup_hashes_json" not in parent_cols:
                 conn.exec_driver_sql("ALTER TABLE parents ADD COLUMN totp_backup_hashes_json TEXT")
+            if "must_change_password" not in parent_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE parents ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT 0"
+                )
     ensure_default_admin()
     stop_event = asyncio.Event()
     retention_task = asyncio.create_task(run_retention_loop(stop_event))

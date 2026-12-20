@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import socket
 import subprocess
@@ -191,6 +192,97 @@ def get_arp_table() -> list[dict[str, str]]:
     return parse_arp_table(proc.stdout)
 
 
+# Kiểm tra hai địa chỉ IPv4 có cùng subnet không (bài "Địa chỉ IP & chia subnet"):
+# 1. Ghép IP thứ nhất với subnet mask để lấy NetID (IP AND mask), không bắt buộc IP là địa chỉ mạng.
+# 2. Trả True nếu IP thứ hai nằm trong mạng đó, False nếu khác mạng hoặc dữ liệu không hợp lệ.
+def is_same_subnet(ip_a: str, ip_b: str, netmask: str) -> bool:
+    """Cho biết hai IPv4 có cùng NetID theo subnet mask hay không.
+
+    Ví dụ Input: ip_a="172.20.160.5", ip_b="172.20.160.1", netmask="255.255.240.0"
+    Ví dụ Output: True
+    """
+    try:
+        network = ipaddress.IPv4Network(f"{ip_a}/{netmask}", strict=False)
+        return ipaddress.IPv4Address(ip_b) in network
+    except ValueError:
+        return False
+
+
+# Đọc danh sách địa chỉ IPv4 + subnet mask của các card mạng cục bộ bằng psutil:
+# 1. Duyệt `psutil.net_if_addrs()`, chỉ giữ bản ghi họ AF_INET có địa chỉ và netmask.
+# 2. Trả [] nếu không đọc được (thiếu psutil hoặc lỗi hệ điều hành), không ném ngoại lệ.
+def _read_ipv4_interfaces() -> list[dict[str, str]]:
+    """Liệt kê IPv4 và netmask của từng card mạng.
+
+    Ví dụ Output: [{"interface": "Ethernet", "ip": "172.20.160.5", "netmask": "255.255.240.0"}]
+    """
+    try:
+        import psutil
+
+        result: list[dict[str, str]] = []
+        for name, addrs in psutil.net_if_addrs().items():
+            for addr in addrs:
+                if addr.family == socket.AF_INET and addr.address and addr.netmask:
+                    result.append({"interface": name, "ip": addr.address, "netmask": addr.netmask})
+        return result
+    except Exception:
+        return []
+
+
+# Phân tích subnet của máy trẻ so với gateway và máy chủ OpenGuard:
+# 1. Tìm card mạng có subnet chứa default gateway, lấy IP cục bộ, netmask và địa chỉ mạng (CIDR).
+# 2. Nếu máy chủ là một IPv4 (không phải loopback) thì so sánh xem có cùng subnet với máy này không.
+# 3. Trả None khi không có gateway hoặc không tìm được card mạng phù hợp.
+def analyze_subnet(
+    gateway_ip: str | None,
+    server_host: str | None,
+    interfaces_fn: Callable[[], list[dict[str, str]]] = _read_ipv4_interfaces,
+) -> dict[str, Any] | None:
+    """Tính NetID của mạng cục bộ và cho biết máy chủ có nằm cùng subnet hay không.
+
+    Ví dụ Input: gateway_ip="172.20.160.1", server_host="172.20.160.1"
+    Ví dụ Output: {"interface": "Ethernet", "local_ip": "172.20.160.5",
+                   "netmask": "255.255.240.0", "network": "172.20.160.0/20",
+                   "server_same_subnet": True}
+    """
+    if not gateway_ip:
+        return None
+    for item in interfaces_fn():
+        if not is_same_subnet(item["ip"], gateway_ip, item["netmask"]):
+            continue
+        network = ipaddress.IPv4Network(f"{item['ip']}/{item['netmask']}", strict=False)
+        same: bool | None = None
+        try:
+            server_ip = ipaddress.IPv4Address(str(server_host))
+            if not server_ip.is_loopback:
+                same = server_ip in network
+        except ValueError:
+            same = None  # server_host là tên máy, không phải IPv4 → không so sánh được
+        return {
+            "interface": item["interface"],
+            "local_ip": item["ip"],
+            "netmask": item["netmask"],
+            "network": str(network),
+            "server_same_subnet": same,
+        }
+    return None
+
+
+# Tra MAC của gateway trong bảng ARP (tầng liên kết dữ liệu): trả None nếu chưa có bản ghi.
+def find_gateway_mac(gateway_ip: str | None, arp_entries: list[dict[str, str]]) -> str | None:
+    """Tìm địa chỉ MAC ứng với IP gateway trong danh sách bản ghi ARP.
+
+    Ví dụ Input: gateway_ip="192.168.1.1", arp_entries=[{"ip": "192.168.1.1", "mac": "aa-bb-.."}]
+    Ví dụ Output: "aa-bb-cc-dd-ee-ff"
+    """
+    if not gateway_ip:
+        return None
+    for entry in arp_entries:
+        if entry.get("ip") == gateway_ip:
+            return entry.get("mac")
+    return None
+
+
 def classify_connectivity(gateway_ok: bool, internet_ok: bool, server_ok: bool) -> str:
     """Phân loại vùng lỗi kết nối tổng thể dựa trên kết quả thăm dò Gateway, WAN và Server.
 
@@ -233,6 +325,7 @@ def run_full_diagnostics(
     ping_fn: Callable[[str], dict[str, Any]] = ping_host,
     tcp_fn: Callable[[str, int], dict[str, Any]] = check_tcp_port,
     arp_fn: Callable[[], list[dict[str, str]]] = get_arp_table,
+    subnet_fn: Callable[[str | None, str], dict[str, Any] | None] = analyze_subnet,
 ) -> dict[str, Any]:
     """Chạy song song các phép đo Gateway ICMP, WAN ICMP, Server TCP và đọc bảng ARP.
 
@@ -269,4 +362,6 @@ def run_full_diagnostics(
         "internet_probe": internet_probe,
         "server_probe": server_probe,
         "arp_entries": arp_entries,
+        "gateway_mac": find_gateway_mac(gateway_ip, arp_entries),
+        "subnet": subnet_fn(gateway_ip, host),
     }

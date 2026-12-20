@@ -321,6 +321,8 @@ export default function AdminPage() {
                               {t("adminUnlock")}
                             </button>
                           </div>
+                        ) : p.must_change_password ? (
+                          <span className="chip chip-amber">{t("adminStatusMustChange")}</span>
                         ) : (
                           <span className="chip chip-accent">{t("adminStatusActive")}</span>
                         )}

@@ -36,6 +36,7 @@ export default defineConfig({
       "/policy": makeProxy(),
       "/reports": makeProxy(),
       "/requests": makeProxy(),
+      "/rewards": makeProxy(),
       "/audit": makeProxy(),
       "/privacy": makeProxy(),
       "/commands": makeProxy(true),

@@ -41,6 +41,8 @@ class Parent(Base):
     totp_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     totp_backup_hashes_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # True khi mật khẩu do admin đặt: phụ huynh bắt buộc đổi ở lần đăng nhập đầu tiên
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )

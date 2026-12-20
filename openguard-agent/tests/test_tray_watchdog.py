@@ -154,7 +154,11 @@ def test_tray_visual_states_icons_and_diagnostics_formatting() -> None:
     assert derive_tray_visual_state({"online": True, "quota_remaining_min": 5})[0] == "warning"
     st, tip = derive_tray_visual_state({"online": True, "quota_remaining_min": 45})
     assert st == "healthy"
-    assert "Còn 45 phút" in tip
+    assert "Còn 45 phút 0 giây" in tip
+    _, tip_sec = derive_tray_visual_state(
+        {"online": True, "quota_remaining_min": 45, "quota_remaining_sec": 2707}
+    )
+    assert "Còn 45 phút 7 giây" in tip_sec
 
     headline, rows = format_diagnostics_summary(
         {

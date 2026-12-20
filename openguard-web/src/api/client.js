@@ -77,6 +77,11 @@ export const api = {
   childLogin: (code) =>
     apiRequest("/auth/child-login", { method: "POST", body: { code } }),
   logout: () => apiRequest("/auth/logout", { method: "POST" }),
+  changePassword: (current_password, new_password) =>
+    apiRequest("/auth/change-password", {
+      method: "POST",
+      body: { current_password, new_password },
+    }),
   adminListParents: (page = 1, page_size = 10) =>
     apiRequest(`/admin/parents?page=${page}&page_size=${page_size}`),
   adminCreateParent: (email, password) =>
@@ -117,6 +122,7 @@ export const api = {
   getTopApps: (child_id) => apiRequest(`/reports/${child_id}/top-apps`),
   getTopDomains: (child_id) => apiRequest(`/reports/${child_id}/top-domains`),
   getBlockedReport: (child_id) => apiRequest(`/reports/${child_id}/blocked`),
+  getCurrentChildPolicy: (child_id) => apiRequest(`/reports/${child_id}/current-policy`),
   getActivitySlots: (child_id, days = 4, slotMin = 15) => {
     const tzOffsetMin = -new Date().getTimezoneOffset();
     return apiRequest(

@@ -136,7 +136,7 @@ def test_audit_readonly_for_child_view_and_privacy_delete_all_triggers_agent_wip
     assert audit_res.status_code == 200
     assert audit_res.json()["items"][0]["action"] == "create_child"
     assert (
-        client.post(f"/privacy/{cid}/delete-all", json={"csrf_token": csrf_tok}).status_code == 401
+        client.post(f"/privacy/{cid}/delete-all", json={"csrf_token": csrf_tok}).status_code == 403
     )
 
     # Re-login as parent -> missing CSRF returns 403 -> valid delete-all wipes data

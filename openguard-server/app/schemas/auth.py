@@ -29,6 +29,25 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class ChangePasswordRequest(BaseModel):
+    """Yêu cầu đổi mật khẩu: nhập mật khẩu hiện tại và mật khẩu mới (≥ 10 ký tự)."""
+
+    current_password: str
+    new_password: str
+
+    @field_validator("new_password")
+    @classmethod
+    def new_password_min_length(cls, v: str) -> str:
+        """Kiểm tra mật khẩu mới phải có tối thiểu 10 ký tự.
+
+        Ví dụ Input: v="MatKhauMoi123!"
+        Ví dụ Output: "MatKhauMoi123!" (hoặc ValueError nếu độ dài < 10)
+        """
+        if len(v) < 10:
+            raise ValueError("Mật khẩu phải có ít nhất 10 ký tự")
+        return v
+
+
 class RegisterResponse(BaseModel):
     """Dữ liệu trả về sau khi tạo tài khoản phụ huynh thành công."""
 

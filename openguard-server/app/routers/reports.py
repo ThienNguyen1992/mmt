@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -10,8 +11,11 @@ from sqlalchemy.orm import Session
 from app.core.dashboard_auth import get_current_viewer
 from app.database import get_db
 from app.models.child import Child
+from app.models.device import Device
 from app.models.misc import Session as SessionModel
+from app.schemas.policy import PolicyContent
 from app.services import report_service
+from app.services.policy_service import get_latest_policy
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -206,3 +210,45 @@ def report_activity_slots(
         tz_offset_min=tz_offset_min,
     )
     return {"child_id": child.id, **data}
+
+
+# Web (Parent & Child-view)
+# Lấy chính sách hiện tại đang áp dụng (hoặc mặc định ban đầu) của trẻ để hiển thị minh bạch NT5.
+@router.get("/{child_id}/current-policy")
+def report_current_policy(
+    child_id: str,
+    db: Session = Depends(get_db),
+    viewer: SessionModel = Depends(get_current_viewer),
+):
+    """Trả về bản tóm tắt chính sách hiện tại (hoặc mặc định) áp dụng cho hồ sơ trẻ."""
+    child = authorize_child_report_access(child_id, viewer, db)
+    devices = (
+        db.query(Device)
+        .filter(Device.child_id == child.id, Device.is_active == True)  # noqa: E712
+        .order_by(Device.created_at.desc())
+        .all()
+    )
+    chosen_device = None
+    chosen_policy = None
+    for dev in devices:
+        pol = get_latest_policy(db, dev.id)
+        if pol is not None:
+            chosen_device = dev
+            chosen_policy = pol
+            break
+    if chosen_device is None and devices:
+        chosen_device = devices[0]
+
+    content = (
+        json.loads(chosen_policy.content_json)
+        if chosen_policy is not None
+        else PolicyContent().model_dump()
+    )
+    return {
+        "child_id": child.id,
+        "device_id": chosen_device.id if chosen_device else None,
+        "device_name": chosen_device.name if chosen_device else None,
+        "version": chosen_policy.version if chosen_policy is not None else 0,
+        "updated_at": chosen_policy.created_at.isoformat() if chosen_policy is not None else None,
+        "content": content,
+    }

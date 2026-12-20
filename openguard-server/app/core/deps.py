@@ -56,7 +56,22 @@ def get_current_parent(
     parent = db.query(Parent).filter(Parent.id == db_session.parent_id).first()
     if not parent:
         raise HTTPException(status_code=401, detail="Tài khoản không tồn tại")
+    ensure_password_current(parent)
     return parent
+
+
+def ensure_password_current(parent: Parent | None) -> None:
+    """Chặn (403) tài khoản còn dùng mật khẩu tạm do admin đặt cho tới khi đã đổi mật khẩu.
+
+    Ví dụ Input: parent=Parent(must_change_password=True)
+    Ví dụ Output: HTTPException(403, header X-Password-Change-Required)
+    """
+    if parent is not None and parent.must_change_password:
+        raise HTTPException(
+            status_code=403,
+            detail="Bạn cần đổi mật khẩu lần đầu trước khi sử dụng hệ thống",
+            headers={"X-Password-Change-Required": "1"},
+        )
 
 
 def get_current_admin(

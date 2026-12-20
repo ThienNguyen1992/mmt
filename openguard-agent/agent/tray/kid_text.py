@@ -125,11 +125,51 @@ def format_minutes(minutes: float) -> str:
 
 
 # Các bước:
+# 1. Làm tròn số giây không âm thành số nguyên total.
+# 2. Tách total thành giờ, phút, giây bằng divmod.
+# 3. Chỉ hiện giờ/phút khi có giá trị lớn hơn; luôn hiện giây để đồng hồ nhìn thấy "chạy".
+def format_seconds(seconds: float) -> str:
+    """Đọc thời lượng đến từng giây theo cách tự nhiên cho trẻ.
+
+    Ví dụ Input: seconds=4530
+    Ví dụ Output: "1 giờ 15 phút 30 giây"
+    """
+    total = int(round(max(0.0, float(seconds or 0))))
+    hours, rest = divmod(total, 3600)
+    mins, secs = divmod(rest, 60)
+    parts: list[str] = []
+    if hours:
+        parts.append(f"{hours} giờ")
+    if hours or mins:
+        parts.append(f"{mins} phút")
+    parts.append(f"{secs} giây")
+    return " ".join(parts)
+
+
+# Các bước:
+# 1. Ưu tiên khóa `<name>_sec` (chính xác đến giây) trong status.
+# 2. Nếu không có, quy đổi từ khóa `<name>_min` (phút) sang giây.
+def status_seconds(status: dict, name: str) -> float:
+    """Lấy số giây của ``quota_remaining`` / ``quota_used`` từ dữ liệu ``/status``.
+
+    Ví dụ Input: status={"quota_remaining_sec": 125, "quota_remaining_min": 2.1}, name="quota_remaining"
+    Ví dụ Output: 125.0
+    """
+    raw_sec = status.get(f"{name}_sec")
+    if raw_sec is not None:
+        return max(0.0, float(raw_sec or 0))
+    return max(0.0, float(status.get(f"{name}_min", 0) or 0) * 60.0)
+
+
+# Các bước:
 # 1. Nếu is_locked là True, tra lý do trong _LOCK_REASON_VI và trả về bộ (emoji, text, "danger").
-# 2. Định dạng remaining_min qua format_minutes().
+# 2. Định dạng remaining_min qua format_minutes() (hoặc format_seconds() khi with_seconds=True).
 # 3. Trả về mức "danger" nếu <= 10 phút, "warn" nếu <= 25 phút, ngược lại trả về mức "ok".
 def time_left_message(
-    remaining_min: float, is_locked: bool = False, lock_reason: str = ""
+    remaining_min: float,
+    is_locked: bool = False,
+    lock_reason: str = "",
+    with_seconds: bool = False,
 ) -> tuple[str, str, str]:
     """Câu báo thời gian còn lại kèm mặt cười và mức màu (ok / warn / danger).
 
@@ -139,7 +179,7 @@ def time_left_message(
     if is_locked:
         emoji, text = _LOCK_REASON_VI.get(lock_reason or "", ("🔒", "Máy đang tạm khóa."))
         return emoji, text, "danger"
-    left = format_minutes(remaining_min)
+    left = format_seconds(remaining_min * 60.0) if with_seconds else format_minutes(remaining_min)
     if remaining_min <= 10:
         return "⏰", f"Chỉ còn {left}! Em lưu bài lại nhé.", "danger"
     if remaining_min <= 25:

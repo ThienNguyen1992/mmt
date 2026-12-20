@@ -550,6 +550,7 @@ class AgentRuntime:
             "quota_used_min": used_sec // 60,
             "quota_used_sec": used_sec,
             "quota_remaining_min": round(remaining_min, 1),
+            "quota_remaining_sec": int(round(remaining_min * 60.0)),
             "is_locked": self._lock_flag,
             "lock_reason": self._lock_reason,
             "pending_events": count_pending(),

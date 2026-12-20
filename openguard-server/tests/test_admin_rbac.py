@@ -179,7 +179,17 @@ def test_admin_can_only_create_parent_and_child_and_cannot_run_parent_ops(admin_
     with TestClient(app, base_url="https://testserver") as new_parent_client:
         p_login = _login(new_parent_client, "new.parent@example.com", "ParentPass123!")
         assert p_login["role"] == "parent"
+        assert p_login["must_change_password"] is True
         p_csrf = p_login["csrf_token"]
+
+        # Mật khẩu do admin đặt là mật khẩu tạm: bị chặn tới khi đổi mật khẩu
+        assert new_parent_client.get("/children/overview").status_code == 403
+        change = new_parent_client.post(
+            "/auth/change-password",
+            headers={"X-CSRF-Token": p_csrf},
+            json={"current_password": "ParentPass123!", "new_password": "ParentPassMoi456!"},
+        )
+        assert change.status_code == 200, change.text
 
         ov = new_parent_client.get("/children/overview")
         assert ov.status_code == 200

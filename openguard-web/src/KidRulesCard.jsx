@@ -45,7 +45,7 @@ function categorySet(policy) {
   return new Set(policy?.domain_rules?.blocked_categories || []);
 }
 
-function buildChanges(oldRaw, newRaw, t) {
+export function buildChanges(oldRaw, newRaw, t) {
   const prev = readPolicy(oldRaw);
   const next = readPolicy(newRaw);
   if (!next) return [{ icon: "📝", text: t("kidRuleUnknownChange") }];
@@ -189,10 +189,74 @@ function buildChanges(oldRaw, newRaw, t) {
   return changes;
 }
 
-// Nhật ký thay đổi luật dành cho trẻ: cùng dữ liệu AuditLog của phụ huynh,
-// nhưng chỉ lấy update_policy và viết lại thành câu dễ hiểu, ẩn IP.
+function summarizeCurrentPolicy(policy, t) {
+  if (!policy || typeof policy !== "object") return [];
+  const items = [];
+  if (typeof policy.quota_weekday_min === "number") {
+    items.push({ icon: "⏰", text: t("kidRuleQuotaWeekdayNew", { to: policy.quota_weekday_min }) });
+  }
+  if (typeof policy.quota_weekend_min === "number") {
+    items.push({ icon: "🎉", text: t("kidRuleQuotaWeekendNew", { to: policy.quota_weekend_min }) });
+  }
+
+  const hours = allowedHours(policy.weekly_schedule);
+  if (hours !== null) {
+    items.push({
+      icon: "📅",
+      text: hours >= 168 ? t("kidRuleHoursFullWeek") : t("kidRuleHoursPartial", { hours }),
+    });
+  }
+
+  const cats = (policy.domain_rules?.blocked_categories || []).map((c) => CATEGORY_LABELS[c] || c);
+  items.push({
+    icon: cats.length ? "🚫" : "✅",
+    text: cats.length
+      ? t("kidRuleCategoriesBlocked", { names: cats.join(", ") })
+      : t("kidRuleCategoriesNone"),
+  });
+
+  const blockedDomains = (policy.domain_rules?.custom_blocked_domains || []).filter(Boolean);
+  if (blockedDomains.length) {
+    items.push({
+      icon: "🔒",
+      text: t("kidRuleDomainBlockedCurrent", { names: prettyNames(blockedDomains, t) }),
+    });
+  }
+
+  const allowedDomains = (policy.domain_rules?.custom_allowed_domains || []).filter(Boolean);
+  if (allowedDomains.length) {
+    items.push({
+      icon: "⭐",
+      text: t("kidRuleDomainAllowedCurrent", { names: prettyNames(allowedDomains, t) }),
+    });
+  }
+
+  const safeOn = policy.domain_rules?.safesearch_enforce !== false;
+  items.push({
+    icon: safeOn ? "🛡️" : "⚠️",
+    text: safeOn ? t("kidRuleSafeOn") : t("kidRuleSafeOff"),
+  });
+
+  const appRules = policy.app_rules?.rules || [];
+  if (policy.app_rules?.mode === "whitelist") {
+    const allowedCount = appRules.filter((r) => r.action === "allow").length;
+    items.push({ icon: "📱", text: t("kidRuleAppsWhitelistCurrent", { count: allowedCount }) });
+  } else {
+    const blockedApps = appRules.filter((r) => r.action === "block").map((r) => r.value);
+    items.push({
+      icon: blockedApps.length ? "🚫" : "📱",
+      text: blockedApps.length
+        ? t("kidRuleAppsBlockedCurrent", { names: prettyNames(blockedApps, t) })
+        : t("kidRuleAppsNoneCurrent"),
+    });
+  }
+  return items;
+}
+
+// Nhật ký thay đổi luật + luật hiện tại dành cho trẻ (minh bạch NT5).
 export default function KidRulesCard({ childId }) {
   const { t } = useI18n();
+  const [currentPolicy, setCurrentPolicy] = useState(null);
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
@@ -202,8 +266,11 @@ export default function KidRulesCard({ childId }) {
     async function load() {
       setLoading(true);
       try {
-        const res = await api.listAudit(childId || "");
-        const items = (res.items || [])
+        const [auditRes, policyRes] = await Promise.all([
+          api.listAudit(childId || ""),
+          childId ? api.getCurrentChildPolicy(childId) : Promise.resolve(null),
+        ]);
+        const items = (auditRes.items || [])
           .filter((log) => log.action === "update_policy")
           .map((log) => ({
             id: log.id,
@@ -212,6 +279,7 @@ export default function KidRulesCard({ childId }) {
           }))
           .filter((entry) => entry.changes.length > 0);
         if (!cancelled) {
+          setCurrentPolicy(policyRes);
           setEntries(items);
           setErr("");
         }
@@ -225,7 +293,15 @@ export default function KidRulesCard({ childId }) {
     return () => {
       cancelled = true;
     };
-  }, [childId]);
+  }, [childId, t]);
+
+  const currentItems = summarizeCurrentPolicy(currentPolicy?.content, t);
+  const currentMeta = currentPolicy?.device_name
+    ? t("kidCurrentRulesDevice", {
+        device: currentPolicy.device_name,
+        version: currentPolicy.version ?? 0,
+      })
+    : t("kidCurrentRulesDefault");
 
   return (
     <section className="card kid-rules" aria-labelledby="kid-rules-title">
@@ -235,6 +311,28 @@ export default function KidRulesCard({ childId }) {
       </div>
 
       {err && <div className="alert alert-error">{err}</div>}
+
+      {!loading && currentItems.length > 0 && (
+        <div className="kid-rule-item" style={{ marginBottom: 14 }}>
+          <div className="kid-rule-top">
+            <span className="kid-rule-actor">📌 {t("kidCurrentRulesHeading")}</span>
+            <span className="muted-xs">{currentMeta}</span>
+          </div>
+          <ul className="kid-rule-changes">
+            {currentItems.map((item, idx) => (
+              <li key={idx}>
+                <span aria-hidden="true">{item.icon}</span> {item.text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {!loading && entries.length > 0 && (
+        <p className="muted-xs" style={{ margin: "0 0 8px", fontWeight: 600 }}>
+          {t("kidCurrentRulesHistory")}
+        </p>
+      )}
 
       {!loading && entries.length === 0 && !err && (
         <p className="kid-rules-empty">{t("kidRulesEmpty")}</p>

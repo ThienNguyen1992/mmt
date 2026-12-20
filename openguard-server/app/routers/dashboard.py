@@ -14,6 +14,7 @@ from app.core.dashboard_auth import (
     get_current_viewer,
     get_form_csrf,
     get_optional_parent,
+    get_viewer_allow_password_change,
 )
 from app.core.deps import get_current_parent
 from app.core.helpers import as_utc, get_client_ip, get_owned_device
@@ -56,7 +57,7 @@ def _is_device_online(last_seen_at: datetime | None, now: datetime) -> bool:
 def api_me(
     request: Request,
     db: Session = Depends(get_db),
-    viewer: SessionModel = Depends(get_current_viewer),
+    viewer: SessionModel = Depends(get_viewer_allow_password_change),
 ):
     """Trả về thông tin tài khoản đang đăng nhập (admin hoặc phụ huynh) và CSRF token.
 
@@ -72,6 +73,7 @@ def api_me(
         "role": viewer.role,
         "child_id": viewer.child_id,
         "totp_enabled": bool(parent.totp_enabled) if parent else False,
+        "must_change_password": bool(parent.must_change_password) if parent else False,
         "csrf_token": get_form_csrf(request),
     }
 

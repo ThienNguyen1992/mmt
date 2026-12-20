@@ -10,7 +10,9 @@ from agent.core.logger import get_logger
 from agent.tray.kid_text import (
     blocked_summary,
     format_minutes,
+    format_seconds,
     nt4_text,
+    status_seconds,
     summarize_today,
     time_left_message,
     today_heading,
@@ -107,6 +109,13 @@ def format_diagnostics_summary(diag: dict[str, Any]) -> tuple[str, list[tuple[st
         if srv_ok and srv_ms is not None
         else f"{srv_host}:{srv_port}"
     )
+
+    subnet = diag.get("subnet") or {}
+    if not srv_ok and subnet.get("server_same_subnet") is False:
+        # Máy chủ nằm ngoài mạng của máy này (vd: IP của Default Switch đổi sau khi khởi động lại).
+        srv_detail += (
+            f" — khác mạng {subnet.get('network', '')}, nhờ bố mẹ kiểm tra lại địa chỉ máy chủ"
+        )
 
     rows = [
         ("📶 Wi-Fi / Router", gw_ok, gw_detail),
@@ -566,7 +575,10 @@ def show_kid_dashboard_window(
             root.configure(bg=_BG_DARK)
             root.resizable(False, False)
 
-            updates_q: queue.Queue[tuple[dict[str, Any], list[dict[str, Any]]]] = queue.Queue()
+            # us = None nghĩa là lần làm mới nhanh mỗi giây chỉ cập nhật đồng hồ, không vẽ lại danh sách
+            updates_q: queue.Queue[tuple[dict[str, Any], list[dict[str, Any]] | None]] = (
+                queue.Queue()
+            )
             feedback_q: queue.Queue[tuple[str, str]] = queue.Queue()
 
             # Các bước:
@@ -751,15 +763,16 @@ def show_kid_dashboard_window(
             )
 
             # Các bước:
-            # 1. Định nghĩa _worker() gọi fetch_status_fn() và fetch_usage_fn() rồi chạy trên luồng daemon riêng.
-            def _trigger_fetch() -> None:
-                """Lấy trạng thái và hoạt động hôm nay trên luồng nền."""
+            # 1. Định nghĩa _worker() gọi fetch_status_fn() (và fetch_usage_fn() nếu include_usage) trên luồng daemon riêng.
+            def _trigger_fetch(include_usage: bool = True) -> None:
+                """Lấy trạng thái (và hoạt động hôm nay nếu cần) trên luồng nền."""
 
                 # Các bước:
-                # 1. Gọi hai hàm fetch_status_fn() và fetch_usage_fn() rồi đưa kết quả vào updates_q.
+                # 1. Gọi fetch_status_fn(); chỉ gọi fetch_usage_fn() khi include_usage rồi đưa kết quả vào updates_q.
                 def _worker() -> None:
-                    """Gọi hai hàm lấy dữ liệu rồi đẩy vào ``updates_q``."""
-                    updates_q.put((fetch_status_fn(), fetch_usage_fn()))
+                    """Gọi hàm lấy dữ liệu rồi đẩy vào ``updates_q``."""
+                    st = fetch_status_fn()
+                    updates_q.put((st, fetch_usage_fn() if include_usage else None))
 
                 threading.Thread(target=_worker, daemon=True).start()
 
@@ -859,10 +872,15 @@ def show_kid_dashboard_window(
                     conn_var.set("● Mất mạng")
                     conn_lbl.configure(fg=_ACCENT_AMBER)
 
-                used_min = float(st.get("quota_used_min", 0) or 0)
-                rem_min = float(st.get("quota_remaining_min", 0) or 0)
+                used_sec = status_seconds(st, "quota_used")
+                rem_sec = status_seconds(st, "quota_remaining")
+                used_min = used_sec / 60.0
+                rem_min = rem_sec / 60.0
                 face, text, level = time_left_message(
-                    rem_min, bool(st.get("is_locked")), str(st.get("lock_reason") or "")
+                    rem_min,
+                    bool(st.get("is_locked")),
+                    str(st.get("lock_reason") or ""),
+                    with_seconds=True,
                 )
                 color = _LEVEL_COLORS[level]
                 face_var.set(face)
@@ -874,7 +892,7 @@ def show_kid_dashboard_window(
                 battery.coords(bar_fill, 4, 4, 4 + max(0, int((bar_w - 7) * ratio)), bar_h - 4)
                 battery.itemconfig(bar_fill, fill=color)
                 stats_var.set(
-                    f"🔋 Đã dùng {format_minutes(used_min)} · Còn {format_minutes(rem_min)}"
+                    f"🔋 Đã dùng {format_seconds(used_sec)} · Còn {format_seconds(rem_sec)}"
                 )
 
             # Các bước:
@@ -890,19 +908,29 @@ def show_kid_dashboard_window(
                 while not updates_q.empty():
                     st, us = updates_q.get_nowait()
                     _render_status(st or {})
-                    _render_usage(us or [])
+                    if us is not None:
+                        _render_usage(us)
                 root.after(150, _pump_queues)
 
             # Các bước:
-            # 1. Gọi _trigger_fetch() để tải dữ liệu mới.
+            # 1. Gọi _trigger_fetch() để tải dữ liệu mới (kèm danh sách hoạt động).
             # 2. Lên lịch gọi lại _auto_refresh sau 5000ms.
             def _auto_refresh() -> None:
-                """Tự lấy dữ liệu mới mỗi 5 giây."""
+                """Tự lấy dữ liệu hoạt động mới mỗi 5 giây."""
                 _trigger_fetch()
                 root.after(5000, _auto_refresh)
 
+            # Các bước:
+            # 1. Gọi _trigger_fetch(include_usage=False) chỉ để cập nhật đồng hồ đếm giờ.
+            # 2. Lên lịch gọi lại _tick_clock sau 1000ms.
+            def _tick_clock() -> None:
+                """Làm mới thời gian còn lại mỗi giây để hiển thị giây chạy."""
+                _trigger_fetch(include_usage=False)
+                root.after(1000, _tick_clock)
+
             root.after(100, _pump_queues)
             root.after(50, _auto_refresh)
+            root.after(1050, _tick_clock)
 
             # Chỉ đặt vị trí, không cố định kích thước: cửa sổ tự cao lên khi dữ liệu về
             root.update_idletasks()

@@ -26,6 +26,7 @@ from app.core.security import (
     generate_session_token,
     generate_totp_challenge_token,
     hash_backup_code,
+    hash_password,
     verify_password,
 )
 from app.database import get_db
@@ -34,6 +35,7 @@ from app.models.misc import ChildViewCode
 from app.models.misc import Session as SessionModel
 from app.models.parent import Parent
 from app.schemas.auth import (
+    ChangePasswordRequest,
     ChildLoginRequest,
     ChildViewCodeRequest,
     LoginRequest,
@@ -160,6 +162,7 @@ def login(
         "message": "Đăng nhập thành công",
         "parent_id": parent.id,
         "role": parent.role,
+        "must_change_password": bool(parent.must_change_password),
         "csrf_token": csrf_token,
     }
 
@@ -253,8 +256,75 @@ def verify_totp_login(
         "message": "Đăng nhập thành công",
         "parent_id": parent.id,
         "role": parent.role,
+        "must_change_password": bool(parent.must_change_password),
         "csrf_token": csrf_token,
     }
+
+
+# Web
+# Bước 1: Xác định tài khoản từ phiên hiện tại (chỉ parent/admin, trẻ child-view bị từ chối 403)
+# Bước 2: Kiểm tra mật khẩu hiện tại (sai thì tính vào bộ đếm khóa tạm và trả 401) và mật khẩu mới phải khác
+# Bước 3: Băm mật khẩu mới, tắt cờ must_change_password, thu hồi các phiên khác, ghi AuditLog.
+@router.post("/change-password", dependencies=[Depends(csrf_protect)])
+@limiter.limit("10/minute")
+def change_password(
+    request: Request,
+    payload: ChangePasswordRequest,
+    db: Session = Depends(get_db),
+    db_session: SessionModel = Depends(get_current_session),
+):
+    """Đổi mật khẩu cho tài khoản đang đăng nhập; bắt buộc ở lần đăng nhập đầu của phụ huynh.
+
+    Ví dụ Input:
+        payload=ChangePasswordRequest(current_password="MatKhauTam123!", new_password="MatKhauMoi456!")
+    Ví dụ Output:
+        {"message": "Đã đổi mật khẩu", "must_change_password": False}
+    """
+    if db_session.role not in ("parent", "admin"):
+        raise HTTPException(status_code=403, detail="Không có quyền đổi mật khẩu")
+    parent = db.query(Parent).filter(Parent.id == db_session.parent_id).first()
+    if not parent:
+        raise HTTPException(status_code=401, detail="Tài khoản không tồn tại")
+
+    locked_until = as_utc_optional(parent.locked_until)
+    now = datetime.now(timezone.utc)
+    if locked_until and locked_until > now:
+        remaining = int((locked_until - now).total_seconds() // 60) + 1
+        raise HTTPException(
+            status_code=423,
+            detail=f"Tài khoản đang bị khóa tạm thời. Thử lại sau {remaining} phút.",
+        )
+    if not verify_password(payload.current_password, parent.password_hash):
+        _register_failed_attempt(parent, db)
+        raise HTTPException(status_code=401, detail="Mật khẩu hiện tại không đúng")
+    if payload.new_password == payload.current_password:
+        raise HTTPException(status_code=422, detail="Mật khẩu mới phải khác mật khẩu hiện tại")
+
+    was_temporary = bool(parent.must_change_password)
+    parent.password_hash = hash_password(payload.new_password)
+    parent.must_change_password = False
+    parent.failed_login_count = 0
+    parent.locked_until = None
+    # Đăng xuất mọi phiên khác của tài khoản này (giữ lại phiên đang dùng)
+    db.query(SessionModel).filter(
+        SessionModel.parent_id == parent.id,
+        SessionModel.role == db_session.role,
+        SessionModel.id != db_session.id,
+        SessionModel.revoked == False,  # noqa: E712
+    ).update({"revoked": True}, synchronize_session=False)
+    db.add(
+        AuditLog(
+            parent_id=parent.id,
+            child_id=None,
+            actor_role=db_session.role,
+            action="change_password",
+            ip_address=get_client_ip(request),
+            old_value=f"must_change_password={str(was_temporary).lower()}",
+            new_value="must_change_password=false",
+        )
+    )
+    db.commit()
+    return {"message": "Đã đổi mật khẩu", "must_change_password": False}
 
 
 @router.get("/totp/status")

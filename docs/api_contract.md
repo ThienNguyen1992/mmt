@@ -56,14 +56,20 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 | `POST` | `/auth/totp/enable` | Cookie (`parent`) | Có | — | Xác nhận OTP 6 số đầu tiên để bật 2FA và cấp 8 backup codes |
 | `POST` | `/auth/totp/disable` | Cookie (`parent`) | Có | — | Tắt 2FA sau khi kiểm tra mật khẩu và OTP/backup code |
 | `POST` | `/auth/logout` | Cookie | Có | — | Đánh dấu `Session.revoked = True` & xóa cookie `ogk_session` |
+| `POST` | `/auth/change-password` | Cookie (`parent`, `admin`) | Có | `10/minute` | Đổi mật khẩu (cần mật khẩu hiện tại, mới ≥ 10 ký tự và khác cũ). Bắt buộc ở lần đăng nhập đầu của phụ huynh do admin tạo; thu hồi các phiên khác |
 | `POST` | `/auth/child-view-code` | Cookie (`parent`) | Có | `10/minute` | Phụ huynh tạo mã 8 ký tự (hạn 10 phút, dùng 1 lần) cho trẻ vào phiên `child-view` |
 | `POST` | `/auth/child-login` | Public (Child-view Code) | Không | `10/minute` | Đổi mã 8 ký tự lấy cookie `ogk_session` thực (`role="child-view"`, gắn `child_id`) |
 
 ### Chi tiết Schema `/auth`
 - **`POST /auth/login`** (`200 OK`):
   - Request (`LoginRequest`): `{"email": "...", "password": "..."}`
-  - Response: `{"message": "...", "parent_id": "<uuid>", "role": "parent|admin", "csrf_token": "<token>"}` + `Set-Cookie: ogk_session=...; HttpOnly; Secure; SameSite=Lax; Max-Age=43200`.
+  - Response: `{"message": "...", "parent_id": "<uuid>", "role": "parent|admin", "must_change_password": false, "csrf_token": "<token>"}` + `Set-Cookie: ogk_session=...; HttpOnly; Secure; SameSite=Lax; Max-Age=43200`.
   - Lỗi: `401` (sai thông tin), `423` (khóa tạm 15 phút sau 5 lần sai), `429`.
+  - `must_change_password=true` khi tài khoản do admin tạo và chưa đổi mật khẩu tạm: mọi API nghiệp vụ của phụ huynh trả `403` (header `X-Password-Change-Required: 1`) cho tới khi gọi `POST /auth/change-password`. `/auth/me`, `/auth/logout` và `/auth/change-password` vẫn dùng được.
+- **`POST /auth/change-password`** (`200 OK`):
+  - Request (`ChangePasswordRequest`): `{"current_password": "...", "new_password": "..."}`
+  - Response: `{"message": "Đã đổi mật khẩu", "must_change_password": false}`
+  - Lỗi: `401` (sai mật khẩu hiện tại), `422` (mật khẩu mới < 10 ký tự hoặc trùng mật khẩu cũ), `423` (đang bị khóa tạm), `403` (thiếu CSRF hoặc phiên `child-view`).
 
 ---
 
@@ -161,6 +167,7 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 | `GET` | `/reports/{child_id}/top-domains` | Cookie (`parent`, `child-view`) | Top 10 tên miền cấp hai eTLD+1 truy cập nhiều nhất (từ `domain_query`) |
 | `GET` | `/reports/{child_id}/blocked` | Cookie (`parent`, `child-view`) | Thống kê số lần bị chặn app/domain |
 | `GET` | `/reports/{child_id}/activity-slots` | Cookie (`parent`, `child-view`) | Ma trận khung giờ hoạt động (mặc định 4 ngày × 96 ô 15 phút) kèm tên app thân thiện mỗi ô. Query: `days` (1–14, mặc định 4), `slot_min` (5–60, mặc định 15), `tz_offset_min` (−720–840, mặc định 420 = UTC+7) |
+| `GET` | `/reports/{child_id}/current-policy` | Cookie (`parent`, `child-view`) | Trả về chính sách hiện tại đang áp dụng (hoặc mặc định ban đầu) của trẻ để hiển thị minh bạch NT5 |
 
 - **Kiểm tra quyền (IDOR/RBAC):** `child-view` chỉ được phép truy vấn đúng `session.child_id == child_id` (khác → `403`); `parent` phải là chủ sở hữu `Child.parent_id == parent.id` (khác → `404`).
 
@@ -277,5 +284,7 @@ Tối thiểu quyền: admin chỉ quản lý tài khoản. Mọi API báo cáo,
 | 45 | `DELETE` | `/rewards/{task_id}` | Rewards | Phụ huynh xóa nhiệm vụ thưởng giờ |
 | 46 | `GET` | `/rewards/device` | Rewards (Agent) | Agent lấy danh sách nhiệm vụ của trẻ |
 | 47 | `POST` | `/rewards/device/{task_id}/submit` | Rewards (Agent) | Agent báo hoàn thành nhiệm vụ thay mặt trẻ |
+| 48 | `POST` | `/auth/change-password` | Auth | Đổi mật khẩu; bắt buộc ở lần đăng nhập đầu của phụ huynh do admin tạo |
+| 49 | `GET` | `/reports/{child_id}/current-policy` | Reports (NT5) | Lấy tóm tắt chính sách hiện tại (hoặc mặc định) áp dụng cho hồ sơ trẻ |
 
 *(Ngoài 29 API + 1 WebSocket trên còn có `GET /docs`, `GET /openapi.json` của FastAPI Swagger.)*
