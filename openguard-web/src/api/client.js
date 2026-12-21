@@ -1,4 +1,25 @@
 const CSRF_STORAGE_KEY = "ogk_csrf_token";
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
+
+export function apiUrl(path) {
+  if (!path) return API_BASE_URL || "/";
+  if (/^https?:\/\//i.test(path)) return path;
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  return `${API_BASE_URL}${normalized}`;
+}
+
+export function getBackendHost(fallbackLocal = "172.27.32.1") {
+  if (API_BASE_URL) {
+    try {
+      return new URL(API_BASE_URL).hostname;
+    } catch {
+      // ignore invalid URL and fall back to browser location
+    }
+  }
+  return window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
+    ? fallbackLocal
+    : window.location.hostname;
+}
 
 export function getStoredCsrf() {
   return sessionStorage.getItem(CSRF_STORAGE_KEY) || "";
@@ -29,7 +50,7 @@ export async function apiRequest(path, options = {}) {
     }
   }
 
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     ...options,
     method,
     headers,
@@ -96,10 +117,11 @@ export const api = {
     apiRequest(`/devices/alerts/${alert_id}/ack`, { method: "POST" }),
   createChild: (name, age_group) =>
     apiRequest("/children", { method: "POST", body: { name, age_group } }),
-  createEnrollCode: (child_id, parent_consent_confirmed = true) =>
+  // consent_confirmed phải là giá trị phụ huynh thật sự đã chọn, không có mặc định.
+  createEnrollCode: (child_id, consent_confirmed) =>
     apiRequest("/enroll/create-code", {
       method: "POST",
-      body: { child_id, parent_consent_confirmed },
+      body: { child_id, consent_confirmed },
     }),
   revokeDevice: (device_id) =>
     apiRequest(`/enroll/revoke/${device_id}`, {
@@ -141,14 +163,27 @@ export const api = {
         body: { action, parent_note },
       }
     ),
-  listAudit: (child_id = "") =>
-    apiRequest(child_id ? `/audit?child_id=${encodeURIComponent(child_id)}` : "/audit"),
+  listAudit: (child_id = "", limit = 100) => {
+    const params = new URLSearchParams();
+    if (child_id) params.set("child_id", child_id);
+    if (limit && limit !== 100) params.set("limit", String(limit));
+    const q = params.toString();
+    return apiRequest(q ? `/audit?${q}` : "/audit");
+  },
   listRewards: (child_id = "") =>
     apiRequest(child_id ? `/rewards?child_id=${encodeURIComponent(child_id)}` : "/rewards"),
   createReward: (payload) => apiRequest("/rewards", { method: "POST", body: payload }),
   submitReward: (task_id, child_note = "") =>
     apiRequest(`/rewards/${task_id}/submit`, { method: "POST", body: { child_note } }),
-  reviewReward: (task_id, action, parent_note = "") =>
-    apiRequest(`/rewards/${task_id}/review`, { method: "POST", body: { action, parent_note } }),
+  reviewReward: (task_id, action, parent_note = "", reward_minutes = null) =>
+    apiRequest(`/rewards/${task_id}/review`, {
+      method: "POST",
+      body: reward_minutes ? { action, parent_note, reward_minutes } : { action, parent_note },
+    }),
+  childRewardAction: (task_id, action, child_note = "") =>
+    apiRequest(`/rewards/${task_id}/child-action`, {
+      method: "POST",
+      body: child_note ? { action, child_note } : { action },
+    }),
   deleteReward: (task_id) => apiRequest(`/rewards/${task_id}`, { method: "DELETE" }),
 };

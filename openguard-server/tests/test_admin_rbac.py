@@ -127,7 +127,7 @@ def test_admin_can_only_create_parent_and_child_and_cannot_run_parent_ops(admin_
             admin_client.post(
                 "/enroll/create-code",
                 headers={"X-CSRF-Token": csrf},
-                json={"child_id": "any", "parent_consent_confirmed": True},
+                json={"child_id": "any", "consent_confirmed": True},
             ).status_code
             == 403
         )
@@ -200,7 +200,7 @@ def test_admin_can_only_create_parent_and_child_and_cannot_run_parent_ops(admin_
         code_res = new_parent_client.post(
             "/enroll/create-code",
             headers={"X-CSRF-Token": p_csrf},
-            json={"child_id": children[0]["id"], "parent_consent_confirmed": True},
+            json={"child_id": children[0]["id"], "consent_confirmed": True},
         )
         assert code_res.status_code == 200, code_res.text
         assert "code" in code_res.json()

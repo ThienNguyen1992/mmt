@@ -207,6 +207,8 @@ def resolve_app_display_name(
         return "Application"
 
     base = os.path.basename(raw.replace("\\", "/"))
+    if not base:
+        return raw
     key = base.lower()
 
     if key in APP_DISPLAY_NAMES:

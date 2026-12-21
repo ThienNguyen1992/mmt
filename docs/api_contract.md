@@ -90,6 +90,7 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
   - Request: `{"code": "AB23CD45", "fingerprint": "<sha256-hw>", "device_name": "Laptop Windows"}`
   - Response: `{"device_id": "<uuid>", "child_id": "<uuid>", "access_token": "<jwt>", "refresh_token": "<raw>", "policy_public_key_pem": "-----BEGIN PUBLIC KEY-----..."}`
   - Lỗi: `404` (sai mã), `410` (mã đã dùng hoặc hết hạn).
+  - **Policy ban đầu:** nếu thiết bị chưa có policy, server tạo ngay **policy v1 đã ký Ed25519** gắn với trẻ: chép policy mới nhất từ máy khác đang hoạt động của cùng trẻ; nếu không có thì dùng mặc định `quota_weekday_min = 90`, `quota_weekend_min = 120` và nhóm chặn theo độ tuổi (`6-11`: `social_media`, `inappropriate`; `12-15`: `inappropriate`). Ghi `AuditLog` `create_initial_policy` (`actor_role = agent`). Cài lại cùng máy (cùng fingerprint) giữ nguyên policy cũ.
 - **`POST /enroll/refresh`**:
   - Request: `{"refresh_token": "<raw>"}`
   - Response: `{"access_token": "<jwt>"}` (`401` nếu token revoked/hết hạn hoặc thiết bị đã bị gỡ).
@@ -101,17 +102,18 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 | Method | Path | Auth | CSRF | Mô tả |
 |---|---|---|---|---|
 | `POST` | `/policy/{device_id}` | Cookie (`parent`) | Có | Tạo version mới (`PolicyContent`), ký Ed25519 bằng Private Key, ghi `AuditLog` với IP thực |
-| `GET` | `/policy/{device_id}` | Device Bearer JWT | Không | Agent tải policy mới nhất kèm chữ ký `signature` Ed25519 (`device.id == device_id`) |
+| `GET` | `/policy/{device_id}` | Device Bearer JWT | Không | Agent tải policy mới nhất kèm chữ ký `signature` Ed25519 (chỉ phủ `content`, giữ cho tương thích) và `bound_signature` (phủ cả `device_id` + `version` + `content`; Agent mới BẮT BUỘC dùng chữ ký này và từ chối phiên bản thấp hơn bản đang áp dụng để chống phát lại) (`device.id == device_id`) |
 | `GET` | `/policy/{device_id}/history` | Cookie (`parent`) | Không | Phụ huynh xem lịch sử thay đổi policy tóm tắt (10 mục/trang, mới nhất trước) |
 | `POST` | `/policy/heartbeat/{device_id}` | Device Bearer JWT | Không | Agent báo cáo trạng thái mỗi 60s, Server cập nhật `last_seen_at` & báo có bản policy mới hay không |
 | `POST` | `/policy/disconnect/{device_id}` | Device Bearer JWT | Không | Agent báo ngắt kết nối tức thì (vd bị tắt Windows Service) và ghi cảnh báo `DeviceAlert` |
 
 ### Chi tiết Schema `/policy`
 - **`POST /policy/{device_id}` & `GET /policy/{device_id}`** → `PolicyResponse`:
-  - `{"policy_id": "<uuid>", "device_id": "<uuid>", "version": 2, "content": {PolicyContent}, "signature": "<base64-ed25519>", "created_at": "<iso-utc>"}`
+  - `{"policy_id": "<uuid>", "device_id": "<uuid>", "version": 2, "content": {PolicyContent}, "signature": "<base64-ed25519>", "bound_signature": "<base64-ed25519>", "created_at": "<iso-utc>"}`
 - **`POST /policy/heartbeat/{device_id}`**:
-  - Request (`HeartbeatRequest`): `{"policy_version": 1, "quota_used_min": 35, "is_locked": false, "security_flags": []}`
-  - `security_flags` (tùy chọn, tối đa 8 mã): cờ an ninh Agent phát hiện. Hiện có `child_account_is_admin` — tài khoản Windows đang đăng nhập thuộc nhóm Administrators (kiểm tra SID `S-1-5-32-544` trong token của Tray). Server tạo `DeviceAlert` cùng loại nếu chưa có cảnh báo chưa đọc; mã lạ bị bỏ qua. Chỉ gửi mã, không gửi tên tài khoản.
+  - Request (`HeartbeatRequest`): `{"policy_version": 1, "quota_used_min": 35, "is_locked": false, "offline_since_iso": null, "security_flags": []}`
+  - `offline_since_iso` + `offline_used_sec` (chỉ ở heartbeat đầu tiên sau khi có mạng lại): mốc bắt đầu mất kết nối và số giây trẻ thực sự dùng máy trong lúc đó. Từ **10 phút** trở lên Server tạo `DeviceAlert` `offline_while_using` (gộp vào thẻ chưa đọc); số giây bị giới hạn bằng thời gian mất kết nối.
+  - `security_flags` (tùy chọn, tối đa 8 mã): cờ an ninh Agent phát hiện: `child_account_is_admin` — tài khoản Windows đang đăng nhập thuộc nhóm Administrators (kiểm tra SID `S-1-5-32-544` trong token của Tray); `clock_tamper_detected`; `tray_stopped` / `tray_resumed` (Tray bị End task / chạy lại); `agent_unexpected_exit` (Service bị tắt đột ngột). Server tạo `DeviceAlert` cùng loại nếu chưa có cảnh báo chưa đọc; mã lạ bị bỏ qua. Chỉ gửi mã, không gửi tên tài khoản.
   - Response (`HeartbeatResponse`): `{"server_policy_version": 2, "policy_update_available": true, "server_utc": "<iso-utc>", "pending_commands": []}`
 
 ---
@@ -161,7 +163,7 @@ Tài liệu chuẩn hóa toàn bộ giao tiếp HTTP/HTTPS và WebSocket của `
 
 | Method | Path | Auth | Mô tả |
 |---|---|---|---|
-| `GET` | `/reports/{child_id}/daily` | Cookie (`parent`, `child-view`) | Tóm tắt một ngày: `date`, `total_minutes`, `blocked_count`, `apps` (phút theo app), `hourly` (24 giờ). Query: `target_date`, `tz_offset_min` (mặc định 0 = UTC; web gửi múi giờ trình duyệt, vd 420) |
+| `GET` | `/reports/{child_id}/daily` | Cookie (`parent`, `child-view`) | Tóm tắt một ngày: `date`, `total_minutes`, `total_seconds` (chính xác đến giây, trang của trẻ hiện giờ:phút:giây như Tray), `blocked_count`, `apps` (`duration_sec` + phút theo app), `hourly` (24 giờ). Query: `target_date`, `tz_offset_min` (mặc định 0 = UTC; web gửi múi giờ trình duyệt, vd 420) |
 | `GET` | `/reports/{child_id}/weekly` | Cookie (`parent`, `child-view`) | `trend`: phút sử dụng mỗi ngày trong `num_days` ngày gần nhất (mặc định 7). Query: `num_days`, `tz_offset_min` |
 | `GET` | `/reports/{child_id}/top-apps` | Cookie (`parent`, `child-view`) | Top 10 ứng dụng sử dụng nhiều nhất (từ `app_stop`) |
 | `GET` | `/reports/{child_id}/top-domains` | Cookie (`parent`, `child-view`) | Top 10 tên miền cấp hai eTLD+1 truy cập nhiều nhất (từ `domain_query`) |
@@ -280,11 +282,15 @@ Tối thiểu quyền: admin chỉ quản lý tài khoản. Mọi API báo cáo,
 | 41 | `GET` | `/rewards` | Rewards | Danh sách nhiệm vụ thưởng giờ (`parent` hoặc `child-view`) |
 | 42 | `POST` | `/rewards` | Rewards | Phụ huynh giao nhiệm vụ thưởng giờ mới cho trẻ |
 | 43 | `POST` | `/rewards/{task_id}/submit` | Rewards | Trẻ đánh dấu đã hoàn thành nhiệm vụ trên Web |
-| 44 | `POST` | `/rewards/{task_id}/review` | Rewards | Phụ huynh duyệt/từ chối và tự đẩy `add_minutes` xuống Agent |
-| 45 | `DELETE` | `/rewards/{task_id}` | Rewards | Phụ huynh xóa nhiệm vụ thưởng giờ |
+| 44 | `POST` | `/rewards/{task_id}/review` | Rewards | Phụ huynh duyệt/không duyệt nhiệm vụ đang `completed_pending`; tùy chọn `reward_minutes` (1–240) thay số phút thưởng, rồi tự đẩy `add_minutes` xuống Agent |
+| 45 | `DELETE` | `/rewards/{task_id}` | Rewards | Phụ huynh xóa mềm (`deleted_at`, `assigned` → `cancelled`) chỉ khi trẻ chưa bấm gì; mọi trạng thái khác (kể cả `declined`) trả 409 để lưu vết |
 | 46 | `GET` | `/rewards/device` | Rewards (Agent) | Agent lấy danh sách nhiệm vụ của trẻ |
-| 47 | `POST` | `/rewards/device/{task_id}/submit` | Rewards (Agent) | Agent báo hoàn thành nhiệm vụ thay mặt trẻ |
+| 47 | `POST` | `/rewards/device/{task_id}/submit` | Rewards (Agent) | Agent báo hoàn thành nhiệm vụ thay mặt trẻ (đường cũ, giữ để tương thích) |
+| 47a | `POST` | `/rewards/device/{task_id}/action` | Rewards (Agent) | Tray của trẻ gửi `action`: `accept` (assigned→in_progress), `decline` (assigned→declined), `skip` (in_progress→declined), `complete` (in_progress→completed_pending) |
+| 47b | `POST` | `/rewards/{task_id}/child-action` | Rewards | Như 47a nhưng từ Web chế độ trẻ em (`child-view`, CSRF) |
 | 48 | `POST` | `/auth/change-password` | Auth | Đổi mật khẩu; bắt buộc ở lần đăng nhập đầu của phụ huynh do admin tạo |
 | 49 | `GET` | `/reports/{child_id}/current-policy` | Reports (NT5) | Lấy tóm tắt chính sách hiện tại (hoặc mặc định) áp dụng cho hồ sơ trẻ |
+
+Khi phụ huynh giao nhiệm vụ, Server gửi lệnh WebSocket `{"type": "reward_task_new", "task_id", "title", "reward_minutes"}`; khi xóa nhiệm vụ chưa nhận làm, gửi `{"type": "reward_task_cancelled", ...}`. Agent nhận lệnh thì hỏi lại `GET /rewards/device` ngay (ngoài ra tự hỏi mỗi 30 giây) và Tray hiện thông báo.
 
 *(Ngoài 29 API + 1 WebSocket trên còn có `GET /docs`, `GET /openapi.json` của FastAPI Swagger.)*

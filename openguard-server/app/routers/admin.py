@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.core.csrf import csrf_protect
 from app.core.deps import get_current_admin
-from app.core.helpers import as_utc, get_client_ip
+from app.core.helpers import as_utc, get_client_ip, iso_utc
 from app.core.security import hash_password
 from app.database import get_db
 from app.models.child import Child, has_duplicate_child_name
@@ -108,7 +108,7 @@ def admin_list_parents(
             {
                 "id": p.id,
                 "email": p.email,
-                "created_at": p.created_at.isoformat(),
+                "created_at": iso_utc(p.created_at),
                 "locked": _is_locked(p),
                 "must_change_password": bool(p.must_change_password),
                 "failed_login_count": int(p.failed_login_count or 0),

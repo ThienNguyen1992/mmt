@@ -158,6 +158,7 @@ def test_shared_utils_stay_in_sync_with_agent() -> None:
         "policy_history.py",
         "request_limits.py",
         "schedule_utils.py",
+        "tracking_domains.py",
     ):
         server_text = (server_shared / filename).read_text(encoding="utf-8")
         agent_text = (

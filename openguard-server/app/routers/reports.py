@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.dashboard_auth import get_current_viewer
+from app.core.helpers import iso_utc
 from app.database import get_db
 from app.models.child import Child
 from app.models.device import Device
@@ -249,6 +250,6 @@ def report_current_policy(
         "device_id": chosen_device.id if chosen_device else None,
         "device_name": chosen_device.name if chosen_device else None,
         "version": chosen_policy.version if chosen_policy is not None else 0,
-        "updated_at": chosen_policy.created_at.isoformat() if chosen_policy is not None else None,
+        "updated_at": iso_utc(chosen_policy.created_at) if chosen_policy is not None else None,
         "content": content,
     }

@@ -12,6 +12,8 @@ logger = get_logger("offline_tracker")
 STATE_KEY_OFFLINE_SINCE = "offline_since_iso"
 # Khóa lưu trong agent_state đếm số lần lỗi kết nối liên tiếp hiện tại
 STATE_KEY_FAIL_COUNT = "offline_failure_count"
+# Số giây trẻ thực sự dùng máy (không khóa, không rảnh) trong lúc mất kết nối Server
+STATE_KEY_OFFLINE_USED = "offline_used_sec"
 
 
 class OfflineTracker:
@@ -57,9 +59,38 @@ class OfflineTracker:
         """Đặt lại bộ đếm lỗi và xóa mốc offline khi kết nối tới Server được khôi phục."""
         with self._lock:
             was_offline = self.is_offline()
-            set_states({STATE_KEY_FAIL_COUNT: "0", STATE_KEY_OFFLINE_SINCE: ""})
+            set_states(
+                {STATE_KEY_FAIL_COUNT: "0", STATE_KEY_OFFLINE_SINCE: "", STATE_KEY_OFFLINE_USED: "0"}
+            )
             if was_offline:
                 logger.info("Kết nối Server khôi phục — thoát OFFLINE MODE")
+
+    def add_offline_use(self, seconds: int) -> None:
+        """Cộng số giây trẻ dùng máy khi đang mất kết nối (lưu DB, khởi động lại không mất).
+
+        Ví dụ Input: seconds=5
+        """
+        if seconds <= 0:
+            return
+        with self._lock:
+            states = get_states([STATE_KEY_OFFLINE_SINCE, STATE_KEY_OFFLINE_USED])
+            if not states.get(STATE_KEY_OFFLINE_SINCE):
+                return
+            try:
+                used = int(states.get(STATE_KEY_OFFLINE_USED) or 0)
+            except ValueError:
+                used = 0
+            set_states({STATE_KEY_OFFLINE_USED: str(used + int(seconds))})
+
+    def get_offline_used_sec(self) -> int:
+        """Số giây trẻ đã dùng máy trong đợt mất kết nối hiện tại (0 nếu đang online).
+
+        Ví dụ Output: 1500
+        """
+        try:
+            return int(get_state(STATE_KEY_OFFLINE_USED) or 0)
+        except ValueError:
+            return 0
 
     def get_offline_since_iso(self) -> str | None:
         """Lấy chuỗi thời điểm bắt đầu mất kết nối dạng ISO-8601 từ `agent_state`.

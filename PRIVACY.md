@@ -31,12 +31,12 @@
 | `policies.*` (`version`, `content_json`, `signature`) | Lưu lịch sử các phiên bản luật (quota, lịch 7×48, app/domain rules) | Đến khi gỡ thiết bị | Phụ huynh sở hữu, Agent (verify) | Ký số toàn vẹn **Ed25519** |
 | `audit_logs.*` (`actor_role`, `action`, `ip_address`, `old_value`, `new_value`) | Nhật ký minh bạch mọi thay đổi chính sách/lệnh khẩn của phụ huynh | 90 ngày (tự xóa) | Phụ huynh sở hữu **và Trẻ (chỉ đọc)** | Append-only (**NT5**) |
 | `child_requests.*` (`request_type`, `subject`, `requested_minutes`, `status`, `parent_note`) | Ghi nhận và phản hồi yêu cầu *Xin thêm giờ* / *Báo chặn nhầm* từ trẻ | 90 ngày / khi xóa dữ liệu | Phụ huynh sở hữu, Trẻ (`child-view`) | Ràng buộc sở hữu theo `child_id` (**NT3**) |
-| `reward_tasks.*` (`title`, `description`, `reward_minutes`, `status`, `child_note`, `parent_note`) | Lưu nhiệm vụ học tập/việc nhà và thưởng thêm phút sử dụng máy khi trẻ hoàn thành | 90 ngày / khi xóa dữ liệu | Phụ huynh sở hữu, Trẻ (`child-view`) | Kiểm tra quyền sở hữu `parent_id` / `child_id` chống IDOR |
+| `reward_tasks.*` (`title`, `description`, `reward_minutes`, `status`, `child_note`, `parent_note`, `created_at`, `completed_at`, `reviewed_at`, `deleted_at`) | Lưu nhiệm vụ học tập/việc nhà và thưởng thêm phút sử dụng máy khi trẻ hoàn thành. `status` ghi trẻ nhận làm / từ chối / bỏ qua / báo xong và bố mẹ duyệt hay không; `deleted_at` là xóa mềm khi bố mẹ hủy nhiệm vụ trẻ chưa nhận, để trẻ vẫn thấy "Bố mẹ đã hủy" (lưu vết) | 90 ngày / khi xóa dữ liệu | Phụ huynh sở hữu, Trẻ (`child-view`) | Kiểm tra quyền sở hữu `parent_id` / `child_id` chống IDOR |
 | `sessions.*` | Quản lý phiên đăng nhập Web Dashboard (hạn 12h, thu hồi khi logout) | 12 giờ / khi logout | Hệ thống xác thực | Cookie `HttpOnly`, `Secure`, `SameSite=Lax` |
 | `refresh_tokens.*` | Cấp lại access token JWT 15 phút cho Agent mà không lưu mật khẩu | 30 ngày / khi revoke | Hệ thống xác thực | Lưu băm **SHA-256** (`token_hash`) |
 | `enrollment_codes.*` (`code`, `consent_confirmed`, `consent_ip`) | Điểm ghi nhận sự đồng ý của cha mẹ khi ghép đôi thiết bị (Nghị định 13/2023) | Hết hạn sau 10 phút | Phụ huynh sở hữu | Mã 8 ký tự dùng 1 lần duy nhất |
 | `child_view_codes.*` (`code`, `parent_id`, `child_id`, `expires_at`, `used`) | Mã dùng 1 lần do phụ huynh tạo để trẻ đăng nhập phiên Web chỉ đọc (`child-view`) | Hết hạn sau 10 phút | Phụ huynh sở hữu | Mã 8 ký tự dùng 1 lần, gắn chặt `child_id` |
-| `device_alerts.*` (`alert_type`, `message`, `acknowledged`, `created_at`, `acknowledged_at`) | Cảnh báo phụ huynh khi Agent bị tắt hoặc mất kết nối (chống vô hiệu hóa lén) | 90 ngày (tự xóa) / khi xóa dữ liệu / khi gỡ thiết bị | Phụ huynh sở hữu | Ràng buộc sở hữu theo `device_id` + `child_id` |
+| `device_alerts.*` (`alert_type`, `message`, `acknowledged`, `created_at`, `acknowledged_at`, `occurrences`, `last_occurred_at`, `reconnected_at`, `detail_json`: giờ mất/có lại kết nối và số phút dùng máy trong lúc mất mạng) | Cảnh báo phụ huynh khi Agent bị tắt hoặc mất kết nối (chống vô hiệu hóa lén). `occurrences`/`last_occurred_at` gộp sự cố lặp lại vào một thẻ; `reconnected_at` cho bố mẹ biết máy đã chạy lại | 90 ngày (tự xóa) / khi xóa dữ liệu / khi gỡ thiết bị | Phụ huynh sở hữu | Ràng buộc sở hữu theo `device_id` + `child_id` |
 | `app_display_names.*` (`process_name`, `display_name`, `updated_at`) | Hiển thị tên ứng dụng dễ hiểu (vd "Apex Legends" thay vì `r5apex.exe`) trên báo cáo. Chỉ là **tên phần mềm** đọc từ thuộc tính file `.exe`, không phải dữ liệu hoạt động | Khi xóa dữ liệu / khi gỡ thiết bị | Phụ huynh sở hữu, Trẻ (`child-view`) | Validator cấm đường dẫn, URL, thẻ HTML; tối đa 500 tên/thiết bị; không ghi đè bảng tên chuẩn |
 
 ### 1.3. Bộ đệm cục bộ trên máy trẻ (`C:\ProgramData\OpenGuardKids\data\ogk_agent.db`)
@@ -48,7 +48,7 @@ ACL thư mục `data`: chỉ `SYSTEM` và `Administrators` được truy cập; 
 | `policy_cache` | Bản sao policy gần nhất để áp luật khi mất mạng | Đến khi có policy mới | Agent | Kiểm chữ ký **Ed25519** trước khi dùng |
 | `policy_history` | Lịch sử các bản policy Agent đã nhận (version, nội dung, chữ ký, thời điểm) để trẻ xem lại luật đã đổi | 500 bản gần nhất / khi xóa dữ liệu | Trẻ xem qua Tray ("Nhật ký đổi luật"), Agent | Chỉ lưu policy đã ký **Ed25519**; trang của trẻ ẩn IP và JSON thô |
 | `pending_events` | Hàng đợi sự kiện (đúng 7 trường như `events`) chờ đồng bộ khi có mạng | Xóa 7 ngày sau khi đồng bộ / khi xóa dữ liệu | Agent; Trẻ xem tổng hợp qua Tray ("Hôm nay em đã dùng gì") | `idempotency_key` chống đếm trùng |
-| `agent_state` | Số giây đã dùng hôm nay, trạng thái khóa, đồng hồ chống chỉnh giờ | Reset mỗi ngày / khi xóa dữ liệu | Agent; Trẻ xem thời gian còn lại qua Tray | Chỉ số đếm, không chứa nội dung |
+| `agent_state` | Số giây đã dùng hôm nay (tổng, theo nhóm ứng dụng và theo từng `.exe` có giới hạn phút), trạng thái khóa, đồng hồ chống chỉnh giờ, mã + trạng thái các nhiệm vụ đã báo cho trẻ (để không báo lặp) | Reset mỗi ngày / khi xóa dữ liệu | Agent; Trẻ xem thời gian còn lại qua Tray | Chỉ số đếm, không chứa nội dung |
 | `app_names` | Tên phần mềm đọc từ file `.exe`, chờ gửi lên `app_display_names` | Khi xóa dữ liệu | Agent | Chỉ gửi tên sạch (≤ 120 ký tự, không URL/HTML) |
 | `notifications` | Thông báo chờ Tray hiển thị cho trẻ (sắp hết giờ, lý do chặn) | Xóa ngay khi Tray đã hiển thị | Trẻ (qua Tray) | Không chứa dữ liệu cá nhân |
 
@@ -68,6 +68,7 @@ ACL thư mục `data`: chỉ `SYSTEM` và `Administrators` được truy cập; 
 3. **Không** ghi phím bấm (keylogger), **không** chụp ảnh màn hình (screenshot), **không** bật micro hoặc webcam.
 4. **Không** ẩn tiến trình/dịch vụ (Tray icon luôn hiển thị minh bạch; tắt Tray sẽ tự dừng giám sát).
 5. **Không** gửi, bán hoặc chia sẻ bất kỳ dữ liệu nào tới máy chủ hay dịch vụ bên thứ ba.
+6. **Không** ghi các tên miền quảng cáo/theo dõi và hạ tầng (CDN, chứng chỉ, cập nhật hệ điều hành) mà trang web tự gọi ngầm, ví dụ `deepintent.com`, `smaato.net`, `rtb.mx`, `doubleclick.net`, `vnecdn.net`. Đây không phải trang trẻ chủ động mở nên không có mục đích giám sát; Agent chặn im lặng quảng cáo/theo dõi và Server ẩn cả hai nhóm khỏi báo cáo (danh sách dùng chung: `shared_utils/tracking_domains.py`).
 
 ---
 

@@ -51,7 +51,7 @@
 | **Điều kiện tiên quyết** | - Đăng nhập VM bằng một tài khoản Windows thuộc nhóm `Users` (Standard User), không thuộc `Administrators`. |
 | **Dữ liệu kiểm thử** | - `whoami /groups` trên phiên Standard User không chứa `S-1-5-32-544` |
 | **Các bước thực hiện** | 1. Đăng nhập tài khoản Standard User trên VM (Tray UI tự chạy trong User Session).<br>2. Đợi 20s cho Heartbeat chạy → kiểm tra Web Phụ huynh (`alerts`). |
-| **Kết quả mong đợi** | - `is_member_of_administrators()` trả về `False`; Heartbeat không gắn cờ `child_account_is_admin`, Web không hiện cảnh báo giả. |
+| **Kết quả mong đợi** | - `is_child_account_admin()` trả về `False`; Heartbeat không gắn cờ `child_account_is_admin`, Web không hiện cảnh báo giả.<br>- **Kể cả khi cài bằng quyền admin của bố mẹ:** chạy `setup.bat` bằng *Run as administrator* + nhập mật khẩu tài khoản admin trong lúc trẻ đang đăng nhập tài khoản thường → Tray khởi chạy mang danh admin nhưng cờ vẫn tính theo tài khoản của trẻ nên **không** có cảnh báo.<br>- Test tự động: `openguard-agent: pytest tests/test_account_check_session_user.py`. |
 | **Kết quả thực tế** | *(Skip khi demo nhanh — điền khi kiểm tra sâu)* |
 | **Trạng thái** | `Skip / Optional` |
 

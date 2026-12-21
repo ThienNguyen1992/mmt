@@ -33,17 +33,48 @@ function parseKeyValues(raw) {
   return result;
 }
 
-function humanizeAuditValue(log, rawValue, side, t) {
+// Trạng thái nhiệm vụ thưởng giờ bằng lời dễ hiểu (khớp nhãn trên trang Nhiệm vụ và Tray)
+const TASK_STATUS_TEXT = {
+  assigned: "Mới giao, chờ trẻ nhận",
+  in_progress: "Trẻ đang làm",
+  declined: "Trẻ từ chối / bỏ qua",
+  completed_pending: "Trẻ báo xong, chờ bố mẹ duyệt",
+  approved: "Bố mẹ đã duyệt và thưởng giờ",
+  rejected: "Bố mẹ không duyệt",
+  cancelled: "Bố mẹ đã hủy",
+};
+
+const REWARD_ACTIONS = new Set([
+  "create_reward_task",
+  "submit_reward_task",
+  "approve_reward_task",
+  "reject_reward_task",
+  "delete_reward_task",
+]);
+
+export function isRewardAction(action) {
+  const a = String(action || "");
+  return REWARD_ACTIONS.has(a) || a.startsWith("reward_task_");
+}
+
+function quoteTitle(obj) {
+  return obj && obj.title ? `"${obj.title}"` : "Nhiệm vụ";
+}
+
+export function humanizeAuditValue(log, rawValue, side, t) {
   if (!rawValue) return null;
   const text = String(rawValue).trim();
 
-  if (log.action === "update_policy") {
+  if (log.action === "update_policy" || log.action === "create_initial_policy") {
     if (side === "old") {
       return prettyValue(text).startsWith("{") ? "Phiên bản luật trước đó" : text;
     }
     const changes = buildChanges(log.old_value, log.new_value, t);
     if (changes.length > 0) {
       return changes.map((c) => `${c.icon} ${c.text}`).join(" · ");
+    }
+    if (prettyValue(text).startsWith("{")) {
+      return "Cập nhật cấu hình chính sách";
     }
   }
 
@@ -54,9 +85,8 @@ function humanizeAuditValue(log, rawValue, side, t) {
   if (text === "must_change_password=false") return "Đã đổi sang mật khẩu riêng";
   if (text === "totp_enabled=false") return "Chưa bật bảo mật 2 lớp (2FA)";
   if (text === "totp_enabled=true") return "Đã bật bảo mật 2 lớp (2FA)";
+  if (isRewardAction(log.action) && TASK_STATUS_TEXT[text]) return TASK_STATUS_TEXT[text];
   if (text === "pending") return "Đang chờ phụ huynh duyệt";
-  if (text === "assigned") return "Đang giao cho trẻ";
-  if (text === "completed_pending") return "Trẻ đã báo hoàn thành";
   if (text === "service_manager_stop") return "Dịch vụ bảo vệ bị dừng từ Service Manager";
   if (text === "max_restarts_exceeded") return "Dịch vụ bị dừng quá 3 lần tự khởi động lại";
 
@@ -78,17 +108,18 @@ function humanizeAuditValue(log, rawValue, side, t) {
     if (log.action === "create_reward_task") {
       return `Giao việc "${obj.title || ""}" (+${obj.reward_minutes || 0} phút)`;
     }
-    if (log.action === "submit_reward_task") {
-      return "Trẻ đã báo hoàn thành nhiệm vụ";
-    }
     if (log.action === "approve_reward_task") {
-      return `Đã duyệt "${obj.title || ""}" (+${obj.reward_minutes || 0} phút)`;
+      return `Đã duyệt ${quoteTitle(obj)} và thưởng +${obj.reward_minutes || 0} phút`;
     }
     if (log.action === "reject_reward_task") {
-      return `Từ chối nhiệm vụ "${obj.title || ""}"`;
+      return `Không duyệt ${quoteTitle(obj)} (không cộng giờ)`;
     }
     if (log.action === "delete_reward_task") {
-      return `Nhiệm vụ bị xóa: "${obj.title || ""}"`;
+      return `Đã hủy ${quoteTitle(obj)} khi trẻ chưa nhận làm`;
+    }
+    if (isRewardAction(log.action) && obj.status) {
+      const status = TASK_STATUS_TEXT[obj.status] || obj.status;
+      return `${quoteTitle(obj)} → ${status}`;
     }
   }
 
@@ -201,15 +232,15 @@ export default function AuditPage({ childId = "" }) {
       {err && <div className="alert alert-error">{err}</div>}
 
       <div className="table-wrap">
-        <table>
+        <table className="audit-table">
           <thead>
             <tr>
-              <th>{t("timeCol")}</th>
-              <th>{t("roleCol")}</th>
-              <th>{t("actionCol")}</th>
-              <th>{t("oldValueCol")}</th>
-              <th>{t("newValueCol")}</th>
-              <th>{t("ipCol")}</th>
+              <th className="audit-col-time">{t("timeCol")}</th>
+              <th className="audit-col-role">{t("roleCol")}</th>
+              <th className="audit-col-action">{t("actionCol")}</th>
+              <th className="audit-col-val">{t("oldValueCol")}</th>
+              <th className="audit-col-val">{t("newValueCol")}</th>
+              <th className="audit-col-ip">{t("ipCol")}</th>
             </tr>
           </thead>
           <tbody>
@@ -222,12 +253,20 @@ export default function AuditPage({ childId = "" }) {
             ) : (
               visibleLogs.map((l) => (
                 <tr key={l.id}>
-                  <td>{new Date(l.created_at).toLocaleString(lang === "vi" ? "vi-VN" : "en-US")}</td>
-                  <td>{roleLabels[l.actor_role] || l.actor_role}</td>
-                  <td title={l.action}>{formatActionLabel(l.action)}</td>
-                  <td>{renderCell(l, l.old_value, "old")}</td>
-                  <td>{renderCell(l, l.new_value, "new")}</td>
-                  <td>
+                  <td className="audit-col-time">
+                    {new Date(l.created_at).toLocaleString(lang === "vi" ? "vi-VN" : "en-US")}
+                  </td>
+                  <td className="audit-col-role">
+                    {l.actor_role === "agent" && isRewardAction(l.action)
+                      ? t("roleChildOnDevice")
+                      : roleLabels[l.actor_role] || l.actor_role}
+                  </td>
+                  <td className="audit-col-action" title={l.action}>
+                    {formatActionLabel(l.action)}
+                  </td>
+                  <td className="audit-col-val">{renderCell(l, l.old_value, "old")}</td>
+                  <td className="audit-col-val">{renderCell(l, l.new_value, "new")}</td>
+                  <td className="audit-col-ip">
                     <code className="mono">{l.ip_address}</code>
                   </td>
                 </tr>

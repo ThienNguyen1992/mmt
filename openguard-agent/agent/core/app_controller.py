@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import os
+import sys
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -50,7 +52,51 @@ CRITICAL_SYSTEM_PROCESSES = frozenset(
         "openguardkidsagent.exe",
         "ogkagent.exe",
         "ogkagenttray.exe",
+        # Thành phần nền của giao diện Windows / bảo mật / máy ảo: đóng sẽ làm hỏng màn hình,
+        # mất kết nối phiên Hyper-V/RDP hoặc treo cả máy.
+        "searchhost.exe",
+        "shellexperiencehost.exe",
+        "startmenuexperiencehost.exe",
+        "textinputhost.exe",
+        "applicationframehost.exe",
+        "dllhost.exe",
+        "wmiprvse.exe",
+        "backgroundtaskhost.exe",
+        "userinit.exe",
+        "lsaiso.exe",
+        "sgrmbroker.exe",
+        "wudfhost.exe",
+        "dashost.exe",
+        "unsecapp.exe",
+        "msdtc.exe",
+        "sppsvc.exe",
+        "msmpeng.exe",
+        "nissrv.exe",
+        "securityhealthservice.exe",
+        "securityhealthsystray.exe",
+        "smartscreen.exe",
+        "trustedinstaller.exe",
+        "tiworker.exe",
+        "mousocoreworker.exe",
+        "rdpclip.exe",
+        "rdpinput.exe",
+        "vmtoolsd.exe",
+        "vmcompute.exe",
+        "vmms.exe",
+        "vmwp.exe",
+        "vmmem",
+        "memory compression",
+        "secure system",
     }
+)
+
+# Tài khoản hệ thống: tiến trình chạy dưới các tài khoản này không phải ứng dụng của trẻ
+SYSTEM_ACCOUNT_PREFIXES = (
+    "nt authority\\",
+    "nt service\\",
+    "window manager\\",
+    "font driver host\\",
+    "umfd-",
 )
 
 
@@ -72,6 +118,78 @@ def is_protected_process(app: RunningApp) -> bool:
     if app.pid in (0, 4) or app.pid == os.getpid():
         return True
     return (app.name or "").strip().lower() in CRITICAL_SYSTEM_PROCESSES
+
+
+def _process_session_id(pid: int) -> int | None:
+    """Số phiên Windows của tiến trình (0 = Session 0 chạy dịch vụ), None nếu không đọc được."""
+    if sys.platform != "win32":
+        return None
+    try:
+        session = ctypes.c_ulong(0)
+        if ctypes.windll.kernel32.ProcessIdToSessionId(int(pid), ctypes.byref(session)):
+            return int(session.value)
+    except Exception:
+        pass
+    return None
+
+
+def visible_window_pids() -> set[int]:
+    """PID của các tiến trình đang có cửa sổ hiển thị có tiêu đề (ứng dụng trẻ đang nhìn thấy).
+
+    Ví dụ Output: {1234, 5678} (notepad++.exe, chrome.exe...)
+    """
+    pids: set[int] = set()
+    if sys.platform != "win32":
+        return pids
+    try:
+        import win32gui
+        import win32process
+
+        def _collect(hwnd: int, _extra: object) -> bool:
+            if win32gui.IsWindowVisible(hwnd) and win32gui.GetWindowText(hwnd).strip():
+                pids.add(int(win32process.GetWindowThreadProcessId(hwnd)[1]))
+            return True
+
+        win32gui.EnumWindows(_collect, None)
+    except Exception as exc:
+        logger.debug("Không liệt kê được cửa sổ: %s", exc)
+    return pids
+
+
+def is_safe_to_terminate(
+    app: RunningApp, implicit: bool, window_pids: set[int] | None = None
+) -> bool:
+    """Chốt chặn cuối trước khi đóng tiến trình, để việc chặn không làm hỏng Windows/VM.
+
+    Luôn từ chối: tiến trình của tài khoản hệ thống, dịch vụ ở Session 0, hoặc không đọc được chủ
+    sở hữu. Khi ``implicit`` (đóng do hết hạn mức nhóm hoặc chế độ whitelist chứ KHÔNG phải do phụ
+    huynh liệt kê đích danh ứng dụng) còn yêu cầu thêm: có cửa sổ đang hiển thị và không nằm
+    trong thư mục Windows.
+
+    Ví dụ Input: app=RunningApp(pid=7, name="searchhost.exe", ...), implicit=True
+    Ví dụ Output: False
+    """
+    try:
+        proc = psutil.Process(app.pid)
+        if (proc.name() or "").lower() != (app.name or "").lower():
+            return True  # PID không còn là tiến trình đã quét, việc đóng sẽ là no-op
+        user = (proc.username() or "").strip().lower()
+    except psutil.NoSuchProcess:
+        return True
+    except (psutil.AccessDenied, psutil.Error):
+        return False
+    if not user or user.startswith(SYSTEM_ACCOUNT_PREFIXES):
+        return False
+    if _process_session_id(app.pid) == 0:
+        return False
+    if implicit:
+        exe = (app.exe_path or "").strip().lower()
+        windir = os.environ.get("SystemRoot", "C:\\Windows").strip().lower().rstrip("\\")
+        if exe.startswith(windir + "\\"):
+            return False
+        if window_pids is not None and app.pid not in window_pids:
+            return False
+    return True
 
 
 def scan_running_processes() -> list[RunningApp]:
@@ -259,6 +377,10 @@ class AppController:
         self.on_block_event = on_block_event
         self._already_notified: set[int] = set()
 
+    # Chốt chặn an toàn và nguồn cửa sổ có thể thay thế khi kiểm thử
+    _safe_to_terminate = staticmethod(is_safe_to_terminate)
+    _visible_window_pids = staticmethod(visible_window_pids)
+
     def _get_policy_content_and_id(self) -> tuple[dict, str | None]:
         """Trích xuất nội dung policy hiệu lực và mã policy_id từ enforcer hoặc runtime.
 
@@ -299,21 +421,35 @@ class AppController:
         alive_pids: set[int] = set()
         blocked: list[RunningApp] = []
         cfg: dict | None = None
+        window_pids: set[int] | None = None
 
         for app in running_apps:
             alive_pids.add(app.pid)
             action, group, reason = evaluate_app(app, app_rules)
+            # "Ngầm" = không phải phụ huynh liệt kê đích danh ứng dụng này
+            implicit = action == "block" and reason == "whitelist_not_listed"
+
+            # Giới hạn phút riêng của ứng dụng (Blacklist: "notepad.exe · 10 phút")
+            if action == "allow" and reason == "rule_name_allow":
+                if self._app_limit_exhausted(app, app_rules):
+                    action = "block"
+                    reason = f"app_limit_exhausted:{(app.name or '').lower()}"
 
             if action == "allow" and group and self.screen_time_counter is not None:
                 rem = self.screen_time_counter.get_group_remaining_sec(group)
                 if rem is not None and rem <= 0:
+                    implicit = not reason.startswith("rule_")
                     action = "block"
                     reason = f"group_quota_exhausted:{group}"
 
             if action == "block":
+                if implicit and window_pids is None:
+                    window_pids = self._visible_window_pids()
+                if not self._safe_to_terminate(app, implicit, window_pids):
+                    continue
                 custom_reason = (
                     None
-                    if reason.startswith("group_quota_exhausted")
+                    if reason.startswith(("group_quota_exhausted", "app_limit_exhausted"))
                     else find_matched_app_rule_reason(app, app_rules)
                 )
                 if terminate_process(app.pid):
@@ -336,6 +472,22 @@ class AppController:
         self._cleanup_notified_cache(alive_pids)
         return blocked
 
+    def _app_limit_exhausted(self, app: RunningApp, app_rules: dict) -> bool:
+        """True nếu ứng dụng khớp luật Allow có ``daily_limit_min`` và đã dùng hết số phút đó."""
+        get_used = getattr(self.screen_time_counter, "get_app_used_sec", None)
+        if not callable(get_used):
+            return False
+        hit = _match_app_rule(app, app_rules.get("rules") or [])
+        if hit is None:
+            return False
+        try:
+            limit_min = int(hit[0].get("daily_limit_min") or 0)
+        except (TypeError, ValueError):
+            return False
+        if limit_min <= 0:
+            return False
+        return int(get_used(app.name)) >= limit_min * 60
+
     @staticmethod
     def _notify_child(
         app: RunningApp, reason: str, custom_reason: Optional[str] = None
@@ -347,11 +499,14 @@ class AppController:
         Ví dụ Output: None
         """
         cleaned_custom = (custom_reason or "").strip() or None
-        human_reason = cleaned_custom or (
-            "Daily time budget for this app group has been used up."
-            if reason.startswith("group_quota_exhausted")
-            else "Application is restricted by Parent policy."
-        )
+        if cleaned_custom:
+            human_reason = cleaned_custom
+        elif reason.startswith("app_limit_exhausted"):
+            human_reason = "Daily time limit for this app has been used up."
+        elif reason.startswith("group_quota_exhausted"):
+            human_reason = "Daily time budget for this app group has been used up."
+        else:
+            human_reason = "Application is restricted by Parent policy."
         display_name = resolve_app_display_name(app.name, app.exe_path)
         push_notification(
             "blocked_app",

@@ -4,6 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
@@ -75,6 +76,33 @@ async def lifespan(app: FastAPI):
                 conn.exec_driver_sql(
                     "ALTER TABLE parents ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT 0"
                 )
+        device_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(devices)").fetchall()]
+        if device_cols:
+            if "enrolled_at" not in device_cols:
+                conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN enrolled_at DATETIME")
+            if "is_locked" not in device_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE devices ADD COLUMN is_locked BOOLEAN NOT NULL DEFAULT 0"
+                )
+        reward_cols = [
+            row[1] for row in conn.exec_driver_sql("PRAGMA table_info(reward_tasks)").fetchall()
+        ]
+        if reward_cols and "deleted_at" not in reward_cols:
+            conn.exec_driver_sql("ALTER TABLE reward_tasks ADD COLUMN deleted_at DATETIME")
+        alert_cols = [
+            row[1] for row in conn.exec_driver_sql("PRAGMA table_info(device_alerts)").fetchall()
+        ]
+        if alert_cols:
+            if "occurrences" not in alert_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE device_alerts ADD COLUMN occurrences INTEGER NOT NULL DEFAULT 1"
+                )
+            if "last_occurred_at" not in alert_cols:
+                conn.exec_driver_sql("ALTER TABLE device_alerts ADD COLUMN last_occurred_at DATETIME")
+            if "reconnected_at" not in alert_cols:
+                conn.exec_driver_sql("ALTER TABLE device_alerts ADD COLUMN reconnected_at DATETIME")
+            if "detail_json" not in alert_cols:
+                conn.exec_driver_sql("ALTER TABLE device_alerts ADD COLUMN detail_json TEXT")
     ensure_default_admin()
     stop_event = asyncio.Event()
     retention_task = asyncio.create_task(run_retention_loop(stop_event))
@@ -91,6 +119,13 @@ async def lifespan(app: FastAPI):
 
 # Khởi tạo ứng dụng FastAPI chính và cấu hình giới hạn tần suất (rate limiting)
 app = FastAPI(title="OpenGuard Kids API", version="1.0.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-CSRF-Token", "Authorization"],
+)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 

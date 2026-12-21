@@ -21,8 +21,11 @@ class Device(Base):
     device_secret_hash = Column(String, nullable=True)  # SHA-256 bí mật thiết bị
     name = Column(String, nullable=False, default="Thiết bị Windows")
     is_active = Column(Boolean, default=True, nullable=False)  # cờ kích hoạt hoặc đã gỡ bỏ
+    is_locked = Column(Boolean, default=False, nullable=False)  # trạng thái đang khóa máy từ heartbeat/lệnh
     last_seen_at = Column(DateTime(timezone=True), nullable=True)  # lần nhận heartbeat gần nhất
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    # Lần ghép đôi (cài) gần nhất; cài lại cùng máy dùng lại bản ghi nên cần mốc riêng
+    enrolled_at = Column(DateTime(timezone=True), nullable=True)
 
     # Liên kết ngược về hồ sơ trẻ sở hữu thiết bị
     child = relationship("Child", back_populates="devices")

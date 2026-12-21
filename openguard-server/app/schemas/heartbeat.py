@@ -10,6 +10,8 @@ class HeartbeatRequest(BaseModel):
     quota_used_min: int
     is_locked: bool = False
     offline_since_iso: str | None = None
+    # Chỉ gửi ở heartbeat đầu tiên sau khi có mạng lại: số giây trẻ dùng máy trong lúc mất kết nối
+    offline_used_sec: int | None = Field(default=None, ge=0, le=31 * 86400)
     # Cờ an ninh do Agent phát hiện, vd "child_account_is_admin" (tối đa 8 cờ, chỉ mã, không PII)
     security_flags: list[str] = Field(default_factory=list, max_length=8)
 

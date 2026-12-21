@@ -1,0 +1,42 @@
+# Render Blueprint cho openguard-kid-server (gói Free).
+# Lưu ý gói Free: dịch vụ ngủ sau ~15 phút không có truy cập (lần đầu mở lại chờ ~1 phút)
+# và ổ đĩa không lưu lâu dài -> openguard.db (SQLite) bị xóa mỗi lần deploy/khởi động lại.
+# Mỗi lần khởi động, Server tự tạo bảng và tài khoản Quản trị từ ADMIN_EMAIL / ADMIN_PASSWORD.
+services:
+  - type: web
+    name: openguard-kid-server
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    # Render tự lo HTTPS ở phía trước; app chạy HTTP trên $PORT.
+    # --proxy-headers: lấy đúng IP người dùng từ X-Forwarded-For (Audit + giới hạn đăng nhập theo IP).
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers
+    healthCheckPath: /health
+    envVars:
+      # Tin header X-Forwarded-For từ proxy của Render (uvicorn đọc biến này)
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: APP_ENV
+        value: prod
+      - key: DATABASE_URL
+        value: sqlite:///./openguard.db
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEVICE_SECRET_PEPPER
+        generateValue: true
+      # Tự điền trên Render: python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"
+      - key: AES_GCM_KEY_B64
+        sync: false
+      # Domain Web trên Vercel, vd https://openguard-kid-web.vercel.app
+      - key: CORS_ORIGINS
+        sync: false
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false

@@ -206,3 +206,22 @@ def test_enroll_device_rejects_invalid_fingerprint_length(enroll_device_env):
         ).status_code
         == 422
     )
+
+
+def test_agent_bundle_uninstall_bat_removes_data_and_install_dirs(enroll_device_env):
+    import io
+    import zipfile
+
+    client, _session_factory, _child_id = enroll_device_env
+    login_res = client.post(
+        "/auth/login",
+        json={"email": "pa022@example.com", "password": "StrongPass123!"},
+    )
+    assert login_res.status_code == 200
+    res = client.get("/enroll/agent-bundle?server_host=192.168.100.1")
+    assert res.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(res.content)) as zf:
+        uninstall_text = zf.read("uninstall.bat").decode("utf-8")
+    assert r'rmdir /S /Q "%ProgramData%\OpenGuardKids"' in uninstall_text
+    assert r'rmdir /S /Q "%ProgramFiles%\OpenGuardKids"' in uninstall_text
+    assert 'cd /d "%TEMP%"' in uninstall_text

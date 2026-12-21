@@ -161,3 +161,69 @@ def test_ws_header_auth_ping_pong_and_send_emergency_commands(ws_env):
         assert "add_minutes" in (audit.new_value or "")
     finally:
         db.close()
+
+
+def test_unlock_requires_device_to_be_locked(ws_env):
+    client, _session_factory, ids = ws_env
+    dev_a = ids["dev_a"]
+    login_a = client.post(
+        "/auth/login",
+        json={"email": "pa031@example.com", "password": "StrongPass123!"},
+    )
+    csrf_a = {"X-CSRF-Token": login_a.json()["csrf_token"]}
+
+    # Device not locked -> 409
+    assert (
+        client.post(
+            f"/commands/send/{dev_a}",
+            json={"type": "unlock"},
+            headers=csrf_a,
+        ).status_code
+        == 409
+    )
+
+    # Heartbeat reports locked -> lock_now is rejected (409), unlock succeeds and clears lock state
+    hb = client.post(
+        f"/policy/heartbeat/{dev_a}",
+        json={"policy_version": 0, "quota_used_min": 0, "is_locked": True},
+        headers={"Authorization": f"Bearer {ids['tok_a']}"},
+    )
+    assert hb.status_code == 200
+    assert (
+        client.post(
+            f"/commands/send/{dev_a}",
+            json={"type": "lock_now"},
+            headers=csrf_a,
+        ).status_code
+        == 409
+    )
+
+    with client.websocket_connect(
+        f"/commands/ws/{dev_a}",
+        headers={"Authorization": f"Bearer {ids['tok_a']}"},
+    ) as ws:
+        res = client.post(
+            f"/commands/send/{dev_a}",
+            json={"type": "unlock"},
+            headers=csrf_a,
+        )
+        assert res.status_code == 200
+        assert res.json()["delivered"] is True
+        assert json.loads(ws.receive_text())["type"] == "unlock"
+
+        # Already unlocked again -> unlock rejected (409), lock_now succeeds (200)
+        assert (
+            client.post(
+                f"/commands/send/{dev_a}",
+                json={"type": "unlock"},
+                headers=csrf_a,
+            ).status_code
+            == 409
+        )
+        lock_res = client.post(
+            f"/commands/send/{dev_a}",
+            json={"type": "lock_now"},
+            headers=csrf_a,
+        )
+        assert lock_res.status_code == 200
+        assert json.loads(ws.receive_text())["type"] == "lock_now"

@@ -76,6 +76,7 @@ def test_overview_renders_only_owned_children_online_offline_and_decree13_contro
             fingerprint_enc="fp1",
             name="Laptop Online",
             is_active=True,
+            is_locked=True,
             last_seen_at=now - timedelta(seconds=30),
         )
         d_offline = Device(
@@ -104,6 +105,8 @@ def test_overview_renders_only_owned_children_online_offline_and_decree13_contro
     assert payload["children"][0]["name"] == "Be An"
     devs = {d["name"]: d["is_online"] for d in payload["children"][0]["devices"]}
     assert devs == {"Laptop Online": True, "PC Offline": False}
+    lock_states = {d["name"]: d["is_locked"] for d in payload["children"][0]["devices"]}
+    assert lock_states == {"Laptop Online": True, "PC Offline": False}
 
     # POST /children without valid CSRF -> 403
     bad_child = client.post(
@@ -120,5 +123,19 @@ def test_overview_renders_only_owned_children_online_offline_and_decree13_contro
         headers={"X-CSRF-Token": csrf_tok},
     )
     assert good_child.status_code == 201
+    new_child_id = good_child.json()["id"]
     names = [c["name"] for c in client.get("/children/overview").json()["children"]]
     assert "Be Moi" in names
+
+    # Active pairing code created by parent persists across overview refreshes / browsers
+    code_res = client.post(
+        "/enroll/create-code",
+        json={"child_id": new_child_id, "consent_confirmed": True},
+        headers={"X-CSRF-Token": csrf_tok},
+    )
+    assert code_res.status_code == 200
+    created_code = code_res.json()["code"]
+    ov_after = client.get("/children/overview").json()["children"]
+    new_child_entry = next(c for c in ov_after if c["id"] == new_child_id)
+    assert new_child_entry["active_enrollment_code"]["code"] == created_code
+    assert new_child_entry["active_enrollment_code"]["expires_in_sec"] > 0

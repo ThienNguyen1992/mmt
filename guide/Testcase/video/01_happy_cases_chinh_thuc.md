@@ -1,0 +1,29 @@
+# 01 — Kịch bản Chính thống: Full Flow Happy Cases (`Test 1` → `Test 15`)
+
+> **Mục tiêu:** Tài liệu kiểm thử & quay demo chính thống theo đúng luồng người dùng thật, ngắn gọn, dễ làm theo từng bước.  
+> **Bố cục quay:** `Test 1–3` quay trình duyệt Host · `Test 4–14` quay **2 vùng (VM trái 60% / Web phải 40% + đồng hồ góc)** · `Test 15` quay Terminal Host.  
+> **Tài khoản mẫu:** Admin `admin@example.com` / `Pass1234!` · Phụ huynh `phuhuynh01@example.com` (`TamThoi12345!` → `MatKhauMoi2026!`) · Trẻ `Bé An`.
+
+---
+
+| Bước | Tên bài test | Thao tác thực hiện (Làm gì) | Quan sát được gì (Kết quả đạt) |
+|---|---|---|---|
+| **Test 1** | **Admin tạo Phụ huynh & Hồ sơ trẻ** | Đăng nhập Web bằng `admin@example.com` / `Pass1234!` → tạo phụ huynh `phuhuynh01@example.com` (mật khẩu tạm `TamThoi12345!`) → tạo hồ sơ trẻ `Bé An` → bấm **Đăng xuất**. | Danh sách hiện `phuhuynh01@example.com` với nhãn **`Chờ đổi mật khẩu`** và hồ sơ **`Bé An`** bên dưới. |
+| **Test 2** | **Phụ huynh đăng nhập lần đầu (ép đổi mật khẩu)** | Đăng nhập `phuhuynh01@example.com` bằng mật khẩu tạm `TamThoi12345!` → đổi sang mật khẩu mới `MatKhauMoi2026!`. | Hệ thống không cho vào thẳng Dashboard mà ép qua trang **Đổi mật khẩu**; đổi xong mới vào được **Tổng quan**. |
+| **Test 3** | **Bật & đăng nhập 2FA (TOTP)** | Tại **Tổng quan** → bấm **Kích hoạt TOTP 2FA** → quét QR → nhập 6 số OTP → bấm **Xác nhận bật 2FA** → **Đăng xuất** và đăng nhập lại. | Hiện **8 mã khôi phục dùng 1 lần** và badge `Đã bật 2FA`; lần đăng nhập lại bắt buộc nhập OTP bước 2 mới vào được Web. |
+| **Test 4** | **Đồng thuận NĐ 13/2023 & Tạo mã ghép đôi** | Tại **Tổng quan** (`Bé An`), tick ô đồng ý Nghị định 13/2023 → bấm **+ Tạo mã ghép đôi**. | Hiện **mã ghép đôi 8 ký tự** kèm đồng hồ đếm ngược **10 phút**. |
+| **Test 5** | **Tải gói & Cài Agent lên máy trẻ (VM)** | Trên trình duyệt VM vào `http://<HOST_VETH_IP>:5173` → tải `OpenGuardKids-Agent-Setup.zip` → giải nén → chuột phải `setup.bat` **Run as administrator** → nhập mã 8 ký tự. | Cài xong không cần Python; `sc query OGKAgent` báo `RUNNING`; icon khiên hiện dưới khay hệ thống VM; Web báo thiết bị **Trực tuyến**. |
+| **Test 6** | **Kiểm tra Tray minh bạch & "Hôm nay em đã dùng gì?" (NT1)** | Chuột phải vào icon chiếc khiên dưới khay hệ thống VM, rê chuột lên icon và bấm mở **Hôm nay em đã dùng gì?**. | Menu có đủ 5 mục tiếng Việt, **không có nút Thoát**; tooltip & cửa sổ hiển thị thời gian còn lại đếm lùi **từng giây**. |
+| **Test 7** | **Giới hạn theo nhóm ứng dụng (`study` / `game`)** | Web **Luật & Lịch**: đặt nhóm `game = 1` phút, để trống `study`; gán `wordpad.exe` (`study`) và `mspaint.exe` (`game`) → **Lưu & Áp dụng**. Trên VM mở `wordpad.exe` ~20s rồi mở `mspaint.exe` > 1 phút. | Dùng `wordpad.exe` (`study`) không trừ quota ngày; `mspaint.exe` (`game`) quá 1 phút tự đóng kèm thông báo hết giờ nhóm, `wordpad.exe` vẫn mở bình thường. |
+| **Test 8** | **Khóa theo Lịch tuần `7×48`** | Trên lưới **Lịch tuần 7×48**, đổi ô 30 phút hiện tại sang **Khóa (`B`)** → **Lưu & Áp dụng**; sau khi thấy khóa, đổi lại **`A`** → **Lưu & Áp dụng**. | Trong `≤ 5` giây VM tự khóa màn hình với lý do ngoài giờ; đổi lại `A` máy tự mở khóa. |
+| **Test 9** | **Chặn ứng dụng theo SHA-256 + Popup NT4** | Lấy SHA-256 của `notepad.exe` → thêm luật **Chặn** theo hash kèm lý do *"Không chơi game giờ học"* → **Lưu & Áp dụng**. Trên Desktop VM mở `game.exe` (bản copy từ `notepad.exe`). | Sau 1–3 giây `game.exe` tự đóng và hiện popup **NT4** ghi rõ tên app, lý do và *"Luật do Phụ huynh cài đặt"*. |
+| **Test 10** | **Lọc web DNS & SafeSearch** | Mở CMD trên VM chạy `nslookup facebook.com 127.0.0.1`, `nslookup khanacademy.org 127.0.0.1`, `nslookup www.google.com 127.0.0.1`; mở Chrome/Edge tìm thử trên Google. | `facebook.com` trả `NXDOMAIN` + popup NT4; `khanacademy.org` ra IP bình thường; Google trả `CNAME forcesafesearch.google.com` và trình duyệt khóa SafeSearch. |
+| **Test 11** | **Hết giờ, Ân hạn 60s, NT6 & Lệnh khẩn `< 5s`** | Đặt quota ngày = `số phút đã dùng + 3` phút → chờ hết giờ đến hết 60s ân hạn → kiểm tra `tongdai111.vn` khi máy khóa → trên Web bấm **`+15 phút`**, **`Khóa ngay`**, **`Mở khóa`**. | Tray báo 1 phút cuối rồi **60s ân hạn** và khóa màn hình; `tongdai111.vn` vẫn phân giải IP bình thường khi khóa (NT6); các lệnh WebSocket trên Web tác dụng trong `< 5` giây. |
+| **Test 12** | **Xin thêm giờ & Báo chặn nhầm (NT3)** | Trên Tray VM bấm **Xin thêm 15 phút** và **Báo trang bị chặn nhầm** (nhập `example.org`) → trên Web **Yêu cầu từ trẻ** bấm **Duyệt** cả 2. | Tray nhận thông báo được duyệt và tăng +15 phút; chạy `nslookup example.org 127.0.0.1` trả về IP hợp lệ. |
+| **Test 13** | **`child-view`, Nhiệm vụ thưởng & Đối chiếu 3 nơi (NT2/NT5)** | Lấy **Mã Trẻ em** → mở tab ẩn danh đăng nhập **Trẻ em (Chỉ đọc)** → phụ huynh giao nhiệm vụ +15p, trẻ bấm hoàn thành, phụ huynh duyệt → đối chiếu **Báo cáo Web ↔ `child-view` ↔ Tray** và mở **Nhật ký Audit**. | Tray tăng +15p `< 5s`; `child-view` chỉ có quyền xem; số liệu khớp 3 nơi (Top Domain chỉ là tên miền cấp 2, không lưu URL đầy đủ); Audit ghi rõ người sửa, IP, giá trị cũ/mới. |
+| **Test 14** | **Xóa toàn bộ dữ liệu (F3) & Xóa máy tự gỡ** | Web **Báo cáo** → bấm **Xóa toàn bộ dữ liệu** → kiểm tra số liệu. Sau đó Web **Tổng quan** → bấm **Xóa máy** đối với VM. | Báo cáo Web về `0` và cache trên VM sạch; trong `≤ 25s` VM nhận `401 X-Device-Revoked`, tắt Tray, gỡ service `OGKAgent`, trả DNS gốc và xóa firewall rule. |
+| **Test 15** | **Chạy kiểm thử tự động (`pytest`)** | Trên Terminal Host chạy `.\.venv\Scripts\pytest.exe -o addopts="" -q` trong `openguard-agent` và `openguard-server`. | Toàn bộ test Agent (`241` test) và Server (`206` test) đều chạy xanh (`0 failed`). |
+
+---
+
+> **Ghi chú:** Để xem các tình huống biên sâu (như `Win + L` không trừ giờ, chỉnh lùi đồng hồ 3h, tắt Wi-Fi chơi game offline, kill/stop service, chống IDOR...), xem file [02_edge_cases_chi_tiet.md](./02_edge_cases_chi_tiet.md).

@@ -370,6 +370,8 @@ def nt4_text(notif: dict[str, Any]) -> tuple[str, str]:
         custom_reason = str(notif.get("custom_reason") or "").strip()
         if custom_reason:
             why = f"Lý do từ bố mẹ: {custom_reason}"
+        elif code.startswith("app_limit_exhausted"):
+            why = "Em đã dùng hết số phút bố mẹ cho phép với ứng dụng này hôm nay."
         elif code.startswith("group_quota_exhausted"):
             why = "Em đã dùng hết giờ cho nhóm ứng dụng này hôm nay."
         else:
@@ -413,6 +415,23 @@ def nt4_text(notif: dict[str, Any]) -> tuple[str, str]:
         return "⏰ Đồng hồ máy bị đổi", "OpenGuard nhận thấy giờ của máy bị thay đổi bất thường."
     if ntype == "parent_reply":
         return "💌 Bố mẹ đã trả lời", str(notif.get("message") or "")
+    if ntype == "reward_task_new":
+        title = str(notif.get("title") or "nhiệm vụ mới")
+        mins = int(notif.get("reward_minutes") or 0)
+        bonus = f" Làm xong được thưởng {mins} phút." if mins > 0 else ""
+        return (
+            "🎯 Bố mẹ giao nhiệm vụ mới",
+            f"“{title}”.{bonus} Mở mục “Nhiệm vụ của em” trên biểu tượng khiên để nhận làm.",
+        )
+    if ntype == "reward_task_cancelled":
+        title = str(notif.get("title") or "")
+        return "🗑️ Bố mẹ đã hủy nhiệm vụ", f"Nhiệm vụ “{title}” đã được bố mẹ hủy."
+    if ntype == "reward_task_rejected":
+        title = str(notif.get("title") or "")
+        return (
+            "🙁 Bố mẹ chưa duyệt nhiệm vụ",
+            f"Nhiệm vụ “{title}” chưa được duyệt. Em hỏi bố mẹ xem cần làm thêm gì nhé.",
+        )
     return "🛡️ OpenGuard Kids", str(notif.get("message") or ntype)
 
 
@@ -439,7 +458,8 @@ _PAGE_CSS = (
     "--text:#e9eff8;--muted:#8ca0ba;--ok:#34d399;--info:#38bdf8;--warn:#fbbf24;"
     "--danger:#f87171}"
     "*{box-sizing:border-box}"
-    "body{margin:0;font-family:'Segoe UI',system-ui,sans-serif;font-size:16px;line-height:1.5;"
+    "html{font-size:17px}"
+    "body{margin:0;font-family:'Segoe UI',system-ui,sans-serif;font-size:1rem;line-height:1.5;"
     "color:var(--text);background:radial-gradient(900px 520px at 80% -10%,"
     "rgba(52,211,153,.10),transparent 62%),var(--bg);padding:24px 16px}"
     ".wrap{max-width:760px;margin:0 auto}"
@@ -646,3 +666,46 @@ def render_today_page(
         "thấy ở đây.</p>"
         "</main></body></html>"
     )
+
+
+# Nhãn trạng thái nhiệm vụ thưởng giờ trên Tray: (chữ, mức màu ok|warn|danger|muted).
+# Tránh ký tự ngoài BMP hoặc có selector U+FE0F hay vỡ font trên Windows Segoe UI.
+_REWARD_STATUS_TEXT: dict[str, tuple[str, str]] = {
+    "assigned": ("● Mới giao", "warn"),
+    "in_progress": ("⏳ Em đang làm", "warn"),
+    "completed_pending": ("✔ Đã báo xong, chờ bố mẹ duyệt", "ok"),
+    "approved": ("✅ Bố mẹ đã duyệt", "ok"),
+    "rejected": ("❌ Bố mẹ chưa duyệt", "danger"),
+    "declined": ("✕ Em đã từ chối / bỏ qua", "muted"),
+    "cancelled": ("✕ Bố mẹ đã hủy", "muted"),
+}
+
+# Nút thao tác của trẻ theo trạng thái: (nhãn nút, mã thao tác gửi lên Server)
+_REWARD_BUTTONS: dict[str, tuple[tuple[str, str], ...]] = {
+    "assigned": (("Làm", "accept"), ("Từ chối", "decline")),
+    "in_progress": (("Hoàn thành", "complete"), ("Bỏ qua", "skip")),
+}
+
+
+def reward_status_label(task: dict[str, Any]) -> tuple[str, str]:
+    """Chữ trạng thái nhiệm vụ cho trẻ và mức màu.
+
+    Ví dụ Input: {"status": "approved", "reward_minutes": 20}
+    Ví dụ Output: ("✅ Bố mẹ đã duyệt +20 phút", "ok")
+    """
+    status = str(task.get("status") or "")
+    text, level = _REWARD_STATUS_TEXT.get(status, (status or "?", "muted"))
+    if status == "approved":
+        text = f"{text} +{int(task.get('reward_minutes') or 0)} phút"
+    return text, level
+
+
+def reward_task_buttons(task: dict[str, Any]) -> list[tuple[str, str]]:
+    """Các nút trẻ được bấm ở trạng thái hiện tại (rỗng nếu không còn thao tác).
+
+    Ví dụ Input: {"status": "assigned"}
+    Ví dụ Output: [("Làm", "accept"), ("Từ chối", "decline")]
+    """
+    if task.get("deleted") and task.get("status") != "declined":
+        return []
+    return list(_REWARD_BUTTONS.get(str(task.get("status") or ""), ()))

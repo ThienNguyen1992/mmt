@@ -1,6 +1,6 @@
-# Phân vùng 2 — Parent (Luật, Yêu cầu & Thưởng giờ): Edge Cases (`PAR-POL-EDGE-01`..`09`)
+# Phân vùng 2 — Parent (Luật, Yêu cầu & Thưởng giờ): Edge Cases (`PAR-POL-EDGE-01`..`10`)
 
-> **Phân vùng:** **Chi tiết / Biên sâu — Có thể Skip khi demo nhanh; chạy đối chiếu khi Thầy hỏi kỹ** · **Số lượng:** `9 / 10` test case tối đa  
+> **Phân vùng:** **Chi tiết / Biên sâu — Có thể Skip khi demo nhanh; chạy đối chiếu khi Thầy hỏi kỹ** · **Số lượng:** `10 / 10` test case tối đa  
 > **Xem Phân vùng 1 (Happy Cases & Demo):** [tc_parent_policy_01.md](./tc_parent_policy_01.md)
 
 ## Tài khoản kiểm thử tham chiếu
@@ -117,16 +117,16 @@
 
 ---
 
-### PAR-POL-EDGE-08 — Xóa luật / Đổi chế độ `Whitelist` ↔ `Blacklist` & Lọc theo `path`
+### PAR-POL-EDGE-08 — Hai danh sách `Blacklist` / `Whitelist` lưu riêng, nút Reset & báo lỗi trùng với thẻ đang tick
 
 | Trường thông tin | Nội dung |
 | --- | --- |
 | **Test Case ID** | `PAR-POL-EDGE-08` |
-| **Tiêu đề / Tóm tắt** | Chuyển sang chế độ Whitelist hoặc chặn theo đường dẫn đầy đủ `path`, rồi xóa luật cũ sạch sẽ |
+| **Tiêu đề / Tóm tắt** | Đổi chế độ không làm mất danh sách của chế độ kia; Reset chỉ xóa danh sách đang chọn; ứng dụng vừa ở danh sách nâng cao vừa ở thẻ nhóm đang tick thì không cho lưu |
 | **Điều kiện tiên quyết** | - Đang ở `PolicyEditorPage`. |
-| **Dữ liệu kiểm thử** | - **Mode:** `whitelist` hoặc `blacklist` với rule `match_type: "path"`, `value: "C:\\Games\\test.exe"` |
-| **Các bước thực hiện** | 1. Thêm luật theo `path`, bấm **Lưu & Áp dụng**, sau đó bấm nút **Xóa** luật đó và lưu lại. |
-| **Kết quả mong đợi** | - Phiên bản mới lưu đúng mảng `rules` còn lại; lịch sử Policy ghi nhận chính xác luật đã thêm/bỏ. |
+| **Dữ liệu kiểm thử** | - **Blacklist:** `path` = `C:\\Games\\test.exe` (chặn hẳn), `mspaint.exe` (chặn hẳn)<br>- **Whitelist:** `winword.exe` (nhóm `Học tập`)<br>- **Thẻ Mạng xã hội** chứa `notepad.exe` |
+| **Các bước thực hiện** | 1. Chế độ `Blacklist`: thêm 2 luật trên. Đổi sang `Whitelist`: thêm `winword.exe` → **Lưu & Áp dụng**.<br>2. Mở lại trang, đổi về `Blacklist`: kiểm tra 2 luật cũ vẫn còn.<br>3. Bấm **Reset danh sách Blacklist** → hộp thoại xác nhận → OK.<br>4. Thêm `notepad.exe` vào danh sách đang chọn trong khi thẻ Mạng xã hội đang tick; thử lại sau khi bỏ tick, rồi tick lại và bấm **Lưu**. |
+| **Kết quả mong đợi** | - Bước 1–2: policy lưu cả `blacklist_rules` và `whitelist_rules`; `rules` (bản Agent áp dụng) chỉ chứa danh sách của chế độ đang chọn. Dòng trạng thái ghi *"Danh sách Blacklist đang lưu 2 mục, được giữ nguyên khi đổi chế độ"*.<br>- Bước 3: hộp thoại *"Xóa toàn bộ 2 mục trong danh sách Blacklist? Danh sách Whitelist vẫn giữ nguyên…"*; chỉ Blacklist bị xóa, có hiệu lực sau khi bấm Lưu.<br>- Bước 4: khi thẻ đang tick → cảnh báo *"notepad.exe đang có trong danh sách … và trong thẻ "Mạng xã hội" đang bật…"*, không cho thêm/lưu; bỏ tick thẻ thì lưu được và mục trong thẻ vẫn còn (`category_items`). |
 | **Kết quả thực tế** | *(Skip khi demo nhanh — điền khi kiểm tra sâu)* |
 | **Trạng thái** | `Skip / Optional` |
 
@@ -144,3 +144,18 @@
 | **Kết quả mong đợi** | - Bước 1: cảnh báo yêu cầu nhập tên nhóm, không tạo thẻ mới.<br>- Bước 2: cảnh báo `Nhóm "..." đã tồn tại.`, không phân biệt hoa/thường, và các tên nhóm có sẵn (`gaming`, `education`, `social_media`, `entertainment`, `inappropriate`, `uncategorized`) bị giữ chỗ.<br>- Bước 3: cảnh báo trùng tên miền/ứng dụng giữa các nhóm, không lưu được Policy mới.<br>- Bước 4: server trả **`HTTP 422`** (`Category name '...' already exists.` / `Domain '...' already exists in another category.`), **không** tạo phiên bản Policy mới.<br>- Bước 5: `3 passed` (`test_custom_categories_valid`, `test_duplicate_category_name_rejected`, `test_duplicate_domain_and_app_across_categories_rejected`). |
 | **Kết quả thực tế** | *(Skip khi demo nhanh — điền khi kiểm tra sâu)* |
 | **Trạng thái** | `Skip / Optional` |
+
+---
+
+### PAR-POL-EDGE-10 — Giới hạn phút riêng cho một ứng dụng (`notepad.exe · 10 phút`) và thẻ nhóm chỉ áp dụng khi được tick
+
+| Trường thông tin | Nội dung |
+| --- | --- |
+| **Test Case ID** | `PAR-POL-EDGE-10` |
+| **Tiêu đề / Tóm tắt** | Ở chế độ Blacklist, luật tên `.exe` có số phút cho dùng đúng từng ấy phút mỗi ngày rồi đóng kèm thông báo; để trống số phút là chặn hẳn. Thẻ nhóm nội dung bỏ tick thì không áp dụng nhưng vẫn giữ dữ liệu |
+| **Điều kiện tiên quyết** | - Agent chạy trên VM, Tray online, policy đang ở chế độ `Blacklist`. |
+| **Dữ liệu kiểm thử** | - **Blacklist:** `notepad.exe` + `1` phút (demo nhanh; thực tế ví dụ `10`), `mspaint.exe` để trống số phút.<br>- **Thẻ Trò chơi (không tick):** `example-game.test` |
+| **Các bước thực hiện** | 1. Thêm 2 luật trên ở **Kiểm soát Ứng dụng nâng cao**; danh sách hiện `⏱ 1 phút/ngày` và `CHẶN`. Thêm `example-game.test` vào thẻ Trò chơi nhưng **không tick** → **Lưu & Áp dụng**.<br>2. Trên VM mở `mspaint.exe`; mở Notepad và gõ liên tục hơn 1 phút.<br>3. `nslookup example-game.test 127.0.0.1`.<br>4. Tick thẻ Trò chơi → Lưu → chạy lại bước 3. |
+| **Kết quả mong đợi** | - `mspaint.exe` bị đóng ngay (luật chặn).<br>- Notepad dùng được, hết 1 phút thì bị đóng với thông báo *"Em đã dùng hết số phút bố mẹ cho phép với ứng dụng này hôm nay."*; mở lại trong ngày bị đóng tiếp; sang ngày mới đếm lại từ 0. Thời gian chỉ đếm khi Notepad ở cửa sổ trước và máy không khóa/rảnh.<br>- Bước 3: `example-game.test` phân giải bình thường (thẻ chưa tick); bước 4: bị chặn `NXDOMAIN`.<br>- Số phút chỉ có ở Blacklist và chỉ cho luật tên `.exe`; Whitelist không có ô số phút.<br>- Test tự động: `openguard-agent: pytest tests/test_app_daily_limit.py -v`, `openguard-server: pytest tests/test_policy_app_lists.py -v`. |
+| **Kết quả thực tế** | *(Chưa chạy — điền khi thực hiện kiểm thử)* |
+| **Trạng thái** | `Not Run` |

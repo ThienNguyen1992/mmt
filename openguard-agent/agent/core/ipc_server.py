@@ -10,10 +10,12 @@ from urllib.parse import parse_qs, urlparse
 
 from agent.core.dns_proxy.domain_matcher import normalize_reported_domain
 from agent.core.event_queue import enqueue_event
+from agent.core.ipc_peer import is_trusted_peer, peer_check_enabled
 from agent.core.local_store import get_connection
 from agent.core.logger import get_logger
 from agent.core.network_constants import IPC_PORT
 from agent.core.notifier import pop_pending_notifications
+from agent.shared_utils.tracking_domains import is_hidden_from_reports
 
 logger = get_logger("ipc_server")
 _last_tray_heartbeat = {"ts": 0.0}
@@ -22,6 +24,19 @@ _last_tray_heartbeat = {"ts": 0.0}
 TODAY_SITES_LIMIT = 50
 # Số mục mỗi trang cho phần lịch sử trên trang minh bạch.
 PAGE_SIZE = 10
+
+
+# Đăng ký hàm SQL `ogk_hidden(subject)` cho kết nối SQLite hiện tại:
+# 1. Trả 1 nếu tên miền là quảng cáo/theo dõi/CDN (không phải trang trẻ chủ động mở), ngược lại 0.
+# 2. Dùng để ẩn cả những bản ghi đã lưu trước khi DNS Proxy có bộ lọc.
+def _register_hidden_domain_fn(conn) -> None:
+    """Thêm hàm `ogk_hidden` vào kết nối để lọc tên miền ngay trong câu SQL.
+
+    Ví dụ: SELECT ogk_hidden('googleapis.com') -> 1; SELECT ogk_hidden('vnexpress.net') -> 0
+    """
+    conn.create_function(
+        "ogk_hidden", 1, lambda subject: 1 if is_hidden_from_reports(subject) else 0
+    )
 
 
 # Các bước:
@@ -93,20 +108,90 @@ def handle_diagnostics_request() -> dict:
 
 
 # Các bước:
+# 1. Đọc cài đặt `safesearch_enforce` trong policy hiệu lực (mặc định bật).
+# 2. Gọi `run_safesearch_check` để hỏi DNS của máy và so IP với IP SafeSearch.
+def handle_safesearch_check_request(runtime: Any) -> dict:
+    """Kiểm tra SafeSearch (Google, YouTube, Bing, DuckDuckGo) cho nút trên Tray của trẻ.
+
+    Ví dụ Output: {"status": "pass", "enforced": True, "rows": [...]}
+    """
+    from agent.core.safesearch_check import run_safesearch_check
+
+    enforced = True
+    try:
+        get_policy = getattr(runtime, "get_effective_policy", None)
+        policy = get_policy() if callable(get_policy) else {}
+        domain_rules = (policy or {}).get("domain_rules") or {}
+        enforced = bool(domain_rules.get("safesearch_enforce", True))
+    except Exception as exc:  # noqa: BLE001 - không để lỗi policy làm hỏng nút kiểm tra
+        logger.debug("Không đọc được safesearch_enforce: %s", exc)
+    return run_safesearch_check(enforced=enforced)
+
+
+# Các bước:
 # 1. Thử nạp `verify_ipc_token` từ `agent.core.ipc_token` và xác thực chuỗi `token`.
-# 2. Nếu mô-đun chưa tồn tại (`ImportError`), tạm trả về `True`.
+# 2. Nếu không nạp được mô-đun (`ImportError`) thì TỪ CHỐI (fail-closed), không bao giờ cho qua.
 def _verify_token(token: str) -> bool:
     """Xác thực chuỗi X-IPC-Token nhận được từ Tray UI thông qua `ipc_token`.
 
     Ví dụ Input: token="abc123..."
-    Ví dụ Output: True (hợp lệ) hoặc False
+    Ví dụ Output: True (hợp lệ) hoặc False (kể cả khi không nạp được mô-đun kiểm tra token)
     """
     try:
         from agent.core.ipc_token import verify_ipc_token
 
         return verify_ipc_token(token)
     except ImportError:
-        return True
+        logger.error("Không nạp được ipc_token: từ chối mọi yêu cầu IPC (fail-closed)")
+        return False
+
+
+# Giới hạn hợp lý cho telemetry do Tray báo (giây): chặn giá trị phi lý như 1e18 hoặc NaN.
+MAX_TELEMETRY_IDLE_SEC = 7 * 24 * 3600
+MAX_PROCESS_NAME_LEN = 260
+
+
+# Các bước:
+# 1. `idle_sec`: chỉ nhận số hữu hạn (không phải bool) trong [0, 7 ngày], ngoài ra là None.
+# 2. `foreground_process`: chỉ nhận tên tệp (không đường dẫn, không ký tự điều khiển) dài <= 260.
+# 3. `session_locked`, `user_is_admin`: chỉ nhận đúng kiểu bool, ngoài ra là None.
+def sanitize_tray_telemetry(body: dict) -> dict:
+    """Làm sạch dữ liệu telemetry do Tray gửi để Service không tin giá trị sai kiểu/phi lý.
+
+    Ví dụ Input: {"idle_sec": "9999", "foreground_process": "C:/x/game.exe", "session_locked": 1}
+    Ví dụ Output: {"idle_sec": None, "fg_process": None, "session_locked": None, ...}
+    """
+    idle = body.get("idle_sec")
+    if (
+        isinstance(idle, bool)
+        or not isinstance(idle, (int, float))
+        or not math.isfinite(idle)
+        or not 0 <= idle <= MAX_TELEMETRY_IDLE_SEC
+    ):
+        idle = None
+
+    fg = body.get("foreground_process")
+    if isinstance(fg, str):
+        fg = fg.strip()
+        if (
+            not fg
+            or len(fg) > MAX_PROCESS_NAME_LEN
+            or any(ch in fg for ch in ("/", "\\", ":"))
+            or any(ord(ch) < 32 for ch in fg)
+        ):
+            fg = None
+    else:
+        fg = None
+
+    def _flag(value):
+        return value if isinstance(value, bool) else None
+
+    return {
+        "idle_sec": float(idle) if idle is not None else None,
+        "fg_process": fg,
+        "session_locked": _flag(body.get("session_locked")),
+        "user_is_admin": _flag(body.get("user_is_admin")),
+    }
 
 
 class IPCHandler(BaseHTTPRequestHandler):
@@ -201,6 +286,14 @@ class IPCHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "data": self._query_today_usage()})
         elif path == "/diagnostics":
             self._send_json(200, {"ok": True, "data": handle_diagnostics_request()})
+        elif path == "/reward-tasks":
+            get_tasks = getattr(self.runtime, "get_reward_tasks", None)
+            data = get_tasks() if callable(get_tasks) else {"items": [], "online": False}
+            self._send_json(200, {"ok": True, "data": data})
+        elif path == "/safesearch-check":
+            self._send_json(
+                200, {"ok": True, "data": handle_safesearch_check_request(self.runtime)}
+            )
         else:
             self._send_json(404, {"ok": False, "error": "Không tìm thấy endpoint IPC"})
 
@@ -214,6 +307,13 @@ class IPCHandler(BaseHTTPRequestHandler):
         và `/report-wrong-block`.
         """
         if not self._check_auth():
+            return
+        # Token chỉ chứng minh "ai đó trên máy này đọc được tệp token" (trẻ cũng đọc được), nên
+        # mọi thao tác ghi còn phải đến từ đúng OGKAgentTray.exe đã cài (chặn script giả telemetry).
+        if peer_check_enabled() and not is_trusted_peer(
+            self.client_address[1], self.server.server_address[1]
+        ):
+            self._send_json(403, {"ok": False, "error": "Tiến trình gọi IPC không được phép"})
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -233,12 +333,7 @@ class IPCHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/tray/heartbeat":
             _last_tray_heartbeat["ts"] = time.time()
-            self.runtime.update_tray_telemetry(
-                idle_sec=body.get("idle_sec"),
-                fg_process=body.get("foreground_process"),
-                session_locked=body.get("session_locked"),
-                user_is_admin=body.get("user_is_admin"),
-            )
+            self.runtime.update_tray_telemetry(**sanitize_tray_telemetry(body))
             self._send_json(
                 200,
                 {
@@ -306,6 +401,28 @@ class IPCHandler(BaseHTTPRequestHandler):
                 child_id=self.runtime.child_id,
             )
             self._send_json(200, {"ok": True, "submitted": True})
+        elif path == "/reward-tasks/action":
+            task_id = body.get("task_id")
+            action = body.get("action")
+            note = body.get("child_note")
+            if (
+                not isinstance(task_id, str)
+                or not 0 < len(task_id) <= 64
+                or not all(ch.isalnum() or ch == "-" for ch in task_id)
+                or action not in ("accept", "decline", "skip", "complete")
+                or (note is not None and not isinstance(note, str))
+            ):
+                self._send_json(400, {"ok": False, "error": "Yêu cầu nhiệm vụ không hợp lệ"})
+                return
+            act = getattr(self.runtime, "reward_task_action", None)
+            if not callable(act):
+                self._send_json(503, {"ok": False, "error": "Chưa sẵn sàng"})
+                return
+            code, data = act(task_id, action, note)
+            if code == 200:
+                self._send_json(200, {"ok": True, "data": data})
+            else:
+                self._send_json(code, {"ok": False, "error": data.get("error", "Lỗi")})
         else:
             self._send_json(404, {"ok": False, "error": "Không tìm thấy endpoint IPC"})
 
@@ -325,6 +442,7 @@ class IPCHandler(BaseHTTPRequestHandler):
         today = "date(ts, 'localtime') = date('now', 'localtime')"
         select = "SELECT type, subject, SUM(duration_sec) AS total_sec, COUNT(*) AS cnt"
         with get_connection() as conn:
+            _register_hidden_domain_fn(conn)
             rows = conn.execute(f"""
                 SELECT * FROM (
                     {select} FROM pending_events
@@ -333,12 +451,13 @@ class IPCHandler(BaseHTTPRequestHandler):
                 UNION ALL
                 SELECT * FROM (
                     {select} FROM pending_events
-                    WHERE {today} AND type = 'domain_query'
+                    WHERE {today} AND type = 'domain_query' AND NOT ogk_hidden(subject)
                     GROUP BY type, subject ORDER BY cnt DESC LIMIT {TODAY_SITES_LIMIT})
                 UNION ALL
                 SELECT * FROM (
                     {select} FROM pending_events
                     WHERE {today} AND type IN ('blocked_app', 'blocked_domain')
+                      AND NOT (type = 'blocked_domain' AND ogk_hidden(subject))
                     GROUP BY type, subject ORDER BY cnt DESC LIMIT 30)
                 """).fetchall()
         return {"items": [dict(r) for r in rows]}
@@ -355,9 +474,11 @@ class IPCHandler(BaseHTTPRequestHandler):
         """
         start, end = _local_day_bounds_utc()
         with get_connection() as conn:
+            _register_hidden_domain_fn(conn)
             total = conn.execute(
                 "SELECT COUNT(DISTINCT subject) AS n FROM pending_events "
-                "WHERE type='domain_query' AND datetime(ts) >= ? AND datetime(ts) < ?",
+                "WHERE type='domain_query' AND NOT ogk_hidden(subject) "
+                "AND datetime(ts) >= ? AND datetime(ts) < ?",
                 (start, end),
             ).fetchone()["n"]
             pages = max(1, math.ceil(int(total or 0) / PAGE_SIZE))
@@ -366,7 +487,8 @@ class IPCHandler(BaseHTTPRequestHandler):
                 """
                 SELECT subject, COUNT(*) AS cnt, MAX(ts) AS last_ts
                 FROM pending_events
-                WHERE type='domain_query' AND datetime(ts) >= ? AND datetime(ts) < ?
+                WHERE type='domain_query' AND NOT ogk_hidden(subject)
+                  AND datetime(ts) >= ? AND datetime(ts) < ?
                 GROUP BY subject
                 ORDER BY cnt DESC, datetime(last_ts) DESC, subject ASC
                 LIMIT ? OFFSET ?
@@ -404,17 +526,19 @@ class IPCHandler(BaseHTTPRequestHandler):
         """
         from agent.core.app_display import resolve_local_display_name
 
+        visible = "NOT (type = 'blocked_domain' AND ogk_hidden(subject))"
         if all_time:
-            where = "type IN ('blocked_app', 'blocked_domain')"
+            where = f"type IN ('blocked_app', 'blocked_domain') AND {visible}"
             params: tuple = ()
         else:
             start, end = _local_day_bounds_utc()
             where = (
-                "type IN ('blocked_app', 'blocked_domain') "
+                f"type IN ('blocked_app', 'blocked_domain') AND {visible} "
                 "AND datetime(ts) >= ? AND datetime(ts) < ?"
             )
             params = (start, end)
         with get_connection() as conn:
+            _register_hidden_domain_fn(conn)
             total = conn.execute(
                 f"SELECT COUNT(*) AS n FROM pending_events WHERE {where}", params
             ).fetchone()["n"]
@@ -464,23 +588,25 @@ class IPCHandler(BaseHTTPRequestHandler):
             if isinstance(content, dict):
                 parsed.append((row, content))
 
-        total = len(parsed)
-        pages = max(1, math.ceil(total / PAGE_SIZE))
-        page = min(max(1, int(page)), pages)
-        start = (page - 1) * PAGE_SIZE
-        items = []
-        for idx in range(start, min(start + PAGE_SIZE, total)):
-            row, content = parsed[idx]
-            old = parsed[idx + 1][1] if idx + 1 < total else None
+        raw_total = len(parsed)
+        summarized: list[dict] = []
+        for idx, (row, content) in enumerate(parsed):
+            old = parsed[idx + 1][1] if idx + 1 < raw_total else None
             changes = summarize_policy_change(old, content)
             if not changes:
                 continue
-            items.append(
+            summarized.append(
                 {
                     "when": _format_local_time(row["applied_at"], with_date=True),
                     "changes": changes,
                 }
             )
+
+        total = len(summarized)
+        pages = max(1, math.ceil(total / PAGE_SIZE))
+        page = min(max(1, int(page)), pages)
+        start = (page - 1) * PAGE_SIZE
+        items = summarized[start : start + PAGE_SIZE]
         return {"page": page, "pages": pages, "total": total, "items": items}
 
     # Các bước:

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.dashboard_auth import get_current_viewer
+from app.core.helpers import iso_utc
 from app.database import get_db
 from app.models.misc import Session as SessionModel
 from app.services.audit_service import list_audit_logs_for_viewer
@@ -46,7 +47,7 @@ def get_audit_logs(
             "ip_address": entry.ip_address,
             "old_value": entry.old_value,
             "new_value": entry.new_value,
-            "created_at": entry.created_at.isoformat(),
+            "created_at": iso_utc(entry.created_at),
         }
         for entry in logs
     ]

@@ -116,6 +116,26 @@ def test_create_enrollment_code_validation_idor_csrf_and_rbac(enroll_code_env):
         == 422
     )
 
+    # Thiếu trường consent_confirmed -> 422 (không được mặc định là đã đồng ý)
+    assert (
+        client.post(
+            "/enroll/create-code",
+            json={"child_id": ids["child_a"]},
+            headers=csrf_headers,
+        ).status_code
+        == 422
+    )
+
+    # Gửi sai tên trường (lỗi web cũ: parent_consent_confirmed) -> 422, không được coi là đồng ý
+    assert (
+        client.post(
+            "/enroll/create-code",
+            json={"child_id": ids["child_a"], "parent_consent_confirmed": True},
+            headers=csrf_headers,
+        ).status_code
+        == 422
+    )
+
     # Another parent's child -> 404 (IDOR)
     assert (
         client.post(

@@ -9,6 +9,7 @@ from passlib.context import CryptContext
 
 from app.config import settings
 from app.core.crypto import ensure_ed25519_keypair, sign_ed25519, verify_ed25519
+from app.shared_utils.policy_envelope import build_policy_envelope
 
 # Ngữ cảnh băm mật khẩu dùng thuật toán Argon2 cho tài khoản phụ huynh
 pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
@@ -125,6 +126,33 @@ def verify_policy_signature(content_json: str, signature_b64: str) -> bool:
     """
     _, pub_pem = get_policy_keys()
     return verify_ed25519(content_json.encode("utf-8"), signature_b64, pub_pem)
+
+
+def sign_policy_bound(device_id: str, version: int, content_json: str) -> str:
+    """Ký "phong bì" (device_id + version + content) để Agent chống phát lại chính sách cũ.
+
+    Chữ ký này được tính lúc phản hồi (không lưu DB) từ bản ghi Policy đã lưu, nên chính sách
+    cũ vẫn dùng được mà không cần đổi cấu trúc bảng.
+
+    Ví dụ Input: device_id="dev-1", version=3, content_json='{"quota_weekday_min":90}'
+    Ví dụ Output: "mB7z...base64_sig..."
+    """
+    priv_pem, _ = get_policy_keys()
+    message = build_policy_envelope(device_id, version, content_json)
+    return sign_ed25519(message.encode("utf-8"), priv_pem)
+
+
+def verify_policy_bound_signature(
+    device_id: str, version: int, content_json: str, signature_b64: str
+) -> bool:
+    """Kiểm tra chữ ký phong bì của một chính sách (dùng trong test và công cụ chẩn đoán).
+
+    Ví dụ Input: device_id="dev-1", version=3, content_json='{"quota_weekday_min":90}', ...
+    Ví dụ Output: True
+    """
+    _, pub_pem = get_policy_keys()
+    message = build_policy_envelope(device_id, version, content_json)
+    return verify_ed25519(message.encode("utf-8"), signature_b64, pub_pem)
 
 
 def generate_totp_challenge_token(parent_id: str, ttl_minutes: int = 5) -> str:

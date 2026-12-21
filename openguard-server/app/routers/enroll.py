@@ -26,9 +26,12 @@ from app.core.security import (
 )
 from app.database import get_db
 from app.models.audit import AuditLog
+from app.models.child import Child
 from app.models.device import Device
 from app.models.device_alert import DeviceAlert
+from app.models.app_name import AppDisplayName
 from app.models.enrollment import EnrollmentCode
+from app.models.event import Event
 from app.models.misc import RefreshToken
 from app.models.parent import Parent
 from app.schemas.enroll import (
@@ -38,6 +41,11 @@ from app.schemas.enroll import (
     EnrollDeviceResponse,
     RefreshTokenRequest,
     RefreshTokenResponse,
+)
+from app.services.policy_service import (
+    DEFAULT_QUOTA_WEEKDAY_MIN,
+    DEFAULT_QUOTA_WEEKEND_MIN,
+    ensure_initial_policy,
 )
 
 router = APIRouter(prefix="/enroll", tags=["enroll"])
@@ -62,6 +70,7 @@ def _is_safe_host(host: str) -> bool:
         return True
     except ValueError:
         return bool(_HOSTNAME_RE.match(host))
+
 
 # Web
 # Bước 1: Kiểm tra xác nhận đồng ý (422) và quyền sở hữu hồ sơ trẻ (404)
@@ -146,6 +155,7 @@ def create_enrollment_code(
     db.commit()
     return CreateEnrollmentCodeResponse(code=code, expires_at=expires_at.isoformat())
 
+
 # Agent
 # Bước 1: Kiểm tra mã ghép đôi tồn tại (404), chưa dùng và còn hạn (410)
 # Bước 2: Tái sử dụng Device cùng fingerprint (thu hồi refresh token cũ) hoặc tạo Device mới
@@ -204,6 +214,31 @@ def enroll_device(
 
     enrollment.used = True
     enrollment.used_at = now
+    device.enrolled_at = now  # báo cáo web/app của máy này chỉ tính từ lần cài này
+
+    # Policy đầu tiên gắn với trẻ: máy mới nhận ngay 90/120 phút (hoặc chép từ máy khác của trẻ)
+    child = db.query(Child).filter(Child.id == enrollment.child_id).first()
+    created = ensure_initial_policy(db, device, child.age_group if child else None)
+    if created is not None:
+        initial_policy, source = created
+        if source.startswith("copy:"):
+            detail = "Chép chính sách đang dùng ở máy khác của trẻ"
+        else:
+            detail = (
+                f"Chính sách mặc định độ tuổi {source.split(':', 1)[1]}: "
+                f"Ngày thường {DEFAULT_QUOTA_WEEKDAY_MIN} phút, "
+                f"Cuối tuần {DEFAULT_QUOTA_WEEKEND_MIN} phút"
+            )
+        db.add(
+            AuditLog(
+                parent_id=enrollment.parent_id,
+                child_id=enrollment.child_id,
+                actor_role="agent",
+                action="create_initial_policy",
+                ip_address=get_client_ip(request),
+                new_value=f"{detail} (v{initial_policy.version}, máy {device.name})",
+            )
+        )
 
     access_token = generate_device_access_token(device.id)
     refresh_raw = generate_refresh_token_raw()
@@ -290,7 +325,8 @@ def refresh_access_token(
 # Web
 # Bước 1: Tìm thiết bị thuộc quyền sở hữu của phụ huynh (404 nếu không thấy)
 # Bước 2: Thu hồi toàn bộ RefreshToken, xác nhận các DeviceAlert đang mở và đặt device.is_active=False
-# Bước 3: Ghi AuditLog revoke_device, commit và trả thông báo.
+# Bước 3: Xóa lịch sử web/app (Event) và tên hiển thị app của máy này để cài lại bắt đầu sạch.
+# Bước 4: Ghi AuditLog revoke_device (kèm số sự kiện đã xóa), commit và trả thông báo.
 @router.post("/revoke/{device_id}", dependencies=[Depends(csrf_protect)])
 def revoke_device(
     device_id: str,
@@ -314,6 +350,14 @@ def revoke_device(
     ).update({"acknowledged": True})  # ba mẹ đã đọc
     device.is_active = False
 
+    # Lịch sử web/app chỉ của máy này (các máy khác của trẻ giữ nguyên) - cài lại bắt đầu trắng
+    deleted_events = (
+        db.query(Event).filter(Event.device_id == device_id).delete(synchronize_session=False)
+    )
+    db.query(AppDisplayName).filter(AppDisplayName.device_id == device_id).delete(
+        synchronize_session=False
+    )
+
     ip = get_client_ip(request)
     db.add(
         AuditLog(
@@ -322,11 +366,14 @@ def revoke_device(
             actor_role=parent.role,
             action="revoke_device",
             ip_address=ip,
-            new_value=f"device_id={device_id}",
+            new_value=f"device_id={device_id}; đã xóa {deleted_events} sự kiện web/app",
         )
     )
     db.commit()
-    return {"message": "Đã gỡ thiết bị và thu hồi toàn bộ token"}
+    return {
+        "message": "Đã gỡ thiết bị, thu hồi token và xóa lịch sử web/app của máy này",
+        "deleted_events": deleted_events,
+    }
 
 
 # Web
@@ -494,6 +541,7 @@ def download_agent_bundle(
     # 1. Tắt Tray UI (OGKAgentTray.exe).
     # 2. Dừng và gỡ bỏ Windows Service OGKAgent (`sc stop`, `OGKAgent.exe --uninstall`, `taskkill`).
     # 3. Xóa các mục tự khởi động cùng Windows trong Registry (`OpenGuardKidsTray`) và Task Scheduler.
+    # 4. Xóa thư mục dữ liệu %ProgramData%\OpenGuardKids và hẹn xóa %ProgramFiles%\OpenGuardKids sau khi bat thoát.
     uninstall_bat = (
         "@echo off\r\n"
         f"{admin_guard_bat}"
@@ -505,19 +553,26 @@ def download_agent_bundle(
         "echo ============================================================\r\n"
         "echo   OpenGuard Kids - Uninstall\r\n"
         "echo ============================================================\r\n"
-        "echo [1/4] [###-------] 25%% - Stopping Tray UI (OGKAgentTray)...\r\n"
+        "echo [1/5] [##--------] 20%% - Stopping Tray UI (OGKAgentTray)...\r\n"
         "taskkill /F /IM OGKAgentTray.exe >nul 2>&1\r\n"
-        "echo [2/4] [#####-----] 50%% - Removing Windows Service OGKAgent...\r\n"
+        "echo [2/5] [####------] 40%% - Removing Windows Service OGKAgent...\r\n"
         "sc stop OGKAgent >nul 2>&1\r\n"
         "OGKAgent.exe --uninstall\r\n"
         "taskkill /F /IM OGKAgent.exe >nul 2>&1\r\n"
-        "echo [3/4] [########--] 75%% - Removing Windows startup entries (Registry/Task)...\r\n"
+        "echo [3/5] [######----] 60%% - Removing Windows startup entries (Registry/Task)...\r\n"
         'reg delete "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" '
         "/v OpenGuardKidsTray /f >nul 2>&1\r\n"
         'schtasks /Delete /TN "OpenGuardKids_Tray" /F >nul 2>&1\r\n'
         'schtasks /Delete /TN "OpenGuardKids_Runtime" /F >nul 2>&1\r\n'
-        "echo [4/4] [##########] 100%% - Uninstalled Windows Service OGKAgent and Tray UI!\r\n"
+        "echo [4/5] [########--] 80%% - Removing local data folder...\r\n"
+        'cd /d "%TEMP%"\r\n'
+        "timeout /t 2 /nobreak >nul\r\n"
+        'if exist "%ProgramData%\\OpenGuardKids" rmdir /S /Q "%ProgramData%\\OpenGuardKids" >nul 2>&1\r\n'
+        "echo [5/5] [##########] 100%% - Uninstalled Windows Service, Tray UI and data!\r\n"
+        "echo Press any key to finish removing C:\\Program Files\\OpenGuardKids...\r\n"
         "pause\r\n"
+        'start "" /b cmd /c "ping -n 3 127.0.0.1 >nul & rmdir /S /Q "%ProgramFiles%\\OpenGuardKids" >nul 2>&1"\r\n'
+        "exit /b 0\r\n"
     )
     # Nội dung file hướng dẫn README_INSTALL.txt đóng gói kèm trong file zip,
     # ghi rõ địa chỉ Target Server và 5 bước cài đặt / gỡ cài đặt Agent cho phụ huynh.

@@ -53,7 +53,7 @@
 | **Điều kiện tiên quyết** | - Tài khoản Windows đang đăng nhập phiên làm việc (Session 1) trên VM thuộc nhóm `Administrators`. |
 | **Dữ liệu kiểm thử** | - Kiểm tra bằng `whoami /groups` trên CMD VM thấy SID `S-1-5-32-544` |
 | **Các bước thực hiện** | 1. Đăng nhập vào VM bằng user có quyền Admin (có chạy `OGKAgentTray.exe`).<br>2. Đợi `≤ 20s` chu kỳ Heartbeat tiếp theo.<br>3. Mở Web Phụ huynh (`phuhuynh.demo@example.com` / `DemoPassword123!`) quan sát đầu trang. |
-| **Kết quả mong đợi** | - `account_check.py` đọc `TokenGroups` từ User Session trả về `True`.<br>- Heartbeat đính kèm cờ `"child_account_is_admin"` → đầu trang Web hiện cảnh báo đỏ khuyến cáo phụ huynh chuyển tài khoản của trẻ về **Standard User**. |
+| **Kết quả mong đợi** | - `account_check.py` kiểm tra nhóm của **người đang đăng nhập trong phiên** (`is_child_account_admin()`, tra theo SID `S-1-5-32-544`, đọc lại mỗi 60s) và trả về `True`.<br>- Heartbeat đính kèm cờ `"child_account_is_admin"` → đầu trang Web hiện cảnh báo đỏ khuyến cáo phụ huynh chuyển tài khoản của trẻ về **Standard User**. |
 | **Kết quả thực tế** | *(Chưa chạy — điền khi thực hiện kiểm thử)* |
 | **Trạng thái** | `Not Run` |
 
@@ -66,9 +66,9 @@
 | **Test Case ID** | `AG-PROT-04` |
 | **Tiêu đề / Tóm tắt** | Kiểm tra trạng thái sạch sẽ bên trong VM sau khi phụ huynh bấm Xóa máy ở `PAR-OV-08` |
 | **Điều kiện tiên quyết** | - Thực hiện xong thao tác bấm **Xóa máy** ở `PAR-OV-08` khi VM đang online. |
-| **Dữ liệu kiểm thử** | - **Kiểm tra trên VM:** `sc query OGKAgent`, `ipconfig /all` (DNS), `netsh advfirewall firewall show rule name=all` |
-| **Các bước thực hiện** | 1. Đợi `≤ 30s` sau khi bấm **Xóa máy** trên Web.<br>2. Trên VM kiểm tra `sc query OGKAgent`, khay hệ thống, DNS card mạng và rule `OpenGuardKids_*` trên Windows Firewall. |
-| **Kết quả mong đợi** | - Agent tự chạy `handle_device_removed()` → mở khóa nếu đang khóa, khôi phục DNS gốc, xóa toàn bộ rule Firewall `OpenGuardKids_*`, xóa dữ liệu cục bộ, dừng Tray và gỡ hoàn toàn Service `OGKAgent` (`sc query OGKAgent` báo không tồn tại) + cấu hình tự khởi động. |
+| **Dữ liệu kiểm thử** | - **Kiểm tra trên VM:** `sc query OGKAgent`, `ipconfig /all` (DNS), `netsh advfirewall firewall show rule name=all`, `dir "C:\Program Files\OpenGuardKids"`, `dir "C:\ProgramData\OpenGuardKids"` |
+| **Các bước thực hiện** | 1. Đợi `≤ 30s` sau khi bấm **Xóa máy** trên Web.<br>2. Trên VM kiểm tra `sc query OGKAgent`, khay hệ thống, DNS card mạng và rule `OpenGuardKids_*` trên Windows Firewall.<br>3. Đợi thêm tối đa ~30s (Agent thử xóa lại khi file `.exe` còn bị khóa) rồi kiểm tra hai thư mục `C:\Program Files\OpenGuardKids` và `C:\ProgramData\OpenGuardKids`.<br>4. Trên Web mở báo cáo của trẻ: danh sách web/app của máy vừa xóa. |
+| **Kết quả mong đợi** | - Agent tự chạy `handle_device_removed()` → mở khóa nếu đang khóa, khôi phục DNS gốc, xóa toàn bộ rule Firewall `OpenGuardKids_*`, xóa dữ liệu cục bộ, dừng Tray và gỡ hoàn toàn Service `OGKAgent` (`sc query OGKAgent` báo không tồn tại) + cấu hình tự khởi động.<br>- Cả hai thư mục `C:\Program Files\OpenGuardKids` **và** `C:\ProgramData\OpenGuardKids` (DB sự kiện, cấu hình, log) đều không còn tồn tại.<br>- Server xóa lịch sử web/app của đúng máy đó (các máy khác của trẻ giữ nguyên); Audit log `revoke_device` ghi số sự kiện đã xóa. Cài lại bằng mã mới thì Tray và báo cáo đều trắng như ban đầu.<br>- Test tự động: `openguard-agent: pytest tests/test_ogk034_windows_service.py`, `openguard-server: pytest tests/test_revoke_wipes_device_history.py`. |
 | **Kết quả thực tế** | *(Chưa chạy — điền khi thực hiện kiểm thử)* |
 | **Trạng thái** | `Not Run` |
 

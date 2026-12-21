@@ -81,7 +81,7 @@ def build_default_policy_content(age_group: str = "6-11") -> dict:
     return {
         "quota_weekday_min": quota_weekday_min,
         "quota_weekend_min": quota_weekend_min,
-        "weekly_schedule": "A" * (7 * 48),
+        "weekly_schedule": ("B" * 12 + "A" * 32 + "B" * 4) * 7,
         "app_rules": {
             "mode": "blacklist",
             "rules": [
@@ -347,6 +347,22 @@ def seed_fresh_minimal(db) -> dict:
     }
 
 
+def seed_admin_only(db) -> dict:
+    """Xóa sạch dữ liệu và chỉ tạo 1 tài khoản Quản trị (ADMIN_EMAIL / ADMIN_PASSWORD trong .env).
+
+    Dùng cho bản nộp: phụ huynh, trẻ, thiết bị do người chấm tự tạo qua Web.
+
+    Ví dụ Input: db=SessionLocal()
+    Ví dụ Output: {"status": "admin_only_seeded", "admin_email": "admin.demo@example.com"}
+    """
+    # Xóa theo thứ tự ngược khóa ngoại (bảng con trước, bảng cha sau)
+    for table in reversed(Base.metadata.sorted_tables):
+        db.execute(table.delete())
+    db.commit()
+    ensure_admin_account(db)
+    return {"status": "admin_only_seeded", "admin_email": settings.admin_email, "tables": len(Base.metadata.sorted_tables)}
+
+
 def main() -> None:
     """Điểm vào CLI khởi tạo schema DB và chạy hàm seed dữ liệu mẫu tương ứng.
 
@@ -363,12 +379,22 @@ def main() -> None:
         action="store_true",
         help="Chỉ tạo 1 Admin, 1 Phụ huynh và 1 Bé An trống (0 thiết bị)",
     )
+    parser.add_argument(
+        "--admin-only",
+        action="store_true",
+        help="Xóa sạch dữ liệu, chỉ tạo 1 tài khoản Quản trị lấy từ .env (bản nộp)",
+    )
     args = parser.parse_args()
 
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
-        summary = seed_fresh_minimal(db) if args.fresh_minimal else seed_demo_data(db)
+        if args.admin_only:
+            summary = seed_admin_only(db)
+        elif args.fresh_minimal:
+            summary = seed_fresh_minimal(db)
+        else:
+            summary = seed_demo_data(db)
         print(f"[OGK-014] Seed demo data complete: {summary}")
     finally:
         db.close()

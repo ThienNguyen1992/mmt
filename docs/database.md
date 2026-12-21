@@ -8,11 +8,12 @@ Tài liệu đặc tả lược đồ cơ sở dữ liệu cho `openguard-server
 
 | Hạng mục | Quy ước chuẩn |
 |---|---|
-| **Khóa chính (PK) & Khóa ngoại (FK)** | Thống nhất dùng `str` UUIDv4 (`gen_uuid()`) trên toàn bộ 10 bảng |
+| **Khóa chính (PK) & Khóa ngoại (FK)** | Thống nhất dùng `str` UUIDv4 (`gen_uuid()`) trên toàn bộ 14 bảng |
 | **Dấu thời gian** | `DateTime(timezone=True)`, mặc định UTC (`datetime.now(timezone.utc)`) |
 | **SQLite Pragmas (`app/database.py`)** | `PRAGMA journal_mode=WAL;`<br>`PRAGMA synchronous=NORMAL;`<br>`PRAGMA foreign_keys=ON;`<br>`PRAGMA busy_timeout=5000;` |
 | **Mã hóa & Toàn vẹn (F5)** | - `parents.password_hash`: Argon2id (`passlib`)<br>- `children.name_enc`, `devices.fingerprint_enc`: AES-256-GCM (`base64(nonce_12B + ciphertext_tag)`)<br>- `devices.device_secret_hash`, `refresh_tokens.token_hash`: SHA-256<br>- `policies.signature`: Ed25519 (base64 trên canonical JSON) |
-| **Lưu trữ & Tự động xóa (F3)** | Dữ liệu sử dụng (`events`) và nhật ký kiểm toán (`audit_logs`) áp dụng retention **90 ngày** |
+| **Lưu trữ & Tự động xóa (F3)** | `retention_service` xóa bản ghi cũ hơn **90 ngày** của `events`, `audit_logs`, `child_requests`, `device_alerts`, `reward_tasks` |
+| **Nâng cấp DB cũ** | `app/main.py` khi khởi động tự `ALTER TABLE ... ADD COLUMN` các cột thêm sau (`parents.totp_*`, `must_change_password`, `devices.enrolled_at`, `child_requests.requested_date`, `reward_tasks.deleted_at`, `device_alerts.occurrences/last_occurred_at/reconnected_at/detail_json`) nên không phải xóa DB khi cập nhật |
 
 ---
 
@@ -25,14 +26,20 @@ parents (1) ──< (n) children (1) ──< (m) devices
    │                   │                    ├──< (k) policies        (lưu lịch sử theo version)
    │                   │                    ├──< (k) events          (cùng FK child_id)
    │                   │                    ├──< (k) refresh_tokens
-   │                   │                    └──< (k) child_requests  (cùng FK child_id)
+   │                   │                    ├──< (k) child_requests  (cùng FK child_id)
+   │                   │                    ├──< (k) device_alerts   (cùng FK child_id)
+   │                   │                    └──< (k) app_display_names (cùng FK child_id)
    │                   ├──< (k) events
    │                   ├──< (k) child_requests
+   │                   ├──< (k) reward_tasks
+   │                   ├──< (k) child_view_codes
    │                   ├──< (k) audit_logs  (child_id SET NULL khi xóa trẻ)
    │                   ├──< (k) sessions    (child_id cho role="child-view")
    │                   └──< (k) enrollment_codes
    ├──< (k) audit_logs                      (append-only; trẻ xem chỉ đọc qua child-view)
    ├──< (k) sessions
+   ├──< (k) reward_tasks                    (phụ huynh giao nhiệm vụ)
+   ├──< (k) child_view_codes                (mã cho trẻ đăng nhập Web chỉ đọc)
    └──< (k) enrollment_codes                (ghi nhận đồng ý Nghị định 13/2023)
 ```
 
@@ -54,6 +61,14 @@ erDiagram
     DEVICES ||--o{ REFRESH_TOKENS : "holds (1:k)"
     PARENTS ||--o{ ENROLLMENT_CODES : "issues (1:k)"
     CHILDREN ||--o{ ENROLLMENT_CODES : "enrolls (1:k)"
+    PARENTS ||--o{ REWARD_TASKS : "assigns (1:k)"
+    CHILDREN ||--o{ REWARD_TASKS : "receives (1:k)"
+    DEVICES ||--o{ DEVICE_ALERTS : "raises (1:k)"
+    CHILDREN ||--o{ DEVICE_ALERTS : "scoped to (1:k)"
+    PARENTS ||--o{ CHILD_VIEW_CODES : "issues (1:k)"
+    CHILDREN ||--o{ CHILD_VIEW_CODES : "logs in with (1:k)"
+    DEVICES ||--o{ APP_DISPLAY_NAMES : "reports (1:k)"
+    CHILDREN ||--o{ APP_DISPLAY_NAMES : "scoped to (1:k)"
 
     PARENTS {
         string id PK "UUID4"
@@ -167,7 +182,7 @@ erDiagram
 
 ---
 
-## 3. Đặc tả chi tiết 10 bảng
+## 3. Đặc tả chi tiết 14 bảng
 
 ### 3.1. `parents` — Tài khoản phụ huynh / quản trị (`app/models/parent.py`)
 
@@ -179,6 +194,10 @@ erDiagram
 | `role` | `String` | `NOT NULL`, default `"parent"` | `"parent"` \| `"admin"` |
 | `failed_login_count` | `Integer` | `NOT NULL`, default `0` | Đếm số lần sai mật khẩu liên tiếp (khóa 15 phút khi ≥ 5) |
 | `locked_until` | `DateTime(tz)` | `NULL` | Mốc hết hạn khóa tạm tài khoản (UTC) |
+| `totp_secret_enc` | `Text` | `NULL` | Secret TOTP 2FA mã hóa AES-256-GCM |
+| `totp_enabled` | `Boolean` | `NOT NULL`, default `False` | Đã bật xác thực hai yếu tố |
+| `totp_backup_hashes_json` | `Text` | `NULL` | Danh sách mã dự phòng 2FA đã băm (JSON) |
+| `must_change_password` | `Boolean` | `NOT NULL`, default `False` | `True` với tài khoản do admin tạo: bắt đổi mật khẩu ở lần đăng nhập đầu |
 | `created_at` | `DateTime(tz)` | `NOT NULL` | Thời điểm tạo tài khoản (UTC) |
 
 ### 3.2. `children` — Hồ sơ trẻ (`app/models/child.py`)
@@ -202,8 +221,10 @@ erDiagram
 | `device_secret_hash` | `String` | `NULL` | Băm SHA-256 bí mật thiết bị |
 | `name` | `String` | `NOT NULL`, default `"Thiết bị Windows"` | Tên gợi nhớ thiết bị |
 | `is_active` | `Boolean` | `NOT NULL`, default `True` | `False` khi phụ huynh gỡ/thu hồi thiết bị |
-| `last_seen_at` | `DateTime(tz)` | `NULL` | Lần heartbeat gần nhất từ Agent (UTC) |
-| `created_at` | `DateTime(tz)` | `NOT NULL` | Thời điểm ghép đôi thiết bị (UTC) |
+| `is_locked` | `Boolean` | `NOT NULL`, default `False` | Máy đang bị khóa (Agent báo qua heartbeat) |
+| `last_seen_at` | `DateTime(tz)` | `NULL` | Lần heartbeat gần nhất từ Agent (UTC); `NULL` ngay khi Agent báo bị tắt |
+| `created_at` | `DateTime(tz)` | `NOT NULL` | Thời điểm tạo bản ghi thiết bị (UTC) |
+| `enrolled_at` | `DateTime(tz)` | `NULL` | Thời điểm ghép đôi; báo cáo chỉ tính dữ liệu từ lúc này (đếm từ khi cài) |
 
 ### 3.4. `policies` — Lịch sử chính sách theo phiên bản (`app/models/policy.py`)
 
@@ -212,7 +233,7 @@ erDiagram
 | `id` | `String` | `PK` | UUIDv4 dạng chuỗi |
 | `device_id` | `String` | `FK -> devices.id (CASCADE)`, `NOT NULL`, `INDEX` | Thiết bị áp dụng chính sách |
 | `version` | `Integer` | `NOT NULL` | Số phiên bản tăng dần theo từng lần cập nhật (không ghi đè bản cũ) |
-| `content_json` | `Text` | `NOT NULL` | Chuỗi JSON chuẩn hóa của `PolicyContent` (quota, lịch `7×48`, app/domain rules) |
+| `content_json` | `Text` | `NOT NULL` | Chuỗi JSON chuẩn hóa của `PolicyContent`: quota ngày thường/cuối tuần, lịch `7×48`, ngân sách nhóm ứng dụng, `app_rules` (`mode`, `rules` đang áp dụng, `blacklist_rules`, `whitelist_rules` lưu riêng từng chế độ; luật theo tên `.exe` có thể kèm `daily_limit_min` 1–1440), `domain_rules` (`blocked_categories`, `category_items` cho từng nhóm, `safesearch_enforce`) |
 | `signature` | `String` | `NOT NULL` | Chữ ký số Ed25519 (base64) để Agent xác thực tính toàn vẹn |
 | `created_at` | `DateTime(tz)` | `NOT NULL` | Thời điểm phát hành version (UTC) |
 
@@ -254,6 +275,7 @@ erDiagram
 | `request_type` | `String` | `NOT NULL` | `"extra_time"` \| `"wrong_block"` |
 | `subject` | `String` | `NOT NULL` | Nội dung đối tượng (vd `"extra_time_15min"` hoặc domain `"hocmai.vn"`) |
 | `requested_minutes` | `Integer` | `NULL` | Số phút xin thêm (với `extra_time`) |
+| `requested_date` | `String(10)` | `NULL` | Ngày (giờ địa phương, `YYYY-MM-DD`) mà lượt xin thêm giờ áp dụng; duyệt sau ngày đó thì không cộng giờ |
 | `status` | `String` | `NOT NULL`, default `"pending"` | `"pending"` \| `"approved"` \| `"rejected"` |
 | `parent_note` | `Text` | `NULL` | Ghi chú phản hồi của phụ huynh |
 | `created_at` | `DateTime(tz)` | `NOT NULL` | Thời điểm gửi yêu cầu (UTC) |
@@ -298,6 +320,65 @@ erDiagram
 | `used` | `Boolean` | `NOT NULL`, default `False` | Chỉ sử dụng 1 lần duy nhất |
 | `used_at` | `DateTime(tz)` | `NULL` | Thời điểm Agent ghép đôi thành công (UTC) |
 
+### 3.11. `reward_tasks` — Nhiệm vụ thưởng giờ (`app/models/reward_task.py`)
+
+| Cột | Kiểu | Ràng buộc | Mô tả |
+|---|---|---|---|
+| `id` | `String` | `PK` | UUIDv4 dạng chuỗi |
+| `parent_id` | `String` | `FK -> parents.id (CASCADE)`, `NOT NULL`, `INDEX` | Phụ huynh giao nhiệm vụ |
+| `child_id` | `String` | `FK -> children.id (CASCADE)`, `NOT NULL`, `INDEX` | Trẻ nhận nhiệm vụ |
+| `title` | `String(160)` | `NOT NULL` | Tên nhiệm vụ |
+| `description` | `Text` | `NULL` | Mô tả (tùy chọn) |
+| `reward_minutes` | `Integer` | `NOT NULL`, default `15` | Số phút thưởng (1–240); bố mẹ có thể đổi khi duyệt |
+| `status` | `String(32)` | `NOT NULL`, default `"assigned"` | `assigned` → `in_progress` (trẻ bấm Làm) → `completed_pending` (trẻ bấm Hoàn thành) → `approved` \| `rejected`; `assigned`/`in_progress` → `declined` (trẻ Từ chối/Bỏ qua); `assigned` → `cancelled` (bố mẹ xóa) |
+| `child_note` | `Text` | `NULL` | Ghi chú của trẻ khi báo hoàn thành |
+| `parent_note` | `Text` | `NULL` | Ghi chú của phụ huynh khi duyệt |
+| `created_at` | `DateTime(tz)` | `NOT NULL` | Thời điểm giao (UTC) |
+| `completed_at` | `DateTime(tz)` | `NULL` | Thời điểm trẻ báo hoàn thành |
+| `reviewed_at` | `DateTime(tz)` | `NULL` | Thời điểm phụ huynh duyệt / không duyệt |
+| `deleted_at` | `DateTime(tz)` | `NULL` | Xóa mềm: chỉ cho phép khi `assigned`; ẩn khỏi danh sách phụ huynh, trẻ vẫn thấy "Bố mẹ đã hủy" |
+
+### 3.12. `device_alerts` — Cảnh báo thiết bị cho phụ huynh (`app/models/device_alert.py`)
+
+| Cột | Kiểu | Ràng buộc | Mô tả |
+|---|---|---|---|
+| `id` | `String` | `PK` | UUIDv4 dạng chuỗi |
+| `device_id` | `String` | `FK -> devices.id (CASCADE)`, `NOT NULL`, `INDEX` | Thiết bị phát sinh cảnh báo |
+| `child_id` | `String` | `FK -> children.id (CASCADE)`, `NOT NULL`, `INDEX` | Trẻ sở hữu thiết bị |
+| `alert_type` | `String(64)` | `NOT NULL`, `INDEX` | `service_manager_stop`, `max_restarts_exceeded` (ngắt kết nối); `child_account_is_admin`, `clock_tamper_detected`, `tray_stopped` (Tray bị End task), `agent_unexpected_exit` (Service bị tắt đột ngột) (an ninh); `offline_while_using` (mất kết nối mà trẻ vẫn dùng máy ≥ 10 phút, báo khi có mạng lại) |
+| `message` | `String(500)` | `NOT NULL` | Nội dung tiếng Việt (Web dịch lại theo `alert_type`) |
+| `acknowledged` | `Boolean` | `NOT NULL`, `INDEX`, default `False` | Phụ huynh đã bấm "Đã hiểu" |
+| `created_at` | `DateTime(tz)` | `NOT NULL`, `INDEX` | Lần xảy ra đầu tiên |
+| `acknowledged_at` | `DateTime(tz)` | `NULL` | Thời điểm bấm "Đã hiểu"; cảnh báo admin không báo lại trong 24 giờ sau mốc này |
+| `occurrences` | `Integer` | `NOT NULL`, default `1` | Số lần sự cố lặp lại được gộp vào thẻ chưa đọc này |
+| `last_occurred_at` | `DateTime(tz)` | `NULL` | Lần xảy ra gần nhất (dùng để sắp xếp) |
+| `reconnected_at` | `DateTime(tz)` | `NULL` | Thẻ ngắt kết nối: lúc Agent gửi heartbeat trở lại; thẻ `tray_stopped`: lúc Tray chạy lại (`NULL` = chưa) |
+| `detail_json` | `Text` | `NULL` | Chi tiết có cấu trúc để Web hiển thị theo giờ của phụ huynh; `offline_while_using`: `{"offline_since", "offline_until", "used_sec"}` |
+
+### 3.13. `child_view_codes` — Mã đăng nhập chế độ trẻ em (`app/models/misc.py`)
+
+| Cột | Kiểu | Ràng buộc | Mô tả |
+|---|---|---|---|
+| `id` | `String` | `PK` | UUIDv4 dạng chuỗi |
+| `code` | `String(16)` | `UNIQUE`, `NOT NULL`, `INDEX` | Mã 8 ký tự dùng 1 lần |
+| `parent_id` | `String` | `FK -> parents.id (CASCADE)`, `NOT NULL` | Phụ huynh tạo mã |
+| `child_id` | `String` | `FK -> children.id (CASCADE)`, `NOT NULL`, `INDEX` | Phiên `child-view` chỉ xem được dữ liệu của trẻ này |
+| `expires_at` | `DateTime(tz)` | `NOT NULL` | Hết hạn sau 10 phút |
+| `used` | `Boolean` | `NOT NULL`, default `False` | Đã dùng |
+| `created_at` | `DateTime(tz)` | `NOT NULL` | Thời điểm tạo mã |
+
+### 3.14. `app_display_names` — Tên hiển thị của ứng dụng (`app/models/app_name.py`)
+
+| Cột | Kiểu | Ràng buộc | Mô tả |
+|---|---|---|---|
+| `id` | `String` | `PK` | UUIDv4 dạng chuỗi |
+| `device_id` | `String` | `FK -> devices.id (CASCADE)`, `NOT NULL`, `INDEX` | Thiết bị gửi tên |
+| `child_id` | `String` | `FK -> children.id (CASCADE)`, `NOT NULL`, `INDEX` | Trẻ sở hữu thiết bị |
+| `process_name` | `String(255)` | `NOT NULL`; `UNIQUE (device_id, process_name)` | Tên tiến trình, vd `r5apex.exe` |
+| `display_name` | `String(120)` | `NOT NULL` | Tên phần mềm đọc từ thuộc tính file `.exe`, vd "Apex Legends" (không phải dữ liệu hoạt động) |
+| `updated_at` | `DateTime(tz)` | `NOT NULL` | Lần cập nhật gần nhất |
+
+
 ---
 
 ## 4. Ràng buộc sở hữu & Chống IDOR (F5)
@@ -313,5 +394,6 @@ Mọi API truy vấn dữ liệu (`policy`, `events`, `reports`, `audit`, `reque
 3. **Thao tác của Agent (Device JWT):**
    - `POST /events/batch`, `GET /policy/{device_id}`, heartbeat và WebSocket bắt buộc kiểm tra `Device.is_active == True`, `payload.device_id == current_device.id`, và `payload.child_id == current_device.child_id`.
 4. **Cascade xóa dữ liệu:**
-   - Xóa `Parent` → xóa cascade toàn bộ `children`, `devices`, `policies`, `events`, `child_requests`, `sessions`, `refresh_tokens`, `enrollment_codes`, `audit_logs`.
-   - Xóa `Child` → xóa cascade `devices`, `policies`, `events`, `child_requests`, `enrollment_codes`, `sessions` (scope trẻ); `audit_logs.child_id` chuyển thành `NULL` (`ON DELETE SET NULL`) để bảo toàn nhật ký kiểm toán của phụ huynh.
+   - Xóa `Parent` → xóa cascade toàn bộ `children`, `devices`, `policies`, `events`, `child_requests`, `sessions`, `refresh_tokens`, `enrollment_codes`, `audit_logs`, `reward_tasks`, `child_view_codes`, `device_alerts`, `app_display_names`.
+   - Xóa `Child` → xóa cascade `devices`, `policies`, `events`, `child_requests`, `enrollment_codes`, `sessions` (scope trẻ), `reward_tasks`, `child_view_codes`, `device_alerts`, `app_display_names`; `audit_logs.child_id` chuyển thành `NULL` (`ON DELETE SET NULL`) để bảo toàn nhật ký kiểm toán của phụ huynh.
+   - Nút "Xóa toàn bộ dữ liệu của con tôi" (`POST /privacy/{child_id}/delete-all`) xóa `events`, `app_display_names`, `device_alerts`, `child_requests`, `reward_tasks` của trẻ và gửi lệnh `wipe_local_cache` xuống Agent.

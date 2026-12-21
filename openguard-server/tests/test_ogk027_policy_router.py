@@ -9,6 +9,7 @@ from app.config import settings
 from app.core.security import (
     generate_device_access_token,
     hash_password,
+    verify_policy_bound_signature,
     verify_policy_signature,
 )
 from app.database import Base, get_db
@@ -112,6 +113,12 @@ def test_post_policy_signs_ed25519_audits_ip_and_detects_1byte_tamper(policy_env
     d1 = r1.json()
     assert d1["version"] == 1
     assert verify_policy_signature(canonical_policy_json(d1["content"]), d1["signature"])
+    # Chữ ký phong bì gắn với đúng thiết bị + phiên bản + nội dung (chống phát lại policy cũ)
+    cj1 = canonical_policy_json(d1["content"])
+    assert verify_policy_bound_signature(dev_a, 1, cj1, d1["bound_signature"])
+    assert not verify_policy_bound_signature(dev_a, 2, cj1, d1["bound_signature"])
+    assert not verify_policy_bound_signature("dev-khac", 1, cj1, d1["bound_signature"])
+    assert d1["bound_signature"] != d1["signature"]
 
     # Update to v2
     r2 = client.post(

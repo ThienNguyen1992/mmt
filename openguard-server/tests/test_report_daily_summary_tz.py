@@ -97,7 +97,12 @@ def test_daily_summary_and_local_day_boundaries() -> None:
 
     day = date(2026, 12, 14)
     vn = report_service.get_daily_summary(db, cid, day, tz_offset_min=VN)
-    assert vn == {"date": "2026-12-14", "total_minutes": 30.0, "blocked_count": 2}
+    assert vn == {
+        "date": "2026-12-14",
+        "total_minutes": 30.0,
+        "total_seconds": 1800,
+        "blocked_count": 2,
+    }
 
     utc = report_service.get_daily_summary(db, cid, day, tz_offset_min=0)
     assert utc["total_minutes"] == 10.0  # phiên 17:30 UTC thuộc ngày 13 theo UTC

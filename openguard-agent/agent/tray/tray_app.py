@@ -5,25 +5,28 @@ from __future__ import annotations
 import ctypes
 import sys
 import threading
+import time
 import webbrowser
 from typing import Any, Callable
 
 import requests
 from PIL import Image, ImageDraw
 
-from agent.core.account_check import is_member_of_administrators
+from agent.core.account_check import is_child_account_admin
 from agent.core.foreground_app import get_foreground_process_name
 from agent.core.idle_detector import get_os_idle_seconds
 from agent.core.ipc_token import read_ipc_token
 from agent.core.logger import get_logger
 from agent.core.network_constants import IPC_PORT
-from agent.core.session_lock_monitor import is_workstation_locked
+from agent.core.session_lock_monitor import is_user_session_locked
 from agent.tray.kid_text import format_seconds, status_seconds
 from agent.tray.notification_poller import NotificationPoller
 from agent.tray.popup_ui import (
     show_diagnostics_dialog,
+    show_safesearch_dialog,
     show_kid_dashboard_window,
     show_popup_async,
+    show_reward_tasks_window,
     show_wrong_block_dialog,
 )
 
@@ -35,6 +38,8 @@ STARTUP_NOTIFY_TITLE = "OpenGuard Kids"
 STARTUP_NOTIFY_MESSAGE = "🛡️ OpenGuard Kids đang bảo vệ máy tính này cho em!"
 # Chu kỳ (giây) Tray gửi telemetry và hỏi Service có cần khóa máy không
 TRAY_HEARTBEAT_INTERVAL_SEC = 1.0
+# Chu kỳ (giây) đọc lại quyền admin của tài khoản trẻ, tránh gọi API nhóm người dùng mỗi giây
+ADMIN_RECHECK_SEC = 60.0
 # Số nhịp heartbeat giữa hai lần vẽ lại icon/tooltip Tray (mỗi 1 giây để đồng hồ chạy theo giây)
 TRAY_VISUAL_REFRESH_EVERY = 1
 
@@ -45,6 +50,8 @@ TRAY_MENU_LABELS: tuple[str, ...] = (
     "Xin thêm 15 phút",
     "Báo trang bị chặn nhầm",
     "Kiểm tra kết nối mạng",
+    "Kiểm tra SafeSearch",
+    "Nhiệm vụ của em",
 )
 
 # Màu RGBA của chấm trạng thái ở góc dưới phải biểu tượng chiếc khiên theo từng tình huống.
@@ -195,8 +202,8 @@ class TrayTelemetryBridge:
         lock_fn: Callable[[], bool] = lock_user_workstation,
         idle_fn: Callable[[], float] = get_os_idle_seconds,
         fg_fn: Callable[[], str | None] = get_foreground_process_name,
-        session_lock_fn: Callable[[], bool] = is_workstation_locked,
-        admin_fn: Callable[[], bool | None] = is_member_of_administrators,
+        session_lock_fn: Callable[[], bool] = is_user_session_locked,
+        admin_fn: Callable[[], bool | None] = is_child_account_admin,
     ) -> None:
         """Khởi tạo cầu nối telemetry với URL IPC, hàm lấy token và các hàm đo phiên người dùng.
 
@@ -210,9 +217,21 @@ class TrayTelemetryBridge:
         self.idle_fn = idle_fn
         self.fg_fn = fg_fn
         self.session_lock_fn = session_lock_fn
-        # Nhóm trong token cố định suốt phiên đăng nhập nên chỉ cần kiểm tra một lần
+        # Quyền admin của tài khoản có thể đổi giữa phiên (bố mẹ hạ quyền cho trẻ) nên kiểm tra
+        # lại định kỳ thay vì chỉ một lần lúc khởi động.
+        self.admin_fn = admin_fn
+        self.user_is_admin: bool | None = None
+        self._admin_checked_at = 0.0
+        self._refresh_admin_flag()
+
+    # Đọc lại quyền admin của người dùng phiên tối đa mỗi ADMIN_RECHECK_SEC giây (lỗi -> None)
+    def _refresh_admin_flag(self) -> None:
+        now = time.monotonic()
+        if self._admin_checked_at and now - self._admin_checked_at < ADMIN_RECHECK_SEC:
+            return
+        self._admin_checked_at = now
         try:
-            self.user_is_admin = admin_fn()
+            self.user_is_admin = self.admin_fn()
         except Exception:
             self.user_is_admin = None
 
@@ -231,6 +250,7 @@ class TrayTelemetryBridge:
         token = self.token_provider()
         if not token:
             return None
+        self._refresh_admin_flag()
         payload = {
             "idle_sec": float(self.idle_fn()),
             "foreground_process": self.fg_fn(),
@@ -466,6 +486,56 @@ class OpenGuardTrayApp:
         except Exception as exc:
             logger.warning("Chẩn đoán mạng lỗi: %s", exc)
 
+    def _fetch_reward_tasks(self) -> dict[str, Any]:
+        """Lấy danh sách nhiệm vụ từ ``GET /reward-tasks`` (rỗng nếu lỗi)."""
+        try:
+            res = self._http().get(
+                f"{self.ipc_base_url}/reward-tasks", headers=self._headers(), timeout=5.0
+            )
+            if res.status_code == 200:
+                return res.json().get("data") or {}
+        except Exception as exc:
+            logger.debug("Lấy nhiệm vụ lỗi: %s", exc)
+        return {"items": [], "online": False}
+
+    def _send_reward_action(self, task_id: str, action: str) -> tuple[bool, str]:
+        """Gửi thao tác nhiệm vụ qua ``POST /reward-tasks/action``; trả về (thành công, lỗi)."""
+        try:
+            res = self._http().post(
+                f"{self.ipc_base_url}/reward-tasks/action",
+                headers=self._headers(),
+                json={"task_id": task_id, "action": action},
+                timeout=15.0,
+            )
+            data = res.json()
+            if res.status_code == 200 and data.get("ok"):
+                return True, ""
+            return False, str(data.get("error") or "Không gửi được")
+        except Exception as exc:
+            logger.warning("Gửi thao tác nhiệm vụ lỗi: %s", exc)
+            return False, "Không kết nối được OpenGuard trên máy"
+
+    def action_open_reward_tasks(self, *_args) -> None:
+        """Mở cửa sổ "Nhiệm vụ của em" (lịch sử, trạng thái, nút Làm/Từ chối/Hoàn thành/Bỏ qua)."""
+        show_reward_tasks_window(self._fetch_reward_tasks, self._send_reward_action)
+
+    # Các bước:
+    # 1. Gửi HTTP GET tới /safesearch-check và đọc JSON phản hồi.
+    # 2. Gọi show_safesearch_dialog() với dữ liệu từ trường "data"; ghi log cảnh báo nếu lỗi.
+    def action_check_safesearch(self, *_args) -> None:
+        """Gọi ``GET /safesearch-check`` và mở hộp thoại ✅/❌ cho Google, YouTube, Bing, DuckDuckGo.
+
+        Ví dụ Input: *_args=()
+        Ví dụ Output: None
+        """
+        try:
+            res = self._http().get(
+                f"{self.ipc_base_url}/safesearch-check", headers=self._headers(), timeout=15.0
+            ).json()
+            show_safesearch_dialog(res.get("data") or {})
+        except Exception as exc:
+            logger.warning("Kiểm tra SafeSearch lỗi: %s", exc)
+
     # Các bước:
     # 1. Thoát sớm nếu self.icon chưa được khởi tạo.
     # 2. Gọi _fetch_status() và derive_tray_visual_state() để lấy (new_state, tooltip).
@@ -505,7 +575,12 @@ class OpenGuardTrayApp:
         """
         tick = 0
         while not self._stop_event.wait(TRAY_HEARTBEAT_INTERVAL_SEC):
-            self.bridge.send_heartbeat_once()
+            try:
+                self.bridge.send_heartbeat_once()
+            except Exception as exc:
+                # Một lỗi đo lường không được làm chết luồng: mất telemetry thì Service không biết
+                # phiên đã khóa và sẽ trừ giờ liên tục.
+                logger.warning("Heartbeat Tray lỗi, sẽ thử lại: %s", exc)
             tick += 1
             if tick % TRAY_VISUAL_REFRESH_EVERY == 0:
                 self._refresh_tray_visuals()
@@ -527,8 +602,10 @@ class OpenGuardTrayApp:
             pystray.MenuItem(TRAY_MENU_LABELS[0], self.action_show_status, default=True),
             pystray.MenuItem(TRAY_MENU_LABELS[1], self.action_open_transparency),
             pystray.MenuItem(TRAY_MENU_LABELS[2], self.action_request_extra_time),
+            pystray.MenuItem(TRAY_MENU_LABELS[6], self.action_open_reward_tasks),
             pystray.MenuItem(TRAY_MENU_LABELS[3], self.action_report_wrong_block),
             pystray.MenuItem(TRAY_MENU_LABELS[4], self.action_check_diagnostics),
+            pystray.MenuItem(TRAY_MENU_LABELS[5], self.action_check_safesearch),
         )
         initial_icon = build_tray_icon_image(state="healthy")
         self._icon_cache["healthy"] = initial_icon

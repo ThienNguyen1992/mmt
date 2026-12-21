@@ -102,6 +102,9 @@ class Settings(BaseSettings):
     # Cờ Secure cho Cookie: bắt buộc True ở prod/lab để cookie chỉ truyền qua kết nối HTTPS
     cookie_secure: bool = True
 
+    # Chế độ SameSite cho Cookie phiên: 'lax' (mặc định local/cùng domain) hoặc 'none' (Frontend & Backend khác domain qua HTTPS, vd Cloudflare Pages)
+    cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+
     # --- 9. Tài khoản Admin khởi tạo mặc định ---
     admin_email: str = "admin.demo@example.com"
     admin_password: str = "AdminDemo123!"
@@ -122,6 +125,9 @@ class Settings(BaseSettings):
                 raise ValueError("AES_GCM_KEY_B64 không phải chuỗi Base64 hợp lệ") from exc
             if len(raw_key) != 32:
                 raise ValueError("AES_GCM_KEY_B64 phải giải mã ra đúng 32 bytes (256-bit)")
+
+        if self.cookie_samesite == "none" and not self.cookie_secure:
+            raise ValueError("COOKIE_SAMESITE=none bắt buộc đi kèm COOKIE_SECURE=true (HTTPS)")
 
         if self.app_env != "dev":
             if (

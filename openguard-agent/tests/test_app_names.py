@@ -22,6 +22,8 @@ def test_fallback_pretty_name_for_unknown_exe() -> None:
     assert resolve_app_display_name("my_custom-game.exe") == "My Custom Game"
     assert resolve_app_display_name("MyApp.exe") == "MyApp"
     assert resolve_app_display_name("") == "Application"
+    assert resolve_app_display_name("https://example.com/") == "https://example.com/"
+    assert resolve_app_display_name(r"C:\Tools\Folder\\") == r"C:\Tools\Folder\\"
 
 
 def test_windows_file_description_used_when_not_in_map(monkeypatch) -> None:

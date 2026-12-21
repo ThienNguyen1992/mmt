@@ -32,14 +32,47 @@ def _short_list(values: list[str], limit: int = 3) -> str:
     return f"{', '.join(names[:limit])} và {len(names) - limit} mục khác"
 
 
-def _app_rule_map(content: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def _app_rule_map(content: dict[str, Any], field: str = "rules") -> dict[str, dict[str, Any]]:
     """Lập bản đồ luật ứng dụng theo khóa ``match_type:value`` để so sánh hai policy."""
-    rules = ((content or {}).get("app_rules") or {}).get("rules") or []
+    rules = ((content or {}).get("app_rules") or {}).get(field) or []
     return {
         f"{r.get('match_type', 'name')}:{str(r.get('value', '')).lower()}": r
         for r in rules
         if isinstance(r, dict) and r.get("value")
     }
+
+
+def _rule_label(rule: dict[str, Any], app_name_resolver: Callable[[str], str]) -> str:
+    """Tên hiển thị gọn cho một luật app (rút gọn mã SHA-256 nếu match_type='hash')."""
+    val = str(rule.get("value", "")).strip()
+    if rule.get("match_type") == "hash":
+        return f"SHA-256 {val[:12]}..."
+    label = (app_name_resolver(val) or "").strip() if val else ""
+    return label or val or "Application"
+
+
+def _diff_app_list(
+    old_map: dict[str, dict[str, Any]],
+    new_map: dict[str, dict[str, Any]],
+    app_name_resolver: Callable[[str], str],
+) -> tuple[list[str], list[str], list[str]]:
+    """So sánh hai danh sách rule theo khóa, trả về (thêm mới, bị xóa, đổi nhóm/lý do)."""
+    added = [
+        _rule_label(r, app_name_resolver) for k, r in new_map.items() if k not in old_map
+    ]
+    removed = [
+        _rule_label(r, app_name_resolver) for k, r in old_map.items() if k not in new_map
+    ]
+    updated = [
+        _rule_label(r, app_name_resolver)
+        for k, r in new_map.items()
+        if k in old_map
+        and (
+            (r.get("group") or "other") != (old_map[k].get("group") or "other")
+            or (r.get("reason") or "") != (old_map[k].get("reason") or "")
+        )
+    ]
+    return added, removed, updated
 
 
 def _domain_diff(before: list[str] | None, after: list[str] | None) -> tuple[list[str], list[str]]:
@@ -178,15 +211,78 @@ def summarize_policy_change(
     new_apps = _app_rule_map(new)
     blocked: list[str] = []
     unblocked: list[str] = []
+    wl_added: list[str] = []
+    wl_removed: list[str] = []
+
     for key, rule in new_apps.items():
         before = old_apps.get(key)
-        if rule.get("action") == "block" and (not before or before.get("action") != "block"):
-            blocked.append(app_name_resolver(rule["value"]))
-        elif rule.get("action") == "allow" and before and before.get("action") == "block":
-            unblocked.append(app_name_resolver(rule["value"]))
+        action = rule.get("action")
+        label = _rule_label(rule, app_name_resolver)
+        if action == "block" and (not before or before.get("action") != "block"):
+            blocked.append(label)
+        elif action == "allow":
+            if before and before.get("action") == "block":
+                unblocked.append(label)
+            elif not before and not rule.get("daily_limit_min"):
+                wl_added.append(label)
+
+    for key, before in old_apps.items():
+        if key in new_apps:
+            continue
+        label = _rule_label(before, app_name_resolver)
+        if before.get("action") == "block":
+            unblocked.append(label)
+        elif before.get("action") == "allow" and not before.get("daily_limit_min"):
+            wl_removed.append(label)
+
     if blocked:
         changes.append(("🚫", f"Chặn ứng dụng: {_short_list(blocked)}."))
     if unblocked:
         changes.append(("✅", f"Cho phép lại ứng dụng: {_short_list(unblocked)}."))
+    if wl_added:
+        changes.append(("⭐", f"Cho phép chạy ứng dụng (Whitelist): {_short_list(wl_added)}."))
+    if wl_removed:
+        changes.append(("➖", f"Bỏ khỏi danh sách cho phép (Whitelist): {_short_list(wl_removed)}."))
+
+    # Nếu thay đổi nằm ở blacklist_rules/whitelist_rules mà chưa được ghi ở rules (vd. chuyển từ thẻ nhóm
+    # sang Kiểm soát Ứng dụng nâng cao, đổi lý do, hoặc chỉnh danh sách khi đang bật chế độ kia).
+    for list_field, label_add, label_rem, label_upd in (
+        (
+            "blacklist_rules",
+            "Thêm vào danh sách chặn (Blacklist)",
+            "Bỏ khỏi danh sách chặn (Blacklist)",
+            "Cập nhật luật Blacklist",
+        ),
+        (
+            "whitelist_rules",
+            "Thêm vào danh sách cho phép (Whitelist)",
+            "Bỏ khỏi danh sách cho phép (Whitelist)",
+            "Cập nhật luật Whitelist",
+        ),
+    ):
+        old_list = _app_rule_map(old, list_field)
+        new_list = _app_rule_map(new, list_field)
+        added_l, removed_l, updated_l = _diff_app_list(old_list, new_list, app_name_resolver)
+        active_covered = (
+            bool(blocked or unblocked)
+            if list_field == "blacklist_rules"
+            else bool(wl_added or wl_removed)
+        )
+        if added_l and not active_covered:
+            changes.append(("🚫" if list_field == "blacklist_rules" else "⭐", f"{label_add}: {_short_list(added_l)}."))
+        if removed_l and not active_covered:
+            changes.append(("🔓", f"{label_rem}: {_short_list(removed_l)}."))
+        if updated_l:
+            changes.append(("✏️", f"{label_upd}: {_short_list(updated_l)}."))
+
+    for key, rule in new_apps.items():
+        before = old_apps.get(key) or {}
+        new_limit = rule.get("daily_limit_min")
+        if new_limit != before.get("daily_limit_min"):
+            name = _rule_label(rule, app_name_resolver)
+            if new_limit:
+                changes.append(("⏱️", f"Giới hạn ứng dụng {name}: {new_limit} phút/ngày."))
+            elif rule.get("action") == "allow":
+                changes.append(("⏱️", f"Bỏ giới hạn phút của ứng dụng {name}."))
 
     return changes

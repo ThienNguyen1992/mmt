@@ -14,7 +14,7 @@ from app.core.dashboard_auth import (
     get_current_viewer,
     get_optional_parent,
 )
-from app.core.helpers import get_client_ip, get_owned_child
+from app.core.helpers import get_client_ip, get_owned_child, iso_utc
 from app.core.ws_manager import manager
 from app.database import get_db
 from app.models.app_name import AppDisplayName
@@ -143,7 +143,7 @@ def export_transparency_json(
                 "actor_role": item.actor_role,
                 "ip_address": item.ip_address,
                 "new_value": item.new_value,
-                "created_at": item.created_at.isoformat(),
+                "created_at": iso_utc(item.created_at),
             }
             for item in logs
         ],

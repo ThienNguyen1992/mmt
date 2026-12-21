@@ -126,10 +126,18 @@ def test_e2e_enroll_ed25519_policy_idempotent_event_batch_and_report(pipeline_cl
     applied = enforcer.apply_new_policy(
         version=pol_payload["version"],
         content=pol_payload["content"],
-        signature=pol_payload["signature"],
+        signature=pol_payload["bound_signature"],
         policy_id=pol_payload["policy_id"],
     )
     assert applied is True
+
+    # Phát lại chính sách cũ (bản v0 giả định) hoặc đổi phiên bản đều phải bị agent từ chối
+    assert not enforcer.apply_new_policy(
+        version=pol_payload["version"] + 5,
+        content=pol_payload["content"],
+        signature=pol_payload["bound_signature"],
+        policy_id=pol_payload["policy_id"],
+    )
     assert json.loads(json.dumps(enforcer.get_content()))["quota_weekday_min"] == 60
 
     # 5. Agent enqueues events (600s word.exe + domain/block) & sends batch TWICE (idempotency!)

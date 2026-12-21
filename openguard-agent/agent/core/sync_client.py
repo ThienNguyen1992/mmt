@@ -5,6 +5,7 @@ import platform
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime, timezone
 from contextlib import contextmanager
 
 import requests
@@ -12,7 +13,7 @@ import requests
 from agent.core.app_name_registry import get_pending_names, mark_names_synced
 from agent.core.backoff import compute_backoff_with_jitter
 from agent.core.cert_pinning import build_pinned_session, load_expected_fingerprint
-from agent.core.config import load_config, save_config
+from agent.core.config import DEFAULT_CONFIG, load_config, save_config
 from agent.core.event_queue import (
     get_pending_batch,
     increment_retry,
@@ -131,14 +132,36 @@ def enroll(
             "access_token": data["access_token"],
             "refresh_token": data["refresh_token"],
             "policy_public_key_pem": data["policy_public_key_pem"],
+            "heartbeat_interval_sec": DEFAULT_CONFIG["heartbeat_interval_sec"],
             "enrolled": True,
         }
     )
     if pinned_cert_path:
         cfg["pinned_cert_sha256"] = load_expected_fingerprint(pinned_cert_path)
+    cfg["installed_at"] = datetime.now(timezone.utc).isoformat()
     save_config(cfg)
+    _start_counting_from_install()
     logger.info("Enroll thành công device_id=%s child_id=%s", data["device_id"], data["child_id"])
     return data
+
+
+# Bắt đầu đếm web/app từ lúc cài xong:
+# 1. Xóa sự kiện còn sót của lần cài trước trong DB cục bộ (lỗi DB không được làm hỏng việc ghép đôi).
+def _start_counting_from_install() -> None:
+    """Xóa lịch sử web/app cục bộ của lần cài trước sau khi ghép đôi thành công.
+
+    Ví dụ Input: Không có tham số.
+    Ví dụ Output: None (log số sự kiện cũ đã xóa)
+    """
+    try:
+        from agent.core.local_store import clear_activity_for_new_install, clear_policy_cache
+
+        clear_policy_cache()
+        removed = clear_activity_for_new_install()
+        if removed:
+            logger.info("Đã xóa %d sự kiện của lần cài trước, bắt đầu đếm lại", removed)
+    except Exception as exc:  # pragma: no cover - chỉ ghi log, không chặn cài đặt
+        logger.warning("Không xóa được lịch sử cũ khi cài lại: %s", exc)
 
 
 # Các bước:
@@ -230,6 +253,7 @@ def send_heartbeat(
     pinned_cert_path: str | None = None,
     session: requests.Session | None = None,
     security_flags: list[str] | None = None,
+    offline_used_sec: int | None = None,
 ) -> dict:
     """Gửi heartbeat 60 giây kèm trạng thái khóa và thời lượng đã dùng lên Server.
 
@@ -250,6 +274,8 @@ def send_heartbeat(
     }
     if security_flags:
         payload["security_flags"] = list(security_flags)[:8]
+    if offline_since_iso and offline_used_sec is not None:
+        payload["offline_used_sec"] = max(0, int(offline_used_sec))
     resp = call_with_auto_refresh(
         "post",
         url,
@@ -334,16 +360,25 @@ def fetch_and_apply_latest_policy(
     )
     resp.raise_for_status()
     payload = resp.json()
+    bound_signature = payload.get("bound_signature")
+    if not bound_signature:
+        # Không được lùi về chữ ký chỉ phủ content: kẻ chen giữa chỉ cần xóa trường này là phát
+        # lại được chính sách cũ.
+        logger.error(
+            "TỪ CHỐI policy version=%s: server không gửi bound_signature (cần cập nhật server)",
+            payload.get("version"),
+        )
+        return False
     return policy_enforcer.apply_new_policy(
         version=payload["version"],
         content=payload["content"],
-        signature=payload["signature"],
+        signature=bound_signature,
         policy_id=payload.get("policy_id", ""),
     )
 
 
 class HeartbeatWorker(threading.Thread):
-    """Worker gửi heartbeat định kỳ mỗi 20s với exponential backoff + jitter khi lỗi."""
+    """Worker gửi heartbeat định kỳ mỗi 5s với exponential backoff + jitter khi lỗi."""
 
     # Các bước:
     # 1. Khởi tạo `threading.Thread` ở chế độ daemon.
@@ -352,7 +387,7 @@ class HeartbeatWorker(threading.Thread):
         self,
         server_base_url: str,
         state_provider: Callable[[], dict],
-        interval_sec: float = 20.0,
+        interval_sec: float = 5.0,
         max_backoff_sec: float = 300.0,
         verify_cert_path: str | None = None,
         pinned_cert_path: str | None = None,
@@ -362,6 +397,7 @@ class HeartbeatWorker(threading.Thread):
         offline_tracker=None,
         on_command: Callable[[dict], None] | None = None,
         on_device_revoked: Callable[[], None] | None = None,
+        on_security_flags_sent: Callable[[list[str]], None] | None = None,
     ):
         """Khởi tạo worker gửi heartbeat định kỳ kèm xử lý cập nhật policy và lệnh chờ.
 
@@ -381,6 +417,7 @@ class HeartbeatWorker(threading.Thread):
         self.offline_tracker = offline_tracker
         self.on_command = on_command
         self.on_device_revoked = on_device_revoked
+        self.on_security_flags_sent = on_security_flags_sent
         self.stop_event = threading.Event()
         self.last_rtt_ms: float | None = None
         self.consecutive_failures = 0
@@ -416,6 +453,9 @@ class HeartbeatWorker(threading.Thread):
         offline_since = state.get("offline_since_iso")
         if offline_since is None and self.offline_tracker is not None:
             offline_since = self.offline_tracker.get_offline_since_iso()
+        offline_used = state.get("offline_used_sec")
+        if offline_since and offline_used is None and self.offline_tracker is not None:
+            offline_used = self.offline_tracker.get_offline_used_sec()
         started = time.perf_counter()
         active_session = self._worker_session()
         try:
@@ -429,11 +469,18 @@ class HeartbeatWorker(threading.Thread):
                 pinned_cert_path=self.pinned_cert_path,
                 session=active_session,
                 security_flags=state.get("security_flags") or None,
+                offline_used_sec=offline_used if offline_since else None,
             )
             self.last_rtt_ms = (time.perf_counter() - started) * 1000.0
             self.consecutive_failures = 0
             if self.offline_tracker is not None:
                 self.offline_tracker.record_success()
+            sent_flags = list(state.get("security_flags") or [])
+            if sent_flags and self.on_security_flags_sent is not None:
+                try:
+                    self.on_security_flags_sent(sent_flags)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Xử lý cờ an ninh đã gửi lỗi: %s", exc)
 
             if self.policy_enforcer is not None:
                 server_ver = data.get("server_policy_version", 0)

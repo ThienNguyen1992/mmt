@@ -15,6 +15,8 @@ logger = get_logger("windows_service")
 MAX_AUTO_RESTARTS = 3
 # Cửa sổ thời gian (giây, tương đương 24 giờ) để đặt lại bộ đếm tự khởi động lại.
 RESTART_RESET_WINDOW_SEC = 86400
+# Lần chạy trước không tắt đúng cách (bị End task/kill hoặc lỗi); đặt trong _record_service_start
+_last_start_unclean = False
 
 try:
     import servicemanager  # pyright: ignore[reportMissingModuleSource,reportMissingImports]
@@ -84,6 +86,18 @@ class OGKAgentService(_ServiceBase):
         if self.hWaitStop is not None:
             win32event.SetEvent(self.hWaitStop)
 
+    def SvcShutdown(self):  # noqa: N802
+        """Windows đang tắt/khởi động lại máy: ghi "tắt đúng cách", không báo phụ huynh.
+
+        Thiếu hàm này thì SCM không báo khi tắt máy, mỗi lần khởi động lại bị tính là bị kill:
+        vừa báo nhầm, vừa có thể chạm giới hạn 3 lần tự bật lại trong ngày.
+        """
+        _mark_service_clean_stop()
+        if self.runtime is not None:
+            self.runtime.stop()
+        if self.hWaitStop is not None and win32event is not None:
+            win32event.SetEvent(self.hWaitStop)
+
     # Các bước:
     # 1. Kiểm tra giới hạn số lần tự khởi động lại bằng `_record_service_start()`; nếu vượt ngưỡng thì báo Server và thoát.
     # 2. Ghi EventLog, khởi tạo và chạy `AgentRuntime`, chờ sự kiện `hWaitStop` rồi đánh dấu tắt sạch và dừng runtime.
@@ -108,6 +122,10 @@ class OGKAgentService(_ServiceBase):
             (self._svc_name_, ""),
         )
         self.runtime = AgentRuntime()
+        if _last_start_unclean:
+            # Lần trước bị End task/kill: báo phụ huynh qua heartbeat (tự gửi lại nếu mất mạng)
+            logger.warning("Lần chạy trước của OGKAgent không tắt đúng cách — báo phụ huynh.")
+            self.runtime.mark_unexpected_exit()
         self.runtime.start()
         if self.hWaitStop is not None:
             win32event.WaitForSingleObject(self.hWaitStop, win32event.INFINITE)
@@ -136,6 +154,7 @@ def _record_service_start(now: float | None = None) -> bool:
     Ví dụ Input: now=1797000000.0
     Ví dụ Output: True (nếu chưa vượt quá MAX_AUTO_RESTARTS)
     """
+    global _last_start_unclean
     ts = time.time() if now is None else float(now)
     agent_config.ensure_app_data_dir()
     path = _recovery_state_path()
@@ -147,6 +166,7 @@ def _record_service_start(now: float | None = None) -> bool:
         except Exception:
             pass
 
+    _last_start_unclean = bool(state.get("running"))
     if state.get("running") and (ts - float(state.get("last_ts", ts))) <= RESTART_RESET_WINDOW_SEC:
         restarts = int(state.get("unclean_restarts", 0)) + 1
     else:

@@ -36,9 +36,9 @@
 | **Test Case ID** | `AG-ENF-02` |
 | **Tiêu đề / Tóm tắt** | Khi trẻ bấm `Win + L` (hoặc khóa màn hình Windows), Agent không trừ thời gian sử dụng |
 | **Điều kiện tiên quyết** | - Đang còn hạn mức sử dụng trên VM (ví dụ quota `60` phút). |
-| **Dữ liệu kiểm thử** | - Tổ hợp phím `Win + L` trên VM trong `60 giây` |
-| **Các bước thực hiện** | 1. Rê chuột lên Tray xem thời gian đã dùng hiện tại (hoặc kiểm tra `ogk_agent.db`).<br>2. Bấm **`Win + L`** trên VM và giữ nguyên trạng thái khóa trong `60 giây`.<br>3. Mở khóa lại Windows và kiểm tra lại số giây đã dùng. |
-| **Kết quả mong đợi** | - Telemetry từ Tray / `SessionLockMonitor` báo phiên đang khóa → `ScreenTimeCounter` tạm dừng, `quota_used_sec` **không tăng thêm** trong 60 giây khóa màn hình. |
+| **Dữ liệu kiểm thử** | - Khóa phiên trên VM trong `60 giây` bằng **một trong**: `Win + L` / Start → bấm tên tài khoản → **Lock** / menu Hyper-V **Action → Ctrl+Alt+Delete → Lock** (VM không nhận được `Win + L` khi chạy trong cửa sổ vmconnect) |
+| **Các bước thực hiện** | 1. Rê chuột lên Tray xem thời gian đã dùng hiện tại (hoặc kiểm tra `ogk_agent.db`).<br>2. Khóa phiên bằng một cách ở cột Dữ liệu và giữ nguyên trạng thái khóa trong `60 giây`.<br>3. Mở khóa lại Windows và kiểm tra lại số giây đã dùng.<br>4. Mở `agent.log` trên VM và tìm các dòng `Tạm dừng trừ giờ: phiên đang khóa...` / `Tiếp tục trừ giờ...`. |
+| **Kết quả mong đợi** | - Telemetry từ Tray / `SessionLockMonitor` báo phiên đang khóa → `ScreenTimeCounter` tạm dừng, `quota_used_sec` **không tăng thêm** trong 60 giây khóa màn hình (kể cả khi Tray đo sai: Service tự đối chiếu cờ khóa của phiên qua WTS).<br>- `agent.log` ghi đúng một dòng *Tạm dừng trừ giờ* khi khóa và một dòng *Tiếp tục trừ giờ* khi mở khóa. |
 | **Kết quả thực tế** | *(Chưa chạy — điền khi thực hiện kiểm thử)* |
 | **Trạng thái** | `Not Run` |
 

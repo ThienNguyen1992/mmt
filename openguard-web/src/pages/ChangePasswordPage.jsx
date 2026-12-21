@@ -10,19 +10,33 @@ export default function ChangePasswordPage({ email, onDone, onSignOut }) {
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({ current: "", next: "", confirm: "" });
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
-    if (next !== confirm) {
-      setError(t("changePwMismatch"));
+    const nextErrors = { current: "", next: "", confirm: "" };
+    if (!current) {
+      nextErrors.current = t("errPasswordRequired");
+    }
+    if (!next) {
+      nextErrors.next = t("errPasswordRequired");
+    } else if (next.length < 10) {
+      nextErrors.next = t("errPasswordTooShort", { n: next.length });
+    } else if (next === current) {
+      nextErrors.next = t("changePwSame");
+    }
+    if (!confirm) {
+      nextErrors.confirm = t("errPasswordRequired");
+    } else if (next !== confirm) {
+      nextErrors.confirm = t("changePwMismatch");
+    }
+    if (nextErrors.current || nextErrors.next || nextErrors.confirm) {
+      setFieldErrors(nextErrors);
       return;
     }
-    if (next === current) {
-      setError(t("changePwSame"));
-      return;
-    }
+    setFieldErrors({ current: "", next: "", confirm: "" });
     setLoading(true);
     try {
       await api.changePassword(current, next);
@@ -57,42 +71,61 @@ export default function ChangePasswordPage({ email, onDone, onSignOut }) {
 
         {error && <div className="alert alert-error">{error}</div>}
 
-        <form onSubmit={handleSubmit} className="auth-form">
+        <form onSubmit={handleSubmit} className="auth-form" noValidate>
           <label>
             {t("changePwCurrent")}
             <input
-              className="input"
+              className={`input${fieldErrors.current ? " input-error" : ""}`}
               type="password"
               autoComplete="current-password"
               value={current}
-              onChange={(e) => setCurrent(e.target.value)}
+              onChange={(e) => {
+                setCurrent(e.target.value);
+                if (fieldErrors.current) setFieldErrors((p) => ({ ...p, current: "" }));
+              }}
               autoFocus
-              required
             />
+            {fieldErrors.current && (
+              <span className="field-error" role="alert">
+                {fieldErrors.current}
+              </span>
+            )}
           </label>
           <label>
             {t("changePwNew")}
             <input
-              className="input"
+              className={`input${fieldErrors.next ? " input-error" : ""}`}
               type="password"
               autoComplete="new-password"
-              minLength={10}
               value={next}
-              onChange={(e) => setNext(e.target.value)}
-              required
+              onChange={(e) => {
+                setNext(e.target.value);
+                if (fieldErrors.next) setFieldErrors((p) => ({ ...p, next: "" }));
+              }}
             />
+            {fieldErrors.next && (
+              <span className="field-error" role="alert">
+                {fieldErrors.next}
+              </span>
+            )}
           </label>
           <label>
             {t("changePwConfirm")}
             <input
-              className="input"
+              className={`input${fieldErrors.confirm ? " input-error" : ""}`}
               type="password"
               autoComplete="new-password"
-              minLength={10}
               value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-              required
+              onChange={(e) => {
+                setConfirm(e.target.value);
+                if (fieldErrors.confirm) setFieldErrors((p) => ({ ...p, confirm: "" }));
+              }}
             />
+            {fieldErrors.confirm && (
+              <span className="field-error" role="alert">
+                {fieldErrors.confirm}
+              </span>
+            )}
           </label>
           <div className="auth-actions" style={{ display: "grid", gap: 8 }}>
             <button className="btn btn-block" type="submit" disabled={loading}>

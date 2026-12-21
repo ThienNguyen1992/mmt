@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api } from "../api/client";
+import { api, apiUrl, getBackendHost } from "../api/client";
+import Modal from "../components/Modal.jsx";
 import TotpCard from "../components/TotpCard";
 import { useI18n } from "../i18n.jsx";
 import { IconInbox, IconMonitor, IconUsers, IconWifi } from "../icons";
@@ -12,6 +13,14 @@ function initialsOf(value) {
   if (parts.length === 0) return "?";
   if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function toDeadlineMs(entry, refNowMs) {
+  if (!entry) return Number.NaN;
+  if (Number.isFinite(entry.expires_in_sec)) {
+    return refNowMs + Math.max(0, Number(entry.expires_in_sec)) * 1000;
+  }
+  return Date.parse(entry.expires_at || "");
 }
 
 function formatCountdown(totalSec) {
@@ -35,14 +44,13 @@ export default function OverviewPage({
   const [data, setData] = useState({ children: [], pending_requests_count: 0 });
   const [newName, setNewName] = useState("");
   const [newAgeGroup, setNewAgeGroup] = useState("6-11");
-  const [consentChecked, setConsentChecked] = useState(true);
-  const defaultHost =
-    window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
-      ? "172.27.32.1"
-      : window.location.hostname;
+  // Đồng ý phải là hành động chủ động của phụ huynh nên KHÔNG tick sẵn (Nghị định 13/2023).
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [showConsentModal, setShowConsentModal] = useState(false);
+  const defaultHost = getBackendHost("172.27.32.1");
   const [serverHost, setServerHost] = useState(defaultHost);
-  const [enrollResult, setEnrollResult] = useState(null);
-  const [enrollRemainingSec, setEnrollRemainingSec] = useState(null);
+  const [enrollByChild, setEnrollByChild] = useState({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [childCodeResult, setChildCodeResult] = useState(null);
   const [busyCmdKey, setBusyCmdKey] = useState(null);
   const [toast, setToast] = useState(null);
@@ -51,6 +59,22 @@ export default function OverviewPage({
     try {
       const res = await api.overview();
       setData(res);
+      const fetchedAt = Date.now();
+      setEnrollByChild((prev) => {
+        const nextEnroll = {};
+        for (const ch of res.children || []) {
+          if (ch.active_enrollment_code && ch.active_enrollment_code.code) {
+            nextEnroll[ch.id] = {
+              ...ch.active_enrollment_code,
+              deadlineMs: toDeadlineMs(ch.active_enrollment_code, fetchedAt),
+            };
+          } else if (prev[ch.id]?._localAt && fetchedAt - prev[ch.id]._localAt < 5000) {
+            nextEnroll[ch.id] = prev[ch.id];
+          }
+        }
+        return nextEnroll;
+      });
+      setNowMs(fetchedAt);
       if (onAlertsSync && Array.isArray(res.alerts)) {
         onAlertsSync(res.alerts);
       }
@@ -65,32 +89,28 @@ export default function OverviewPage({
     return () => clearInterval(timer);
   }, []);
 
+  const hasActiveEnroll = Object.keys(enrollByChild).length > 0;
   useEffect(() => {
-    if (!enrollResult?.expires_at) {
-      setEnrollRemainingSec(null);
-      return;
-    }
-    const expiresAtMs = Date.parse(enrollResult.expires_at);
-    if (!Number.isFinite(expiresAtMs)) {
-      setEnrollRemainingSec(null);
-      return;
-    }
-
-    const updateRemaining = () => {
-      const remaining = Math.ceil((expiresAtMs - Date.now()) / 1000);
-      if (remaining <= 0) {
-        setEnrollResult(null);
-        setEnrollRemainingSec(null);
-        return false;
-      }
-      setEnrollRemainingSec(remaining);
-      return true;
-    };
-
-    if (!updateRemaining()) return;
-    const timer = setInterval(updateRemaining, 1000);
+    if (!hasActiveEnroll) return undefined;
+    setNowMs(Date.now());
+    const timer = setInterval(() => {
+      const cur = Date.now();
+      setNowMs(cur);
+      setEnrollByChild((prev) => {
+        const next = {};
+        let changed = false;
+        for (const [cid, entry] of Object.entries(prev)) {
+          if (Number.isFinite(entry.deadlineMs) && entry.deadlineMs > cur) {
+            next[cid] = entry;
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 1000);
     return () => clearInterval(timer);
-  }, [enrollResult]);
+  }, [hasActiveEnroll]);
 
   useEffect(() => {
     if (!toast) return;
@@ -116,17 +136,22 @@ export default function OverviewPage({
       setToast({ kind: "error", text: t("confirmConsentErr") });
       return;
     }
-    if (
-      enrollResult &&
-      enrollResult.child_id === childId &&
-      enrollRemainingSec !== null &&
-      enrollRemainingSec > 0
-    ) {
+    const existing = enrollByChild[childId];
+    if (existing && Number.isFinite(existing.deadlineMs) && existing.deadlineMs > Date.now()) {
       return;
     }
     try {
-      const res = await api.createEnrollCode(childId, true);
-      setEnrollResult({ ...res, child_id: childId });
+      const res = await api.createEnrollCode(childId, consentChecked);
+      const now = Date.now();
+      setNowMs(now);
+      setEnrollByChild((prev) => ({
+        ...prev,
+        [childId]: {
+          ...res,
+          deadlineMs: toDeadlineMs(res, now),
+          _localAt: now,
+        },
+      }));
     } catch (e2) {
       setToast({ kind: "error", text: e2.message });
     }
@@ -144,8 +169,10 @@ export default function OverviewPage({
         kind: "ok",
         text: t("commandSentMsg", { cmd: label !== key ? label : type }),
       });
+      await load();
     } catch (e2) {
       setToast({ kind: "error", text: e2.message });
+      await load();
     } finally {
       setBusyCmdKey((prev) => (prev === cmdKey ? null : prev));
     }
@@ -227,40 +254,6 @@ export default function OverviewPage({
         </div>
       )}
 
-      {enrollResult && (
-        <div className="alert alert-ok enroll-alert">
-          <span>
-            <strong>{t("pairingCodeLabel")}</strong>
-            <span className="enroll-code">{enrollResult.code}</span>
-          </span>
-          <span className="muted-xs">
-            {t("expires")}{" "}
-            {enrollRemainingSec !== null
-              ? formatCountdown(enrollRemainingSec)
-              : enrollResult.expires_at}
-          </span>
-          {consentChecked ? (
-            <a
-              className="btn btn-sm"
-              href={`/enroll/agent-bundle?server_host=${encodeURIComponent(serverHost)}`}
-              download="OpenGuardKids-Agent-Setup.zip"
-              style={{ textDecoration: "none" }}
-            >
-              {t("downloadInstaller")}
-            </a>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled
-              title={t("confirmConsentErr")}
-            >
-              {t("downloadInstaller")}
-            </button>
-          )}
-        </div>
-      )}
-
       <section className="stat-grid">
         <article className="stat" style={{ "--stat-accent": "#34d399" }}>
           <span className="stat-icon">
@@ -327,7 +320,9 @@ export default function OverviewPage({
         </div>
       ) : (
         <div className="grid-2">
-          {children.map((child) => (
+          {children.map((child) => {
+            const activeEnroll = canManage ? enrollByChild[child.id] : null;
+            return (
             <article className="card child-card" key={child.id}>
               <div className="child-head">
                 <div className="child-id">
@@ -373,6 +368,40 @@ export default function OverviewPage({
                 </div>
               </div>
 
+              {activeEnroll && (
+                <div className="alert alert-ok enroll-alert" style={{ marginBottom: 0 }}>
+                  <span>
+                    <strong>{t("pairingCodeLabel")}</strong>
+                    <span className="enroll-code">{activeEnroll.code}</span>
+                  </span>
+                  <span className="muted-xs">
+                    {t("expires")}{" "}
+                    {Number.isFinite(activeEnroll.deadlineMs)
+                      ? formatCountdown(Math.max(0, Math.ceil((activeEnroll.deadlineMs - nowMs) / 1000)))
+                      : activeEnroll.expires_at}
+                  </span>
+                  {consentChecked ? (
+                    <a
+                      className="btn btn-sm"
+                      href={apiUrl(`/enroll/agent-bundle?server_host=${encodeURIComponent(serverHost)}`)}
+                      download="OpenGuardKids-Agent-Setup.zip"
+                      style={{ textDecoration: "none" }}
+                    >
+                      {t("downloadInstaller")}
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled
+                      title={t("confirmConsentErr")}
+                    >
+                      {t("downloadInstaller")}
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div className="device-list">
                 {child.devices.length === 0 ? (
                   <p className="empty-line">{t("noDevicesPaired")}</p>
@@ -389,6 +418,16 @@ export default function OverviewPage({
                           <span className="device-name">{dev.name}</span>
                           <span className="muted-xs block">
                             {dev.is_online ? t("online") : t("offline")}
+                            {" · "}
+                            {dev.is_locked ? (
+                              <span className="device-lock-state is-locked">
+                                🔒 {t("deviceLockedLabel")}
+                              </span>
+                            ) : (
+                              <span className="device-lock-state is-unlocked">
+                                🔓 {t("deviceUnlockedLabel")}
+                              </span>
+                            )}
                           </span>
                         </span>
                       </div>
@@ -400,20 +439,23 @@ export default function OverviewPage({
                           >
                             {t("rulesAndSchedule")}
                           </button>
-                          <button
-                            className="btn btn-danger btn-sm"
-                            disabled={busyCmdKey === `${dev.id}:lock_now`}
-                            onClick={() => handleCommand(dev.id, "lock_now")}
-                          >
-                            {t("lockNow")}
-                          </button>
-                          <button
-                            className="btn btn-success btn-sm"
-                            disabled={busyCmdKey === `${dev.id}:unlock`}
-                            onClick={() => handleCommand(dev.id, "unlock")}
-                          >
-                            {t("unlock")}
-                          </button>
+                          {dev.is_locked ? (
+                            <button
+                              className="btn btn-success btn-sm"
+                              disabled={busyCmdKey === `${dev.id}:unlock`}
+                              onClick={() => handleCommand(dev.id, "unlock")}
+                            >
+                              {busyCmdKey === `${dev.id}:unlock` ? "…" : t("unlock")}
+                            </button>
+                          ) : (
+                            <button
+                              className="btn btn-danger btn-sm"
+                              disabled={busyCmdKey === `${dev.id}:lock_now`}
+                              onClick={() => handleCommand(dev.id, "lock_now")}
+                            >
+                              {busyCmdKey === `${dev.id}:lock_now` ? "…" : t("lockNow")}
+                            </button>
+                          )}
                           <button
                             className="btn btn-ghost btn-sm"
                             disabled={busyCmdKey === `${dev.id}:add_minutes`}
@@ -439,7 +481,8 @@ export default function OverviewPage({
                 )}
               </div>
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -474,9 +517,18 @@ export default function OverviewPage({
             </section>
 
             <section className="card card-glow">
-              <div className="card-head">
-                <h3>{t("consentTitle")}</h3>
-                <p className="muted-sm">{t("consentSub")}</p>
+              <div className="card-head card-head-split">
+                <div className="card-head-info">
+                  <h3>{t("consentTitle")}</h3>
+                  <p className="muted-sm">{t("consentSub")}</p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm schedule-toggle-btn"
+                  onClick={() => setShowConsentModal(true)}
+                >
+                  {t("consentDetailsBtn")}
+                </button>
               </div>
               <label className="check-row">
                 <input
@@ -498,7 +550,7 @@ export default function OverviewPage({
                 {consentChecked ? (
                   <a
                     className="btn"
-                    href={`/enroll/agent-bundle?server_host=${encodeURIComponent(serverHost)}`}
+                    href={apiUrl(`/enroll/agent-bundle?server_host=${encodeURIComponent(serverHost)}`)}
                     download="OpenGuardKids-Agent-Setup.zip"
                     style={{ textDecoration: "none", whiteSpace: "nowrap" }}
                   >
@@ -521,6 +573,51 @@ export default function OverviewPage({
           <TotpCard onNotify={onNotify} />
         </>
       )}
+
+      <Modal
+        open={showConsentModal}
+        wide
+        title={t("consentModalTitle")}
+        closeLabel={t("modalCloseBtn")}
+        onClose={() => setShowConsentModal(false)}
+        footer={
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setShowConsentModal(false)}
+            autoFocus
+          >
+            {t("modalCloseBtn")}
+          </button>
+        }
+      >
+        <p>{t("consentModalIntro")}</p>
+        <ul className="consent-summary-list">
+          <li>
+            <strong>{t("consentPoint1Title")}</strong> {t("consentPoint1Body")}
+          </li>
+          <li>
+            <strong>{t("consentPoint2Title")}</strong> {t("consentPoint2Body")}
+          </li>
+          <li>
+            <strong>{t("consentPoint3Title")}</strong> {t("consentPoint3Body")}
+          </li>
+          <li>
+            <strong>{t("consentPoint4Title")}</strong> {t("consentPoint4Body")}
+          </li>
+        </ul>
+        <div className="consent-legal-box">
+          <span className="muted-xs">{t("consentOfficialLabel")}</span>
+          <a
+            className="consent-legal-link"
+            href="https://vanban.chinhphu.vn/?pageid=27160&docid=207759"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {t("consentOfficialLinkText")}
+          </a>
+        </div>
+      </Modal>
     </div>
   );
 }

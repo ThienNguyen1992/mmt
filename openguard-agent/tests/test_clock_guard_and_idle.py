@@ -93,3 +93,56 @@ def test_32bit_idle_wrap_around_around_day49_7() -> None:
     idle_sec = compute_idle_seconds_32bit(now_tick32=1000, last_input_tick32=0xFFFFFF80)
     # 0x100000000 - 0xFFFFFF80 = 128 ms; + 1000 ms = 1.128s
     assert idle_sec == pytest.approx(1.128, abs=0.001)
+
+
+def test_forward_jump_from_hyperv_time_sync_is_trusted_not_tamper(isolated_db: Path) -> None:
+    """VM trễ giờ rồi Hyper-V kéo nhảy +8h22m: tin giờ mới, không báo gian lận, safe_now theo kịp."""
+    fake_wall = datetime(2026, 12, 21, 1, 30).timestamp()
+    fake_uptime = 500.0
+    tamper: list[dict] = []
+    jumps: list[dict] = []
+    guard = ClockGuard(
+        wall_fn=lambda: fake_wall,
+        uptime_fn=lambda: fake_uptime,
+        on_tamper_event=tamper.append,
+        on_forward_jump=jumps.append,
+    )
+
+    fake_wall += 30111.0 + 5.0  # Hyper-V Time Sync kéo đồng hồ lên khớp máy thật
+    fake_uptime += 5.0
+    assert guard.check() is False
+    assert tamper == []
+    assert len(jumps) == 1 and jumps[0]["drift_sec"] == pytest.approx(30111.0, abs=1)
+    assert guard.get_safe_now().timestamp() == pytest.approx(fake_wall, abs=0.5)
+
+
+def test_backward_jump_still_tamper_after_forward_jump(isolated_db: Path) -> None:
+    fake_wall = datetime(2026, 12, 21, 10, 0).timestamp()
+    fake_uptime = 900.0
+    tamper: list[dict] = []
+    guard = ClockGuard(
+        wall_fn=lambda: fake_wall, uptime_fn=lambda: fake_uptime, on_tamper_event=tamper.append
+    )
+    fake_wall += 3600.0 + 5.0
+    fake_uptime += 5.0
+    assert guard.check() is False  # nhảy tới: tin
+
+    fake_wall -= 3 * 3600  # sau đó chỉnh lùi 3 giờ: gian lận
+    fake_uptime += 5.0
+    assert guard.check() is True
+    assert len(tamper) == 1 and tamper[0]["kind"] == "same_boot_drift"
+
+
+def test_restart_agent_after_forward_jump_in_same_boot_is_trusted(isolated_db: Path) -> None:
+    wall = datetime(2026, 12, 21, 1, 30).timestamp()
+    ClockGuard(wall_fn=lambda: wall, uptime_fn=lambda: 500.0)
+    tamper: list[dict] = []
+    jumps: list[dict] = []
+    guard = ClockGuard(
+        wall_fn=lambda: wall + 30111.0 + 60.0,
+        uptime_fn=lambda: 560.0,
+        on_tamper_event=tamper.append,
+        on_forward_jump=jumps.append,
+    )
+    assert tamper == [] and len(jumps) == 1
+    assert guard.get_safe_now().timestamp() == pytest.approx(wall + 30111.0 + 60.0, abs=0.5)

@@ -207,6 +207,7 @@ def test_child_view_overview_hides_siblings_and_alerts_and_alert_list(env) -> No
     child, _csrf, ids = env
     ov = child.get("/children/overview").json()
     assert [c["id"] for c in ov["children"]] == [ids["c1"]]
+    assert ov["children"][0].get("active_enrollment_code") is None
     assert ov["alerts"] == []
     assert child.get("/devices/alerts").json() == {"alerts": []}
 

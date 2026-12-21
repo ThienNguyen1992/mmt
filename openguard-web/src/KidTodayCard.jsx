@@ -20,14 +20,23 @@ export function appEmoji(processName) {
   return "🧩";
 }
 
-function formatMinutes(t, minutes) {
-  const total = Math.round(Math.max(0, Number(minutes) || 0));
-  if (total === 0) return minutes > 0 ? t("kidUnderOneMin") : t("kidMinutes", { n: 0 });
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  if (h && m) return t("kidHoursMinutes", { h, m });
-  if (h) return t("kidHours", { h });
-  return t("kidMinutes", { n: m });
+// Đọc thời lượng đến từng giây, cùng cách với Tray (agent/tray/kid_text.py format_seconds):
+// chỉ hiện giờ/phút khi có, luôn hiện giây. Ví dụ 4530 → "1 giờ 15 phút 30 giây".
+export function formatDuration(t, seconds) {
+  const total = Math.round(Math.max(0, Number(seconds) || 0));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const parts = [];
+  if (h) parts.push(t("kidHourPart", { h }));
+  if (h || m) parts.push(t("kidMinutePart", { m }));
+  parts.push(t("kidSecondPart", { s }));
+  return parts.join(" ");
+}
+
+// Số giây của một ứng dụng: ưu tiên duration_sec, dự phòng từ số phút của dữ liệu cũ.
+function appSeconds(a) {
+  return a.duration_sec ?? Math.round((a.minutes || 0) * 60);
 }
 
 // Thẻ "Hôm nay em đã dùng gì?" cho chế độ xem của trẻ: cùng số liệu với báo cáo của
@@ -35,9 +44,9 @@ function formatMinutes(t, minutes) {
 export default function KidTodayCard({ daily, domains }) {
   const { t } = useI18n();
   if (!daily) return null;
-  const apps = (daily.apps || []).filter((a) => (a.minutes || 0) > 0).slice(0, 5);
-  const longest = Math.max(1, ...apps.map((a) => a.minutes || 0));
-  const total = daily.total_minutes || 0;
+  const apps = (daily.apps || []).filter((a) => appSeconds(a) > 0).slice(0, 5);
+  const longest = Math.max(1, ...apps.map(appSeconds));
+  const total = daily.total_seconds ?? Math.round((daily.total_minutes || 0) * 60);
   const blocked = daily.blocked_count || 0;
   const sites = (domains || []).slice(0, 4);
 
@@ -51,7 +60,7 @@ export default function KidTodayCard({ daily, domains }) {
           <h3 id="kid-card-title">{t("kidTitle")}</h3>
           <p className="kid-say">
             {total > 0
-              ? t("kidUsedToday", { time: formatMinutes(t, total) })
+              ? t("kidUsedToday", { time: formatDuration(t, total) })
               : t("kidNothingYet")}
           </p>
         </div>
@@ -71,11 +80,11 @@ export default function KidTodayCard({ daily, domains }) {
                 <span className="kid-track" aria-hidden="true">
                   <span
                     className="kid-fill"
-                    style={{ width: `${Math.max(4, (100 * a.minutes) / longest)}%` }}
+                    style={{ width: `${Math.max(4, (100 * appSeconds(a)) / longest)}%` }}
                   />
                 </span>
               </span>
-              <span className="kid-mins">{formatMinutes(t, a.minutes)}</span>
+              <span className="kid-mins">{formatDuration(t, appSeconds(a))}</span>
             </li>
           ))}
         </ul>

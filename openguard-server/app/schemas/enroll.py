@@ -1,13 +1,19 @@
 """Schema Pydantic cho quy trình tạo mã ghép nối thiết bị và làm mới JWT token."""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class CreateEnrollmentCodeRequest(BaseModel):
-    """Yêu cầu sinh mã ghép nối 8 ký tự gắn với hồ sơ trẻ và xác nhận đồng thuận."""
+    """Yêu cầu sinh mã ghép nối 8 ký tự gắn với hồ sơ trẻ và xác nhận đồng thuận.
+
+    ``consent_confirmed`` BẮT BUỘC (không có mặc định) và trường lạ bị từ chối: nếu client gửi sai
+    tên trường thì phải báo lỗi 422 chứ không được âm thầm coi như phụ huynh đã đồng ý.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     child_id: str
-    consent_confirmed: bool = True
+    consent_confirmed: bool
 
 
 class CreateEnrollmentCodeResponse(BaseModel):

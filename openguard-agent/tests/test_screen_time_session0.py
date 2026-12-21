@@ -145,3 +145,77 @@ def test_runtime_stamps_tray_telemetry() -> None:
     before = time.monotonic()
     rt.update_tray_telemetry(idle_sec=2.0, fg_process="x.exe", session_locked=False)
     assert rt._user_telemetry_at is not None and rt._user_telemetry_at >= before
+
+
+def test_service_cross_check_pauses_even_if_tray_says_unlocked(
+    counter: tuple[ScreenTimeCounter, _Runtime], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tray báo sai "chưa khóa" nhưng WTS cho thấy phiên đang khóa -> Service vẫn dừng trừ giờ."""
+    c, rt = counter
+    c.session_lock_monitor._hook_os = True
+    monkeypatch.setattr(slm, "is_session_zero", lambda: True)
+    rt.tray_says(locked=False)
+
+    monkeypatch.setattr(slm, "has_active_unlocked_user_session", lambda: False)
+    for _ in range(12):  # 1 phút ở màn hình khóa
+        c._tick(TICK_INTERVAL_SEC, now=DAY)
+    assert c._quota_used_sec == 0
+
+    monkeypatch.setattr(slm, "has_active_unlocked_user_session", lambda: True)
+    for _ in range(12):  # mở khóa -> trừ lại bình thường
+        c._tick(TICK_INTERVAL_SEC, now=DAY)
+    assert c._quota_used_sec == 60
+
+    # Không gọi được API WTS (None) thì không được chặn nhầm
+    monkeypatch.setattr(slm, "has_active_unlocked_user_session", lambda: None)
+    c._tick(TICK_INTERVAL_SEC, now=DAY)
+    assert c._quota_used_sec == 60 + TICK_INTERVAL_SEC
+
+
+def test_service_cross_check_only_runs_in_session0(monkeypatch: pytest.MonkeyPatch) -> None:
+    mon = slm.SessionLockMonitor(hook_os=False)
+    mon._hook_os = True
+    called: list[int] = []
+    monkeypatch.setattr(slm, "has_active_unlocked_user_session", lambda: called.append(1) or False)
+    monkeypatch.setattr(slm, "is_session_zero", lambda: False)
+    assert mon.is_locked(False) is False
+    assert called == []
+
+
+@pytest.mark.parametrize(
+    ("wts", "expected"),
+    [
+        ((0, 1), False),  # đang dùng, đã mở khóa
+        ((0, 0), True),  # Start > tài khoản > Lock (màn hình khóa)
+        ((4, 1), True),  # đóng cửa sổ Hyper-V / ngắt kết nối RDP
+        (None, False),  # không đọc được thì không đoán là khóa
+    ],
+)
+def test_tray_session_lock_uses_wts_flags(
+    monkeypatch: pytest.MonkeyPatch, wts: tuple[int, int] | None, expected: bool
+) -> None:
+    monkeypatch.setattr(slm, "query_wts_session", lambda _sid=0: wts)
+    assert slm.is_current_session_locked_wts() is expected
+    monkeypatch.setattr(slm, "is_workstation_locked", lambda: False)
+    assert slm.is_user_session_locked() is expected
+    # Chỉ cần OpenInputDesktop báo khóa là đủ
+    monkeypatch.setattr(slm, "is_workstation_locked", lambda: True)
+    assert slm.is_user_session_locked() is True
+
+
+def test_pause_and_resume_are_logged_once_per_change(
+    counter: tuple[ScreenTimeCounter, _Runtime], caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    c, rt = counter
+    logging.getLogger("screen_time").propagate = True
+    with caplog.at_level(logging.INFO, logger="screen_time"):
+        rt.tray_says(locked=True)
+        for _ in range(3):
+            c._tick(TICK_INTERVAL_SEC, now=DAY)
+        rt.tray_says(locked=False)
+        c._tick(TICK_INTERVAL_SEC, now=DAY)
+    texts = [r.getMessage() for r in caplog.records if "trừ giờ" in r.getMessage()]
+    assert len(texts) == 2
+    assert "Tạm dừng" in texts[0] and "Tiếp tục" in texts[1]

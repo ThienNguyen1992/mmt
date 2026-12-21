@@ -1,6 +1,6 @@
-# Phân vùng 1 — Agent Network & Firewall (DNS Proxy, SafeSearch & Anti-Bypass): Happy Cases & Demo (`AG-NET-01`..`08`)
+# Phân vùng 1 — Agent Network & Firewall (DNS Proxy, SafeSearch & Anti-Bypass): Happy Cases & Demo (`AG-NET-01`..`09`)
 
-> **Phân vùng:** **Bắt buộc chạy khi Demo / Quay clip Báo cáo Đồ án** · **Số lượng:** `8 / 10` test case tối đa  
+> **Phân vùng:** **Bắt buộc chạy khi Demo / Quay clip Báo cáo Đồ án** · **Số lượng:** `9 / 10` test case tối đa  
 > **Xem tiếp Phân vùng 2 (Edge Cases — Có thể Skip):** [tc_agent_network_firewall_02_edge_cases.md](./tc_agent_network_firewall_02_edge_cases.md)  
 > **Lưu ý phân ranh giới:** Thao tác cấu hình danh mục/Custom Allow/Block trên Web đã ở `parent/` ([PAR-POL-04](./../parent/tc_parent_policy_01.md)); mục này kiểm tra **DNS Proxy & Windows Firewall bên trong Hyper-V VM**.
 
@@ -129,5 +129,20 @@
 | **Dữ liệu kiểm thử** | - **Custom Block trên Web:** Thêm `tongdai111.vn` và `moet.gov.vn` vào danh sách chặn tùy chỉnh<br>- **Lệnh kiểm tra trên VM:** `nslookup tongdai111.vn 127.0.0.1` |
 | **Các bước thực hiện** | 1. Trên `PolicyEditorPage`, thử thêm `tongdai111.vn` vào ô **Chặn tên miền** → bấm **Lưu & Áp dụng**.<br>2. Sau khi Agent đồng bộ policy mới, chạy `nslookup tongdai111.vn 127.0.0.1` và mở `https://tongdai111.vn` trên VM. |
 | **Kết quả mong đợi** | - Trong `DNSProxyServer.resolve()`, bước kiểm tra `is_always_allowed_domain` / `is_emergency_domain` chạy **trước cả bước đánh giá luật chặn**.<br>- `tongdai111.vn` & `moet.gov.vn` **vẫn phân giải IP và truy cập bình thường**, không bao giờ bị trả `NXDOMAIN`. |
+| **Kết quả thực tế** | *(Chưa chạy — điền khi thực hiện kiểm thử)* |
+| **Trạng thái** | `Not Run` |
+
+---
+
+### AG-NET-09 — Mở trang báo (VnExpress) chỉ ghi đúng trang trẻ vào; quảng cáo/theo dõi bị chặn im lặng
+
+| Trường thông tin | Nội dung |
+| --- | --- |
+| **Test Case ID** | `AG-NET-09` |
+| **Tiêu đề / Tóm tắt** | Trang báo tự gọi ngầm hàng chục tên miền quảng cáo (`deepintent.com`, `smaato.net`, `rtb.mx`…) và CDN (`vnecdn.net`). Báo cáo chỉ được hiện trang trẻ chủ động mở; quảng cáo bị chặn **không popup** |
+| **Điều kiện tiên quyết** | - Agent trực tuyến, DNS Proxy `127.0.0.1:53` đang chạy *(tham chiếu `AG-NET-01`)*.<br>- Nên bấm **Xóa toàn bộ dữ liệu** trước để báo cáo sạch. |
+| **Dữ liệu kiểm thử** | - Trang: `https://vnexpress.net`, `https://elearning.vn`<br>- Lệnh: `nslookup ads.deepintent.com 127.0.0.1`, `nslookup sdk.smaato.net 127.0.0.1`, `nslookup s1.vnecdn.net 127.0.0.1` |
+| **Các bước thực hiện** | 1. Trên VM mở `vnexpress.net` và `elearning.vn`, cuộn trang khoảng 1 phút.<br>2. Chạy 3 lệnh `nslookup` ở cột Dữ liệu.<br>3. Đợi ≤ 30s cho Agent gửi sự kiện, mở **Báo cáo** của phụ huynh → mục *Top 10 tên miền* và *Tên miền bị chặn*; mở Tray → *Hôm nay em đã dùng gì?*. |
+| **Kết quả mong đợi** | - Bước 1: trang hiển thị bình thường (ô quảng cáo có thể trống); **không** có popup NT4 nào cho tên miền quảng cáo.<br>- Bước 2: `deepintent.com`, `smaato.net` → `Non-existent domain` (NXDOMAIN); `s1.vnecdn.net` → có IP (CDN vẫn tải được).<br>- Bước 3: Top tên miền chỉ có `vnexpress.net`, `elearning.vn` (và các trang trẻ thật sự mở); **không** có `deepintent.com`, `smaato.net`, `rtb.mx`, `doubleclick.net`, `vnecdn.net`; danh sách bị chặn cũng không có tên miền quảng cáo.<br>- Nếu phụ huynh thêm `smaato.net` vào **Cho phép**, tên miền đó phân giải lại được nhưng vẫn không vào báo cáo.<br>- Test tự động: `openguard-agent: pytest tests/test_dns_ads_hidden.py -v` (`4 passed`), `openguard-server: pytest tests/test_reports_hide_ad_domains.py -v` (`1 passed`). |
 | **Kết quả thực tế** | *(Chưa chạy — điền khi thực hiện kiểm thử)* |
 | **Trạng thái** | `Not Run` |

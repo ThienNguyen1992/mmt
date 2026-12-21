@@ -11,7 +11,7 @@ class RewardTaskCreateRequest(BaseModel):
     child_id: str = Field(min_length=1)
     title: str = Field(min_length=1, max_length=160)
     description: Optional[str] = Field(default=None, max_length=500)
-    reward_minutes: int = Field(default=15, ge=1, le=120)
+    reward_minutes: int = Field(default=15, ge=1, le=240)
 
     @field_validator("title")
     @classmethod
@@ -28,8 +28,20 @@ class RewardTaskSubmitRequest(BaseModel):
     child_note: Optional[str] = Field(default=None, max_length=300)
 
 
+class RewardTaskChildActionRequest(BaseModel):
+    """Thao tác của trẻ trên nhiệm vụ: nhận làm, từ chối, bỏ qua hoặc báo hoàn thành."""
+
+    action: Literal["accept", "decline", "skip", "complete"]
+    child_note: Optional[str] = Field(default=None, max_length=300)
+
+
 class RewardTaskReviewRequest(BaseModel):
-    """Quyết định duyệt hoặc từ chối nhiệm vụ hoàn thành từ phụ huynh."""
+    """Quyết định duyệt hoặc từ chối nhiệm vụ hoàn thành từ phụ huynh.
+
+    ``reward_minutes`` (tùy chọn) là số phút thưởng thực tế bố mẹ chọn khi duyệt;
+    để trống thì dùng số phút đặt lúc giao nhiệm vụ.
+    """
 
     action: Literal["approve", "reject"]
     parent_note: Optional[str] = Field(default=None, max_length=300)
+    reward_minutes: Optional[int] = Field(default=None, ge=1, le=240)

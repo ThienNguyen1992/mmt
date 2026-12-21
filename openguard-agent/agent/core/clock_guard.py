@@ -37,6 +37,7 @@ class ClockGuard:
         wall_fn: Callable[[], float] | None = None,
         uptime_fn: Callable[[], float] | None = None,
         on_tamper_event: Callable[[dict[str, Any]], None] | None = None,
+        on_forward_jump: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         """Khởi tạo ClockGuard, đối chiếu mốc thời gian đã lưu và ghi nhận mốc an toàn mới.
 
@@ -47,6 +48,9 @@ class ClockGuard:
         self._wall_fn = wall_fn or time.time
         self._uptime_fn = uptime_fn or get_system_uptime_sec
         self._on_tamper_event = on_tamper_event
+        # Đồng hồ nhảy TỚI TRƯỚC (Hyper-V Time Sync, NTP, khôi phục Saved State) không giúp trẻ
+        # kéo dài giờ nên được tin và chỉ ghi nhận; chỉ nhảy LÙI mới là gian lận.
+        self._on_forward_jump = on_forward_jump
 
         now_wall = float(self._wall_fn())
         now_uptime = float(self._uptime_fn())
@@ -108,10 +112,30 @@ class ClockGuard:
         # Cùng phiên boot: chênh lệch wall clock phải khớp với chênh lệch uptime.
         expected_wall = prev_wall + (now_uptime - prev_uptime)
         drift = now_wall - expected_wall
-        if abs(drift) > self.drift_threshold_sec:
+        if drift > self.drift_threshold_sec:
+            # Nhảy tới trước (vd. VM vừa được Hyper-V đồng bộ giờ lúc Agent đang dừng): tin giờ mới
+            self._emit_forward_jump(drift, now_wall, expected_wall)
+        elif drift < -self.drift_threshold_sec:
             self._safe_anchor_wall = expected_wall
             self._safe_anchor_uptime = now_uptime
             self._emit_tamper("same_boot_drift", drift, now_wall, expected_wall)
+
+    def _emit_forward_jump(self, drift_sec: float, now_wall: float, expected: float) -> None:
+        """Ghi nhận đồng hồ nhảy tới trước (không coi là gian lận) và gọi callback nếu có.
+
+        Ví dụ Input: drift_sec=30111.0, now_wall=1700030111.0, expected=1700000000.0
+        Ví dụ Output: None
+        """
+        self.forward_jump_count = getattr(self, "forward_jump_count", 0) + 1
+        if self._on_forward_jump:
+            self._on_forward_jump(
+                {
+                    "kind": "forward_jump",
+                    "drift_sec": drift_sec,
+                    "observed_wall": now_wall,
+                    "expected_wall": expected,
+                }
+            )
 
     def _persist_anchors(self, wall_ts: float, uptime_sec: float) -> None:
         """Lưu mốc thời gian thực an toàn và uptime hiện tại xuống bảng agent_state.
@@ -139,8 +163,15 @@ class ClockGuard:
         tampered = False
         if abs(drift) > self.drift_threshold_sec:
             safe_now_ts = self.get_safe_timestamp(now_uptime=now_uptime)
-            # Chỉ báo gian lận nếu cú nhảy không khớp thời gian thực an toàn (như lúc NTP phục hồi)
-            if abs(now_wall - safe_now_ts) > self.drift_threshold_sec:
+            gap = now_wall - safe_now_ts
+            if gap > self.drift_threshold_sec:
+                # Đồng hồ vượt xa giờ an toàn (Hyper-V/NTP chỉnh lại sau khi VM trễ giờ): tin giờ
+                # mới và đưa mốc an toàn theo, nếu không giờ lịch/khóa sẽ trễ mãi tới khi reboot.
+                self._safe_anchor_wall = now_wall
+                self._safe_anchor_uptime = now_uptime
+                self._emit_forward_jump(drift, now_wall, safe_now_ts)
+            elif gap < -self.drift_threshold_sec:
+                # Đồng hồ thấp hơn giờ an toàn: chỉnh lùi để kéo dài giờ -> gian lận
                 tampered = True
                 self._emit_tamper("same_boot_drift", drift, now_wall, safe_now_ts)
             self._anchor_wall = now_wall

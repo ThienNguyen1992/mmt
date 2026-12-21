@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -26,3 +26,11 @@ class DeviceAlert(Base):
     acknowledged: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)  # phụ huynh đã đọc
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # thời điểm xác nhận đã đọc
+    # Gộp sự cố lặp lại vào một thẻ chưa đọc: số lần xảy ra và lần gần nhất
+    occurrences: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    last_occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Cảnh báo ngắt kết nối: thời điểm Agent gửi heartbeat trở lại (None = chưa kết nối lại)
+    reconnected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Chi tiết có cấu trúc (JSON) để Web hiển thị theo giờ của phụ huynh,
+    # vd offline_while_using: {"offline_since": iso, "offline_until": iso, "used_sec": 1500}
+    detail_json: Mapped[str | None] = mapped_column(Text, nullable=True)

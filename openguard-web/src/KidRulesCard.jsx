@@ -253,13 +253,20 @@ function summarizeCurrentPolicy(policy, t) {
   return items;
 }
 
+const KID_RULES_PAGE_SIZE = 10;
+
 // Nhật ký thay đổi luật + luật hiện tại dành cho trẻ (minh bạch NT5).
 export default function KidRulesCard({ childId }) {
   const { t } = useI18n();
   const [currentPolicy, setCurrentPolicy] = useState(null);
   const [entries, setEntries] = useState([]);
+  const [historyPage, setHistoryPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
+
+  useEffect(() => {
+    setHistoryPage(1);
+  }, [childId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -267,7 +274,7 @@ export default function KidRulesCard({ childId }) {
       setLoading(true);
       try {
         const [auditRes, policyRes] = await Promise.all([
-          api.listAudit(childId || ""),
+          api.listAudit(childId || "", 500),
           childId ? api.getCurrentChildPolicy(childId) : Promise.resolve(null),
         ]);
         const items = (auditRes.items || [])
@@ -294,6 +301,13 @@ export default function KidRulesCard({ childId }) {
       cancelled = true;
     };
   }, [childId, t]);
+
+  const totalPages = Math.max(1, Math.ceil(entries.length / KID_RULES_PAGE_SIZE));
+  const currentPage = Math.min(Math.max(1, historyPage), totalPages);
+  const pagedEntries = entries.slice(
+    (currentPage - 1) * KID_RULES_PAGE_SIZE,
+    currentPage * KID_RULES_PAGE_SIZE
+  );
 
   const currentItems = summarizeCurrentPolicy(currentPolicy?.content, t);
   const currentMeta = currentPolicy?.device_name
@@ -329,9 +343,12 @@ export default function KidRulesCard({ childId }) {
       )}
 
       {!loading && entries.length > 0 && (
-        <p className="muted-xs" style={{ margin: "0 0 8px", fontWeight: 600 }}>
-          {t("kidCurrentRulesHistory")}
-        </p>
+        <div className="kid-rule-top" style={{ margin: "0 0 8px" }}>
+          <p className="muted-xs" style={{ margin: 0, fontWeight: 600 }}>
+            {t("kidCurrentRulesHistory")}
+          </p>
+          <span className="muted-xs">{t("itemsCount", { count: entries.length })}</span>
+        </div>
       )}
 
       {!loading && entries.length === 0 && !err && (
@@ -339,7 +356,7 @@ export default function KidRulesCard({ childId }) {
       )}
 
       <ul className="kid-rules-list">
-        {entries.map((entry) => (
+        {pagedEntries.map((entry) => (
           <li key={entry.id} className="kid-rule-item">
             <div className="kid-rule-top">
               <span className="kid-rule-actor">{t("kidRulesActor")}</span>
@@ -363,6 +380,30 @@ export default function KidRulesCard({ childId }) {
           </li>
         ))}
       </ul>
+
+      {totalPages > 1 && (
+        <div className="pager-bar">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={currentPage <= 1}
+            onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+          >
+            {t("pagerPrev")}
+          </button>
+          <span className="muted-xs">
+            {t("pagerPageOf", { page: currentPage, pages: totalPages })}
+          </span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={currentPage >= totalPages}
+            onClick={() => setHistoryPage((p) => Math.min(totalPages, p + 1))}
+          >
+            {t("pagerNext")}
+          </button>
+        </div>
+      )}
     </section>
   );
 }

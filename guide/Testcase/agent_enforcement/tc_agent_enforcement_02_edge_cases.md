@@ -1,6 +1,6 @@
-# Phân vùng 2 — Agent Enforcement (Screen-time, App & Sync): Edge Cases (`AG-ENF-EDGE-01`..`09`)
+# Phân vùng 2 — Agent Enforcement (Screen-time, App & Sync): Edge Cases (`AG-ENF-EDGE-01`..`10`)
 
-> **Phân vùng:** **Chi tiết / Biên sâu — Có thể Skip khi demo nhanh; chạy đối chiếu khi Thầy hỏi kỹ** · **Số lượng:** `9 / 10` test case tối đa  
+> **Phân vùng:** **Chi tiết / Biên sâu — Có thể Skip khi demo nhanh; chạy đối chiếu khi Thầy hỏi kỹ** · **Số lượng:** `10 / 10` test case tối đa  
 > **Xem Phân vùng 1 (Happy Cases & Demo):** [tc_agent_enforcement_01.md](./tc_agent_enforcement_01.md)
 
 ## Thông tin tham chiếu
@@ -51,7 +51,7 @@
 | **Điều kiện tiên quyết** | - VM đã chạy Agent và lưu mốc thời gian trong `agent_state` (`ogk_agent.db`). |
 | **Dữ liệu kiểm thử** | - Dừng VM, chỉnh lùi giờ hệ thống sâu hơn mốc đã lưu cuối cùng trong DB |
 | **Các bước thực hiện** | 1. Chỉnh lùi đồng hồ VM khi Service đang tắt hoặc trước khi khởi động lại.<br>2. Bật lại Service `OGKAgent` → kiểm tra quota & `agent.log` (hoặc chạy `pytest tests/test_clock_guard_and_idle.py`). |
-| **Kết quả mong đợi** | - `ClockGuard` đối chiếu wall-clock hiện tại với mốc cuối lưu trong SQLite, phát hiện tụt thời gian → giữ nguyên `quota_used_sec` và gửi cảnh báo `clock_tamper_detected`. |
+| **Kết quả mong đợi** | - `ClockGuard` đối chiếu wall-clock hiện tại với mốc cuối lưu trong SQLite, phát hiện tụt thời gian → giữ nguyên `quota_used_sec` và gửi cảnh báo `clock_tamper_detected`. <br>- **Chỉ nhảy LÙI mới là gian lận.** Đồng hồ nhảy TỚI TRƯỚC (Hyper-V Time Sync / NTP sau khi VM trễ giờ, ví dụ +8h22m) được tin: không báo gian lận, giờ lịch tuần theo kịp ngay, `agent.log` ghi *"Đồng hồ hệ thống nhảy tới trước …"* và có sự kiện `clock_forward_jump`. Test: `pytest tests/test_clock_guard_and_idle.py -v`. |
 | **Kết quả thực tế** | *(Skip khi demo nhanh — điền khi kiểm tra sâu)* |
 | **Trạng thái** | `Skip / Optional` |
 
@@ -144,3 +144,18 @@
 | **Kết quả mong đợi** | - **Nhánh 1:** Dù mất mạng, `AppController.enforce_once()` vẫn đọc `policy_cache` và gọi `terminate_process()` kill `game_blocked.exe` ngay lập tức, hiện thông báo bị chặn trên Tray và lưu event `blocked_app` vào `pending_events`.<br>- **Nhánh 2:** Ở mode `blacklist`, `evaluate_app()` trả `default_allow` nên chưa kill ngay, nhưng `ScreenTimeCounter._tick()` vẫn cộng dồn `quota_used_sec` từng giây và **khóa máy ngay khi hết quota ngày** (nếu ngắt mạng `>= 3` ngày, `FailModeEvaluator` còn cắt 50% quota, tối thiểu 30 phút/ngày).<br>- **Nhánh 3:** Ở mode `whitelist`, `evaluate_app()` trả `whitelist_not_listed` và kill `game_offline.exe` ngay cả khi offline.<br>- Bước 5: Toàn bộ log `blocked_app` và sử dụng trong lúc offline được flush lên Server đầy đủ. |
 | **Kết quả thực tế** | *(Skip khi demo nhanh — điền khi kiểm tra sâu)* |
 | **Trạng thái** | `Skip / Optional` |
+
+---
+
+### AG-ENF-EDGE-10 — Hết hạn mức nhóm (Notepad++ 1 phút) chỉ đóng ứng dụng của trẻ, VM không bị treo/crash
+
+| Trường thông tin | Nội dung |
+| --- | --- |
+| **Test Case ID** | `AG-ENF-EDGE-10` |
+| **Tiêu đề / Tóm tắt** | Mọi tiến trình không khớp luật đều thuộc nhóm mặc định `other`. Khi nhóm hết hạn mức, Agent chỉ được đóng ứng dụng người dùng đang có cửa sổ, **không** đóng tiến trình nền của Windows/Hyper-V (SearchHost, vmtoolsd, `rdpclip`, dịch vụ chạy dưới SYSTEM...) |
+| **Điều kiện tiên quyết** | - Agent chạy trên VM, Tray online.<br>- Trên Web, policy của máy có luật `notepad++.exe` (cho phép, nhóm `other`) và hạn mức nhóm `other` = `1` phút *(hoặc chế độ Whitelist chỉ liệt kê Notepad++)*. |
+| **Dữ liệu kiểm thử** | - Ứng dụng: Notepad++ mở sẵn trên VM, kèm Chrome/Edge và Task Manager để quan sát tiến trình. |
+| **Các bước thực hiện** | 1. Mở Notepad++ và thao tác liên tục quá `1 phút`.<br>2. Quan sát Notepad++ và các cửa sổ khác trên VM, Start menu, thanh tìm kiếm, kết nối Hyper-V (enhanced session).<br>3. Mở `agent.log` và tab Báo cáo trên Web. |
+| **Kết quả mong đợi** | - Notepad++ bị đóng kèm thông báo NT4 *"Đã dùng hết thời gian của nhóm ứng dụng này"*.<br>- VM **không** treo, không mất kết nối Hyper-V, Start menu/tìm kiếm/đồng hồ vẫn hoạt động; không có tiến trình hệ thống nào bị đóng (Task Manager vẫn đủ `SearchHost`, `ShellExperienceHost`, `vmtoolsd`...).<br>- Việc đóng "ngầm" (hết hạn mức nhóm, Whitelist) chỉ áp dụng cho tiến trình của tài khoản trẻ, có cửa sổ hiển thị và không nằm trong thư mục Windows; tiến trình của SYSTEM/LOCAL SERVICE/Session 0 luôn được bỏ qua.<br>- Test tự động: `openguard-agent: pytest tests/test_app_controller_safe_terminate.py -v` (`6 passed`). |
+| **Kết quả thực tế** | *(Chưa chạy — điền khi thực hiện kiểm thử)* |
+| **Trạng thái** | `Not Run` |

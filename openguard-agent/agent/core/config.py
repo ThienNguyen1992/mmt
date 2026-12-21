@@ -30,7 +30,7 @@ _ensured_dirs: set[tuple[str, str]] = set()
 DEFAULT_CONFIG = {
     "server_host": "127.0.0.1",
     "server_port": 8443,
-    "heartbeat_interval_sec": 20,
+    "heartbeat_interval_sec": 5,
     "device_id": None,
     "child_id": None,
     "enrolled": False,

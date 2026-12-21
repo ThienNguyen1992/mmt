@@ -342,7 +342,7 @@ def show_wrong_block_dialog(on_submit: Callable[[str], None]) -> None:
             entry.select_range(0, "end")
             entry.focus_set()
 
-            err_var = tk.StringVar(value="")
+            err_var = tk.StringVar(master=root, value="")
             tk.Label(
                 container,
                 textvariable=err_var,
@@ -433,6 +433,80 @@ def show_diagnostics_dialog(diag: dict[str, Any]) -> None:
     headline, rows = format_diagnostics_summary(diag)
     status = str(diag.get("status") or "")
     header_color = _ACCENT_GREEN if status == "healthy" else _ACCENT_AMBER
+    _show_rows_dialog(
+        "OpenGuard Kids — Kiểm tra mạng",
+        "🩺 Kiểm tra kết nối mạng",
+        headline,
+        header_color,
+        rows,
+        "tray-diag",
+    )
+
+
+def format_safesearch_summary(
+    result: dict[str, Any],
+) -> tuple[str, str, list[tuple[str, bool, str]]]:
+    """Chuyển kết quả kiểm tra SafeSearch thành (tiêu đề, màu, các hàng ✅/❌) dễ hiểu cho trẻ/bố mẹ.
+
+    Ví dụ Input: result={"status": "pass", "rows": [{"label": "YouTube", "ok": True, ...}]}
+    Ví dụ Output: ("✅ SafeSearch đang được bật ở cả 4 dịch vụ", "green", [("YouTube", True, "Đã bật")])
+    """
+    status = str(result.get("status") or "")
+    rows: list[tuple[str, bool, str]] = []
+    for r in result.get("rows") or []:
+        ok = bool(r.get("ok"))
+        if ok:
+            detail = "Đã bật"
+        elif r.get("error"):
+            detail = "Không tra được (kiểm tra mạng)"
+        else:
+            detail = "Chưa bật"
+        if status == "disabled":
+            detail = "Bố mẹ đang tắt"
+        rows.append((str(r.get("label") or ""), ok, detail))
+    if status == "pass":
+        return "✅ SafeSearch đang được bật ở cả 4 dịch vụ", "green", rows
+    if status == "disabled":
+        return "ℹ️ Bố mẹ đang tắt tính năng SafeSearch trong cài đặt", "amber", rows
+    return (
+        "⚠️ SafeSearch chưa bật ở một số dịch vụ. Hãy đóng hẳn trình duyệt, mở lại rồi thử lần nữa; "
+        "nếu vẫn lỗi, hãy nhờ bố mẹ kiểm tra",
+        "amber",
+        rows,
+    )
+
+
+# Các bước:
+# 1. Dựng tiêu đề/màu từ format_safesearch_summary rồi mở cửa sổ kết quả dùng chung.
+def show_safesearch_dialog(result: dict[str, Any]) -> None:
+    """Hiển thị kết quả kiểm tra SafeSearch (✅/❌ từng dịch vụ) trong cửa sổ dễ hiểu.
+
+    Ví dụ Input: result={"status": "fail", "rows": [...]}
+    Ví dụ Output: None
+    """
+    headline, color_name, rows = format_safesearch_summary(result)
+    header_color = _ACCENT_GREEN if color_name == "green" else _ACCENT_AMBER
+    _show_rows_dialog(
+        "OpenGuard Kids — Kiểm tra SafeSearch",
+        "🔒 Kiểm tra SafeSearch",
+        headline,
+        header_color,
+        rows,
+        "tray-safesearch",
+    )
+
+
+# Các bước:
+# 1. Dựng cửa sổ Tkinter nền tối với tiêu đề, câu tóm tắt và từng thẻ ✅/❌, rồi nút "Đóng".
+def _show_rows_dialog(
+    window_title: str,
+    heading: str,
+    headline: str,
+    header_color: str,
+    rows: list[tuple[str, bool, str]],
+    thread_name: str,
+) -> None:
+    """Cửa sổ kết quả dùng chung (chẩn đoán mạng, kiểm tra SafeSearch) chạy trên luồng riêng."""
 
     # Các bước:
     # 1. Tạo cửa sổ Tkinter hiển thị tiêu đề và câu tóm tắt tình trạng mạng.
@@ -444,7 +518,7 @@ def show_diagnostics_dialog(diag: dict[str, Any]) -> None:
             import tkinter as tk
 
             root = tk.Tk()
-            root.title("OpenGuard Kids — Kiểm tra mạng")
+            root.title(window_title)
             root.configure(bg=_BG_DARK)
             root.resizable(False, False)
             root.attributes("-topmost", True)
@@ -454,7 +528,7 @@ def show_diagnostics_dialog(diag: dict[str, Any]) -> None:
 
             tk.Label(
                 container,
-                text="🩺 Kiểm tra kết nối mạng",
+                text=heading,
                 bg=_BG_DARK,
                 fg=_TEXT_MAIN,
                 font=("Segoe UI", 12, "bold"),
@@ -520,7 +594,7 @@ def show_diagnostics_dialog(diag: dict[str, Any]) -> None:
         except Exception as exc:
             logger.debug("Lỗi mở dialog diagnostics: %s", exc)
 
-    threading.Thread(target=_run, daemon=True, name="tray-diag").start()
+    threading.Thread(target=_run, daemon=True, name=thread_name).start()
 
 
 _dashboard_lock = threading.Lock()
@@ -620,7 +694,7 @@ def show_kid_dashboard_window(
                 font=("Segoe UI", 9),
                 anchor="w",
             ).pack(fill="x")
-            conn_var = tk.StringVar(value="● Đang kết nối")
+            conn_var = tk.StringVar(master=root, value="● Đang kết nối")
             conn_lbl = tk.Label(
                 hdr,
                 textvariable=conn_var,
@@ -639,12 +713,12 @@ def show_kid_dashboard_window(
             time_card = card(body)
             time_row = tk.Frame(time_card, bg=_CARD_BG)
             time_row.pack(fill="x")
-            face_var = tk.StringVar(value="🙂")
+            face_var = tk.StringVar(master=root, value="🙂")
             face_lbl = tk.Label(
                 time_row, textvariable=face_var, bg=_CARD_BG, fg=_ACCENT_GREEN, font=_EMOJI_FONT_XL
             )
             face_lbl.pack(side="left")
-            msg_var = tk.StringVar(value="Đang xem thời gian của em...")
+            msg_var = tk.StringVar(master=root, value="Đang xem thời gian của em...")
             msg_lbl = tk.Label(
                 time_row,
                 textvariable=msg_var,
@@ -665,7 +739,7 @@ def show_kid_dashboard_window(
             battery.create_rectangle(1, 1, bar_w, bar_h - 1, outline=_BORDER, width=2)
             battery.create_rectangle(bar_w + 1, 7, bar_w + 6, bar_h - 7, fill=_BORDER, width=0)
             bar_fill = battery.create_rectangle(4, 4, 4, bar_h - 4, fill=_ACCENT_GREEN, width=0)
-            stats_var = tk.StringVar(value="")
+            stats_var = tk.StringVar(master=root, value="")
             tk.Label(
                 time_card,
                 textvariable=stats_var,
@@ -701,7 +775,7 @@ def show_kid_dashboard_window(
             usage_list = tk.Frame(usage_card, bg=_CARD_BG)
             usage_list.pack(fill="x")
 
-            fb_var = tk.StringVar(value="")
+            fb_var = tk.StringVar(master=root, value="")
             fb_lbl = tk.Label(
                 body,
                 textvariable=fb_var,
@@ -946,3 +1020,516 @@ def show_kid_dashboard_window(
                 _dashboard_active = False
 
     threading.Thread(target=_run_dashboard, daemon=True, name="tray-dashboard").start()
+
+
+_reward_window_lock = threading.Lock()
+_reward_window_active = False
+_REWARD_LEVEL_COLORS = {
+    "ok": _ACCENT_GREEN,
+    "warn": _ACCENT_AMBER,
+    "danger": _ACCENT_RED,
+    "muted": _TEXT_MUTED,
+}
+_REWARD_CONFIRM = {
+    "decline": "Em chắc chắn từ chối nhiệm vụ này?",
+    "skip": "Em chắc chắn bỏ qua nhiệm vụ này?",
+    "complete": "Em đã làm xong thật chưa? Bố mẹ sẽ kiểm tra rồi duyệt thưởng.",
+}
+_REWARD_DONE_TEXT = {
+    "accept": "Cố lên nhé! Làm xong thì bấm “Hoàn thành”.",
+    "decline": "Đã báo bố mẹ là em từ chối nhiệm vụ.",
+    "skip": "Đã báo bố mẹ là em bỏ qua nhiệm vụ.",
+    "complete": "Đã gửi cho bố mẹ duyệt. Được duyệt là máy tự cộng giờ.",
+}
+
+
+# Các bước:
+# 1. Chỉ cho mở một cửa sổ "Nhiệm vụ của em" tại một thời điểm.
+# 2. Dựng layout cân đối (header, danh sách cuộn tự ẩn scrollbar, footer) thẳng mép trái/phải.
+# 3. Căn trạng thái bên trái và nút đồng kích thước bên phải trong từng thẻ; confirm modal tối.
+def show_reward_tasks_window(
+    fetch_fn: Callable[[], dict[str, Any]],
+    action_fn: Callable[[str, str], tuple[bool, str]],
+) -> None:
+    """Cửa sổ "Nhiệm vụ của em": lịch sử nhiệm vụ bố mẹ giao, trạng thái và nút Làm/Từ chối/
+    Hoàn thành/Bỏ qua.
+
+    Ví dụ Input: fetch_fn=lambda: {"items": [...], "online": True},
+        action_fn=lambda task_id, action: (True, "")
+    Ví dụ Output: None
+    """
+    global _reward_window_active
+    with _reward_window_lock:
+        if _reward_window_active:
+            return
+        _reward_window_active = True
+
+    from agent.tray.kid_text import reward_status_label, reward_task_buttons
+
+    def _run() -> None:
+        global _reward_window_active
+        try:
+            import tkinter as tk
+            from tkinter import ttk
+
+            pad_x = 18
+            win_w, win_h = 480, 580
+
+            root = tk.Tk()
+            root.title("OpenGuard Kids — Nhiệm vụ của em")
+            root.configure(bg=_BG_DARK)
+            root.attributes("-topmost", True)
+            root.minsize(440, 440)
+            sx = max(20, (root.winfo_screenwidth() - win_w) // 2)
+            sy = max(20, (root.winfo_screenheight() - win_h) // 2)
+            root.geometry(f"{win_w}x{win_h}+{sx}+{sy}")
+
+            style = ttk.Style(root)
+            try:
+                style.theme_use("clam")
+            except tk.TclError:
+                pass
+            style.configure(
+                "Reward.Vertical.TScrollbar",
+                background=_CARD_ALT,
+                troughcolor=_BG_DARK,
+                bordercolor=_BG_DARK,
+                arrowcolor=_TEXT_MUTED,
+                darkcolor=_CARD_ALT,
+                lightcolor=_CARD_ALT,
+                relief="flat",
+                width=9,
+            )
+            style.map("Reward.Vertical.TScrollbar", background=[("active", _BORDER)])
+
+            def _make_button(
+                parent: Any,
+                text: str,
+                command: Callable[[], None],
+                *,
+                primary: bool = False,
+                width: int = 10,
+            ) -> Any:
+                border_col = _ACCENT_INDIGO if primary else _BORDER
+                bg_col = _ACCENT_INDIGO if primary else _CARD_ALT
+                active_bg = "#4f46e5" if primary else "#334155"
+                wrap = tk.Frame(parent, bg=border_col, padx=1, pady=1)
+                tk.Button(
+                    wrap,
+                    text=text,
+                    command=command,
+                    bg=bg_col,
+                    fg="#ffffff" if primary else _TEXT_MAIN,
+                    activebackground=active_bg,
+                    activeforeground="#ffffff",
+                    relief="flat",
+                    bd=0,
+                    highlightthickness=0,
+                    takefocus=0,
+                    width=max(width, len(text) + 2),
+                    pady=4,
+                    font=("Segoe UI", 9, "bold"),
+                    cursor="hand2",
+                ).pack()
+                return wrap
+
+            def _ask_confirm(question: str) -> bool:
+                confirmed = {"ok": False}
+                dlg = tk.Toplevel(root)
+                dlg.title("Xác nhận")
+                dlg.configure(bg=_BG_DARK)
+                dlg.resizable(False, False)
+                dlg.attributes("-topmost", True)
+                dlg.transient(root)
+                dlg.grab_set()
+
+                box = tk.Frame(dlg, bg=_BG_DARK, padx=20, pady=18)
+                box.pack(fill="both", expand=True)
+                tk.Label(
+                    box,
+                    text="Xác nhận thao tác",
+                    bg=_BG_DARK,
+                    fg=_TEXT_MAIN,
+                    font=("Segoe UI", 11, "bold"),
+                    anchor="w",
+                    padx=0,
+                    pady=0,
+                ).pack(fill="x")
+                tk.Label(
+                    box,
+                    text=question,
+                    bg=_BG_DARK,
+                    fg=_TEXT_MUTED,
+                    font=("Segoe UI", 9),
+                    anchor="w",
+                    justify="left",
+                    wraplength=310,
+                    padx=0,
+                    pady=0,
+                ).pack(fill="x", pady=(8, 16))
+
+                btn_bar = tk.Frame(box, bg=_BG_DARK)
+                btn_bar.pack(fill="x")
+
+                def _choose(val: bool) -> None:
+                    confirmed["ok"] = val
+                    dlg.destroy()
+
+                _make_button(btn_bar, "Xác nhận", lambda: _choose(True), primary=True).pack(
+                    side="right"
+                )
+                _make_button(btn_bar, "Thôi", lambda: _choose(False)).pack(
+                    side="right", padx=(0, 8)
+                )
+                dlg.bind("<Escape>", lambda _e: _choose(False))
+                dlg.protocol("WM_DELETE_WINDOW", lambda: _choose(False))
+
+                dlg.update_idletasks()
+                dw = max(350, dlg.winfo_reqwidth())
+                dh = max(140, dlg.winfo_reqheight())
+                dx = root.winfo_rootx() + max(0, (root.winfo_width() - dw) // 2)
+                dy = root.winfo_rooty() + max(0, (root.winfo_height() - dh) // 2)
+                dlg.geometry(f"{dw}x{dh}+{dx}+{dy}")
+                root.wait_window(dlg)
+                return confirmed["ok"]
+
+            # Header cố định đồng bộ với Mini Dashboard
+            hdr = tk.Frame(root, bg=_CARD_BG, padx=pad_x, pady=14)
+            hdr.pack(fill="x")
+            title_row = tk.Frame(hdr, bg=_CARD_BG)
+            title_row.pack(fill="x")
+            tk.Label(
+                title_row,
+                text="🎯",
+                bg=_CARD_BG,
+                fg=_ACCENT_BLUE,
+                font=("Segoe UI Emoji", 13),
+                padx=0,
+                pady=0,
+            ).pack(side="left")
+            tk.Label(
+                title_row,
+                text="Nhiệm vụ của em",
+                bg=_CARD_BG,
+                fg=_TEXT_MAIN,
+                font=("Segoe UI", 13, "bold"),
+                anchor="w",
+                padx=0,
+                pady=0,
+            ).pack(side="left", padx=(8, 0))
+            info = tk.Label(
+                hdr,
+                text="",
+                bg=_CARD_BG,
+                fg=_TEXT_MUTED,
+                font=("Segoe UI", 9),
+                anchor="w",
+                justify="left",
+                wraplength=win_w - pad_x * 2,
+                padx=0,
+                pady=0,
+            )
+            info.pack(fill="x", pady=(6, 0))
+            tk.Frame(root, bg=_BORDER, height=1).pack(fill="x")
+
+            # Thân cuộn co giãn khít theo chiều ngang cửa sổ, tự ẩn scrollbar nếu chưa cần cuộn
+            outer = tk.Frame(root, bg=_BG_DARK, padx=pad_x, pady=12)
+            outer.pack(fill="both", expand=True)
+            canvas = tk.Canvas(outer, bg=_BG_DARK, highlightthickness=0, bd=0)
+            bar = ttk.Scrollbar(
+                outer,
+                orient="vertical",
+                command=canvas.yview,
+                style="Reward.Vertical.TScrollbar",
+            )
+            body = tk.Frame(canvas, bg=_BG_DARK)
+            body_win = canvas.create_window(
+                (0, 0), window=body, anchor="nw", width=win_w - pad_x * 2
+            )
+            wrap_targets: list[tuple[Any, int]] = []
+            scroll_visible = {"shown": False}
+
+            def _on_yscroll(lo: str, hi: str) -> None:
+                bar.set(lo, hi)
+                need_bar = float(lo) > 0.001 or float(hi) < 0.999
+                if need_bar and not scroll_visible["shown"]:
+                    bar.pack(side="right", fill="y", padx=(8, 0))
+                    scroll_visible["shown"] = True
+                elif not need_bar and scroll_visible["shown"]:
+                    bar.pack_forget()
+                    scroll_visible["shown"] = False
+
+            def _sync_wrap(canvas_w: int) -> None:
+                info.configure(wraplength=max(240, root.winfo_width() - pad_x * 2))
+                for lbl, reserve in list(wrap_targets):
+                    if lbl.winfo_exists():
+                        lbl.configure(wraplength=max(160, canvas_w - reserve))
+
+            def _on_body_cfg(_e: Any) -> None:
+                canvas.configure(scrollregion=canvas.bbox("all"))
+
+            def _on_canvas_cfg(ev: Any) -> None:
+                if ev.width > 40:
+                    canvas.itemconfigure(body_win, width=ev.width)
+                    _sync_wrap(ev.width)
+
+            body.bind("<Configure>", _on_body_cfg)
+            canvas.bind("<Configure>", _on_canvas_cfg)
+            canvas.configure(yscrollcommand=_on_yscroll)
+            canvas.pack(side="left", fill="both", expand=True)
+
+            def _on_mousewheel(ev: Any) -> None:
+                if scroll_visible["shown"]:
+                    canvas.yview_scroll(int(-ev.delta / 120), "units")
+
+            root.bind("<MouseWheel>", _on_mousewheel)
+
+            tk.Frame(root, bg=_BORDER, height=1).pack(fill="x")
+            footer = tk.Frame(root, bg=_CARD_BG, padx=pad_x, pady=12)
+            footer.pack(fill="x")
+            count_lbl = tk.Label(
+                footer,
+                text="",
+                bg=_CARD_BG,
+                fg=_TEXT_MUTED,
+                font=("Segoe UI", 9),
+                anchor="w",
+                padx=0,
+                pady=0,
+            )
+            count_lbl.pack(side="left")
+
+            def _draw_snapshot(
+                snap: dict[str, Any], status_override: tuple[str, str] | None = None
+            ) -> None:
+                wrap_targets.clear()
+                for child in body.winfo_children():
+                    child.destroy()
+
+                items = list(snap.get("items") or [])
+                if status_override is not None:
+                    info.configure(text=status_override[0], fg=status_override[1])
+                elif not snap.get("online"):
+                    info.configure(
+                        text=(
+                            "📡 Chưa lấy được danh sách từ máy chủ của bố mẹ. "
+                            "Em bấm “Tải lại” sau nhé."
+                        ),
+                        fg=_ACCENT_AMBER,
+                    )
+                else:
+                    info.configure(
+                        text=(
+                            "Bấm “Làm” để nhận nhiệm vụ. Làm xong bấm “Hoàn thành” "
+                            "để bố mẹ duyệt thưởng giờ."
+                        ),
+                        fg=_TEXT_MUTED,
+                    )
+
+                count_lbl.configure(text=f"{len(items)} nhiệm vụ" if items else "")
+
+                cur_w = max(360, canvas.winfo_width() or (win_w - pad_x * 2))
+                if not items:
+                    empty_card = tk.Frame(
+                        body,
+                        bg=_CARD_BG,
+                        padx=14,
+                        pady=24,
+                        highlightthickness=1,
+                        highlightbackground=_BORDER,
+                    )
+                    empty_card.pack(fill="x", pady=(0, 8))
+                    tk.Label(
+                        empty_card,
+                        text="Chưa có nhiệm vụ nào.",
+                        bg=_CARD_BG,
+                        fg=_TEXT_MUTED,
+                        font=("Segoe UI", 10),
+                        anchor="center",
+                        padx=0,
+                        pady=0,
+                    ).pack(fill="x")
+                    return
+
+                for idx_card, task in enumerate(items):
+                    card = tk.Frame(
+                        body,
+                        bg=_CARD_BG,
+                        padx=14,
+                        pady=12,
+                        highlightthickness=1,
+                        highlightbackground=_BORDER,
+                    )
+                    card.pack(fill="x", pady=(0, 10 if idx_card < len(items) - 1 else 0))
+
+                    # Hàng trên: Tên nhiệm vụ (trái) + badge phút thưởng (phải)
+                    top = tk.Frame(card, bg=_CARD_BG)
+                    top.pack(fill="x")
+                    title_lbl = tk.Label(
+                        top,
+                        text=str(task.get("title") or ""),
+                        bg=_CARD_BG,
+                        fg=_TEXT_MAIN,
+                        font=("Segoe UI", 10, "bold"),
+                        anchor="w",
+                        justify="left",
+                        wraplength=max(180, cur_w - 135),
+                        padx=0,
+                        pady=0,
+                    )
+                    title_lbl.pack(side="left", fill="x", expand=True)
+                    wrap_targets.append((title_lbl, 135))
+
+                    badge = tk.Frame(
+                        top,
+                        bg=_CARD_ALT,
+                        padx=9,
+                        pady=2,
+                        highlightthickness=1,
+                        highlightbackground=_BORDER,
+                    )
+                    badge.pack(side="right", padx=(10, 0))
+                    tk.Label(
+                        badge,
+                        text=f"🎁 +{int(task.get('reward_minutes') or 0)} phút",
+                        bg=_CARD_ALT,
+                        fg=_ACCENT_BLUE,
+                        font=("Segoe UI", 9, "bold"),
+                        padx=0,
+                        pady=0,
+                    ).pack()
+
+                    if task.get("description"):
+                        desc_lbl = tk.Label(
+                            card,
+                            text=str(task["description"]),
+                            bg=_CARD_BG,
+                            fg=_TEXT_MUTED,
+                            font=("Segoe UI", 9),
+                            anchor="w",
+                            justify="left",
+                            wraplength=max(200, cur_w - 32),
+                            padx=0,
+                            pady=0,
+                        )
+                        desc_lbl.pack(fill="x", pady=(5, 0))
+                        wrap_targets.append((desc_lbl, 32))
+
+                    if task.get("parent_note"):
+                        note_lbl = tk.Label(
+                            card,
+                            text=f"💬 Bố mẹ: {task['parent_note']}",
+                            bg=_CARD_BG,
+                            fg=_TEXT_MUTED,
+                            font=("Segoe UI", 9),
+                            anchor="w",
+                            justify="left",
+                            wraplength=max(200, cur_w - 32),
+                            padx=0,
+                            pady=0,
+                        )
+                        note_lbl.pack(fill="x", pady=(5, 0))
+                        wrap_targets.append((note_lbl, 32))
+
+                    # Hàng dưới: Trạng thái (trái) thẳng hàng ngang với các nút (phải)
+                    buttons = reward_task_buttons(task)
+                    text, level = reward_status_label(task)
+                    status_col = _REWARD_LEVEL_COLORS.get(level, _TEXT_MUTED)
+
+                    if buttons:
+                        tk.Frame(card, bg=_BORDER, height=1).pack(fill="x", pady=(10, 9))
+                    bottom = tk.Frame(card, bg=_CARD_BG)
+                    bottom.pack(fill="x", pady=(0 if buttons else 8, 0))
+
+                    status_reserve = 225 if buttons else 32
+                    status_lbl = tk.Label(
+                        bottom,
+                        text=text,
+                        bg=_CARD_BG,
+                        fg=status_col,
+                        font=("Segoe UI", 9, "bold"),
+                        anchor="w",
+                        justify="left",
+                        wraplength=max(150, cur_w - status_reserve),
+                        padx=0,
+                        pady=0,
+                    )
+                    status_lbl.pack(side="left", fill="x", expand=True)
+                    wrap_targets.append((status_lbl, status_reserve))
+
+                    if buttons:
+                        btn_group = tk.Frame(bottom, bg=_CARD_BG)
+                        btn_group.pack(side="right", padx=(10, 0))
+                        # Đặt nút chính bên phải cùng (ví dụ [Từ chối] [Làm]) giống thanh footer
+                        ordered = list(reversed(list(enumerate(buttons))))
+                        for pos, (orig_idx, (label, action)) in enumerate(ordered):
+                            is_primary = orig_idx == 0
+                            _make_button(
+                                btn_group,
+                                label,
+                                lambda t=task, a=action: _do(t, a),
+                                primary=is_primary,
+                                width=10,
+                            ).pack(side="left", padx=(0 if pos == 0 else 8, 0))
+
+            def _safe_fetch() -> dict[str, Any]:
+                try:
+                    return fetch_fn() or {}
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Lỗi lấy danh sách nhiệm vụ: %s", exc)
+                    return {"items": [], "online": False}
+
+            def _run_async_render(
+                work_fn: Callable[[], tuple[dict[str, Any], tuple[str, str] | None]],
+                thread_name: str,
+            ) -> None:
+                def _bg() -> None:
+                    snap, override = work_fn()
+
+                    def _after() -> None:
+                        try:
+                            if root.winfo_exists():
+                                _draw_snapshot(snap, status_override=override)
+                        except tk.TclError:
+                            pass
+
+                    try:
+                        root.after(0, _after)
+                    except tk.TclError:
+                        pass
+
+                threading.Thread(target=_bg, daemon=True, name=thread_name).start()
+
+            def _refresh(status_override: tuple[str, str] | None = None) -> None:
+                info.configure(text="⏳ Đang tải danh sách nhiệm vụ...", fg=_ACCENT_BLUE)
+                _run_async_render(
+                    lambda: (_safe_fetch(), status_override), "tray-reward-refresh"
+                )
+
+            def _do(task: dict[str, Any], action: str) -> None:
+                question = _REWARD_CONFIRM.get(action)
+                if question and not _ask_confirm(question):
+                    return
+                info.configure(text="⏳ Đang gửi cho bố mẹ...", fg=_ACCENT_BLUE)
+
+                def _work() -> tuple[dict[str, Any], tuple[str, str]]:
+                    ok, err = action_fn(str(task.get("id")), action)
+                    msg = _REWARD_DONE_TEXT.get(action, "Đã gửi.") if ok else f"⚠️ {err}"
+                    return _safe_fetch(), (msg, _ACCENT_GREEN if ok else _ACCENT_RED)
+
+                _run_async_render(_work, "tray-reward-action")
+
+            _make_button(footer, "Đóng", root.destroy, primary=True, width=10).pack(side="right")
+            _make_button(footer, "Tải lại", _refresh, width=10).pack(
+                side="right", padx=(0, 8)
+            )
+
+            _draw_snapshot(_safe_fetch())
+            root.mainloop()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Lỗi mở cửa sổ nhiệm vụ: %s", exc)
+        finally:
+            with _reward_window_lock:
+                _reward_window_active = False
+
+    threading.Thread(target=_run, daemon=True, name="tray-rewards").start()

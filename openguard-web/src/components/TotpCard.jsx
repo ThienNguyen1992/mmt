@@ -122,10 +122,10 @@ export default function TotpCard({ onNotify }) {
                 src={setupData.qr_data_url}
                 alt="TOTP QR Code"
                 style={{
-                  width: 150,
-                  height: 150,
+                  width: 220,
+                  height: 220,
                   background: "#fff",
-                  padding: 8,
+                  padding: 12,
                   borderRadius: 10,
                 }}
               />
@@ -137,30 +137,32 @@ export default function TotpCard({ onNotify }) {
             </div>
           </div>
 
-          <form onSubmit={handleConfirmEnable} className="form-inline">
-            <label style={{ margin: 0 }}>
-              <span className="muted-xs" style={{ display: "block", marginBottom: 4 }}>
-                {t("totpSetupStep2")}
-              </span>
+          <form onSubmit={handleConfirmEnable} style={{ display: "grid", gap: 6 }}>
+            <label htmlFor="totp-enable-otp" className="muted-xs" style={{ margin: 0 }}>
+              {t("totpSetupStep2")}
+            </label>
+            <div className="form-inline" style={{ alignItems: "flex-end" }}>
               <input
+                id="totp-enable-otp"
                 className="input mono"
+                style={{ flex: "0 1 180px" }}
                 placeholder="123456"
                 value={otpInput}
                 onChange={(e) => setOtpInput(e.target.value)}
                 maxLength={6}
                 required
               />
-            </label>
-            <button type="submit" className="btn btn-sm" disabled={busy}>
-              {t("totpConfirmEnableBtn")}
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => setSetupData(null)}
-            >
-              {t("cancel")}
-            </button>
+              <button type="submit" className="btn btn-sm" disabled={busy}>
+                {t("totpConfirmEnableBtn")}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setSetupData(null)}
+              >
+                {t("cancel")}
+              </button>
+            </div>
           </form>
         </div>
       )}

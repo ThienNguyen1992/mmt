@@ -6,7 +6,7 @@
 
 ## 1. Tổng cộng có bao nhiêu loại Alert?
 
-Trong hệ thống hiện tại có **4 loại `DeviceAlert` chính thức** (lưu trong bảng `device_alerts`, trả về qua `GET /devices/alerts` và Web tự poll mỗi 5 giây tại `App.jsx`), chia làm 2 nhóm:
+Trong hệ thống hiện tại có **7 loại `DeviceAlert` chính thức** (lưu trong bảng `device_alerts`, trả về qua `GET /devices/alerts` và Web tự poll mỗi 5 giây tại `App.jsx`), chia làm 2 nhóm:
 
 | STT | `alert_type` | Nhóm (Badge trên Web) | Nguồn phát | Ghi chú |
 | :-: | :--- | :--- | :--- | :--- |
@@ -14,6 +14,9 @@ Trong hệ thống hiện tại có **4 loại `DeviceAlert` chính thức** (l�
 | 2 | `clock_tamper_detected` | **CẢNH BÁO AN NINH** | `POST /policy/heartbeat/{device_id}` (`security_flags`) | Phát khi `ClockGuard` phát hiện tua lùi đồng hồ hệ thống; chống trùng tương tự |
 | 3 | `service_manager_stop` | **CẢNH BÁO NGẮT KẾT NỐI** | `POST /policy/disconnect/{device_id}` | Phát khi Windows Service `OGKAgent` bị Stop thủ công |
 | 4 | `max_restarts_exceeded` | **CẢNH BÁO NGẮT KẾT NỐI** | `POST /policy/disconnect/{device_id}` | Phát khi Agent bị kill/crash 3 lần liên tiếp và ngừng auto-restart |
+| 5 | `tray_stopped` | **CẢNH BÁO AN NINH** | `POST /policy/heartbeat/{device_id}` (`security_flags`) | `OGKAgentTray.exe` bị End task khi trẻ đang đăng nhập → Agent tạm ngừng quản lý (NT1). Cờ `tray_resumed` ghi "Biểu tượng đã chạy lại lúc …" lên cùng thẻ và Agent bật lại quản lý. Không báo khi đăng xuất / màn hình đăng nhập |
+| 6 | `agent_unexpected_exit` | **CẢNH BÁO AN NINH** | `POST /policy/heartbeat/{device_id}` (`security_flags`) | Service khởi động lại sau khi lần chạy trước bị End task/kill hoặc lỗi. Tắt/khởi động lại máy bình thường không báo (Agent nhận `SvcShutdown`) |
+| 7 | `offline_while_using` | **CẢNH BÁO NGẮT KẾT NỐI** | `POST /policy/heartbeat/{device_id}` (`offline_since_iso`, `offline_used_sec`) | Báo **khi có mạng lại**, chỉ khi trong lúc mất kết nối trẻ vẫn dùng máy ≥ 10 phút (không tính lúc khóa / rảnh / tắt máy). Tắt máy qua đêm, sleep, mất mạng ngắn: không báo |
 
 > **Lưu ý:** Endpoint `POST /policy/disconnect/{device_id}` (`DisconnectRequest`) có giá trị mặc định `reason = "service_stopped"` và hỗ trợ fallback cho mọi `reason` khác chưa có trong `_DISCONNECT_ALERT_MESSAGES` (tối đa 64 ký tự). Phiên `child-view` sẽ nhận mảng cảnh báo rỗng (`[]`), chỉ `parent` mới thấy và có quyền xác nhận (`ack`).
 
@@ -104,6 +107,23 @@ Trong hệ thống hiện tại có **4 loại `DeviceAlert` chính thức** (l�
 4. **Test `max_restarts_exceeded`:**
    - Mở Task Manager / PowerShell (Admin) và kill tiến trình `OGKAgent.exe` **3 lần liên tiếp** mỗi lần service recovery vừa khởi động lại (recovery SCM cấu hình tự khởi động lại, tối đa 3 lần trong 24h).
    - Khi vượt ngưỡng, Agent gửi `reason = "max_restarts_exceeded"` lên `POST /policy/disconnect/{device_id}` → Web Dashboard hiện banner **CẢNH BÁO NGẮT KẾT NỐI** tương ứng.
+
+5. **Test `tray_stopped` (End task Tray):**
+   - Trên máy trẻ (tài khoản Standard), mở Task Manager → tab Details → chọn `OGKAgentTray.exe` → **End task**.
+   - Sau khoảng **30–35 giây** Web hiện thẻ **CẢNH BÁO AN NINH**: *"Biểu tượng OpenGuard Kids trên … bị tắt (vd: End task trong Task Manager)…"* kèm dòng *"⚠️ Biểu tượng chưa chạy lại, máy đang không được quản lý"*.
+   - Mở lại Tray (bấm đúp `OGKAgentTray.exe` trong thư mục cài Agent, hoặc đăng xuất rồi đăng nhập lại) → trong ~10 giây thẻ đổi thành *"✅ Biểu tượng đã chạy lại lúc …, máy được quản lý trở lại"*; đếm giờ / chặn ứng dụng / lọc DNS hoạt động lại.
+   - Đối chứng: **đăng xuất** Windows rồi chờ 1 phút → **không** có thẻ mới.
+
+6. **Test `agent_unexpected_exit` (End task Service, cần tài khoản admin):**
+   - Task Manager (Run as administrator) → tab Details → `OGKAgent.exe` → **End task** (tài khoản Standard sẽ bị *Access denied* — đúng yêu cầu F5).
+   - SCM tự chạy lại sau 10 giây → trong ~15 giây Web hiện thẻ *"Dịch vụ OpenGuard Kids trên … bị tắt đột ngột (End task hoặc lỗi) và đã tự chạy lại."*; End task thêm lần nữa → cùng thẻ, *"Đã xảy ra 2 lần"*.
+   - Đối chứng: **Restart** máy bình thường → **không** có thẻ mới.
+
+7. **Test `offline_while_using` (tắt Wi-Fi / rút mạng):**
+   - Trên máy trẻ, tắt mạng (Hyper-V: Settings → Network Adapter → Not connected; hoặc tắt Wi-Fi). Web phụ huynh sau ~2 phút chỉ chuyển máy sang **Ngoại tuyến**, **chưa** có thẻ.
+   - Cho trẻ dùng máy liên tục **≥ 11 phút** (mở ứng dụng, di chuột), rồi bật mạng lại.
+   - Trong ~10 giây Web hiện thẻ *"… mất kết nối tới máy chủ từ … đến …, trong lúc đó trẻ vẫn dùng máy 11 phút …"*.
+   - Đối chứng: tắt mạng rồi **khóa máy** (Win+L) 15 phút → bật mạng → **không** có thẻ.
 
 ---
 

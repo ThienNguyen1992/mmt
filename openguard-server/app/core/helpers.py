@@ -16,6 +16,18 @@ def as_utc(dt: datetime) -> datetime:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
+def iso_utc(dt: datetime | None) -> str | None:
+    """Chuỗi ISO-8601 có múi giờ UTC (``+00:00``) để trình duyệt tự đổi sang giờ máy (UTC+7).
+
+    SQLite trả datetime không kèm tzinfo; ``isoformat()`` thẳng sẽ thiếu hậu tố múi giờ và
+    JavaScript hiểu đó là giờ địa phương nên Web hiển thị lệch 7 tiếng.
+
+    Ví dụ Input: datetime(2026, 12, 21, 2, 58)
+    Ví dụ Output: "2026-12-21T02:58:00+00:00"
+    """
+    return as_utc(dt).isoformat() if dt is not None else None
+
+
 def as_utc_optional(dt: datetime | None) -> datetime | None:
     """Chuẩn hóa đối tượng datetime về UTC và giữ nguyên None nếu đầu vào rỗng."""
     return as_utc(dt) if dt is not None else None

@@ -1,6 +1,9 @@
 from datetime import datetime
 
 WEEKLY_SLOTS = 7 * 48  # 336 slot 30 phút trong 1 tuần
+# Mặc định khi tạo policy mới: khóa ban đêm 22:00–06:00 (12 ô đầu + 4 ô cuối = B)
+DEFAULT_DAY_SCHEDULE = "B" * 12 + "A" * 32 + "B" * 4
+DEFAULT_WEEKLY_SCHEDULE = DEFAULT_DAY_SCHEDULE * 7
 
 
 def get_current_slot_index(now: datetime | None = None) -> int:

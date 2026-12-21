@@ -163,3 +163,22 @@ def test_agent_runtime_handle_device_removed_stops_wipes_and_uninstalls(tmp_path
     # Second call is a no-op (idempotent)
     rt.handle_device_removed()
     assert called == ["unlock", "stop", "wipe", "uninstall"]
+
+
+def test_self_uninstall_retries_and_wipes_program_files_and_program_data(monkeypatch):
+    from agent.service import install_service
+
+    monkeypatch.setattr(install_service, "is_installed_service", lambda _name="OGKAgent": True)
+    spawned = []
+    assert install_service.trigger_self_uninstall(spawner=lambda *a, **kw: spawned.append((a, kw)))
+    script = spawned[0][0][0][2]
+
+    # Thử xóa lại nhiều lần vì file exe còn khóa vài giây sau khi kill tiến trình
+    assert f"for /L %i in (1,1,{install_service.SELF_UNINSTALL_RMDIR_RETRIES})" in script
+    # Xóa cả thư mục cài đặt lẫn dữ liệu cục bộ (DB sự kiện, cấu hình, log, IPC)
+    assert 'rmdir /S /Q "%ProgramFiles%\\OpenGuardKids"' in script
+    assert 'rmdir /S /Q "%ProgramData%\\OpenGuardKids"' in script
+    # Chỉ xóa thư mục sau khi đã kill tiến trình Agent
+    assert script.index("taskkill /F /IM OGKAgent.exe") < script.index("rmdir /S /Q")
+    # Không đứng trong thư mục sắp xóa
+    assert spawned[0][1]["cwd"].lower().endswith("windows")

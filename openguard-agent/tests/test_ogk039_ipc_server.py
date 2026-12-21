@@ -11,6 +11,10 @@ from agent.tray.ipc_client import IPCClient
 def test_ipc_server_and_client_routes(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_config, "DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(agent_config, "IPC_DIR", str(tmp_path / "ipc"))
+    # Quy tắc "xin thêm giờ" phụ thuộc giờ trong ngày (sau 23:45 là 0 lần): cố định để test ổn định
+    from agent.shared_utils import request_limits
+
+    monkeypatch.setattr(request_limits, "max_extra_time_requests_for_time", lambda _dt: 3)
     agent_config.save_config({"device_id": "dev-039", "child_id": "child-039", "enrolled": True})
     local_store.init_schema()
     token = rotate_ipc_token()

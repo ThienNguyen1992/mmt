@@ -154,6 +154,8 @@ Trước khi quay thật, chạy thử riêng 3 điểm hay lệch:
 **Bước 3.4 — Xác nhận Agent hoạt động**
 - *Làm gì:* `sc query OGKAgent` (hoặc `services.msc`); nhìn khay hệ thống; sang Web Tổng quan.
 - *Phải thấy:* service `RUNNING`, icon khiên trong khay hệ thống, thiết bị hiện **Trực tuyến** trên Web. Từ đây mở 2 cửa sổ PowerShell Admin đã chuẩn bị ở mục 0.3.
+- *Thêm 15 giây (PAR-POL-10):* mở **Chính sách** của máy vừa ghép → đã có **phiên bản 1**, Ngày thường **90** / Cuối tuần **120** phút và nhóm chặn theo độ tuổi, dù phụ huynh chưa lưu gì. Tooltip Tray cũng đếm theo đúng 90 phút.
+- *Nói:* "Vừa ghép đôi là máy có ngay chính sách mặc định gắn với trẻ, không có khoảng trống không được bảo vệ."
 
 **Bước 3.5 — Bảo mật cục bộ (phần ẩn, quay nhanh ~2 phút)**
 1. **ACL:** mở CMD bằng tài khoản **Standard User** → `dir C:\ProgramData\OpenGuardKids\data` → `Access is denied`. Sau đó PowerShell Admin: `icacls C:\ProgramData\OpenGuardKids\data` → chỉ `SYSTEM` và `Administrators`. *(AG-INS-04)*
@@ -179,7 +181,7 @@ Trước khi quay thật, chạy thử riêng 3 điểm hay lệch:
 - *Phải thấy:* tooltip kiểu **"Còn 45 phút 7 giây"**; số giây trong cửa sổ cập nhật **mỗi giây**. Cùng lúc chạy `st` ở PowerShell cho thấy `quota_used_sec`, `quota_remaining_min`, `online`, `is_locked`. *(AG-TRAY-02/03)*
 
 **Bước 4.3 — `Win + L` dừng đếm giờ**
-- *Làm gì:* Chạy `st` ghi `quota_used_sec = X`. Bấm **`Win + L`** trong VM, đợi **30 giây** (có đồng hồ góc màn hình), mở khóa lại, chạy `st` lần nữa.
+- *Làm gì:* Chạy `st` ghi `quota_used_sec = X`. Khóa phiên trong VM (Hyper-V không nhận `Win + L`: dùng Start → bấm tên tài khoản → **Lock**, hoặc menu **Action → Ctrl+Alt+Delete → Lock**), đợi **30 giây** (có đồng hồ góc màn hình), mở khóa lại, chạy `st` lần nữa.
 - *Phải thấy:* `quota_used_sec` **gần như không đổi** (chênh tối đa 1 tick ~5s lúc bấm). *(AG-ENF-02)*
 - *Nói:* "Khóa màn hình thì không tính thời gian dùng máy."
 
@@ -371,6 +373,7 @@ fetch("/reports/<ID_BE_KHAC>/daily", {credentials:"include"}).then(r => console.
 **Bước 12.2 — Xóa máy**
 - *Làm gì:* Tổng quan → **Xóa máy** trên thiết bị VM. Để sẵn `services.msc`, thư mục cài Agent, `agent.log` trong VM.
 - *Phải thấy:* trong ≤ 20s heartbeat nhận `401` kèm `X-Device-Revoked: 1`; Agent **mở khóa máy** nếu đang khóa, dừng worker, xóa dữ liệu, **gỡ service `OGKAgent`** và tự xóa cài đặt; DNS Windows được khôi phục (`ipconfig /all`) và các rule `OpenGuardKids_*` bị xóa. *(AG-PROT-04, AG-NET-07)*
+- *Phải thấy thêm:* sau tối đa ~30s hai thư mục `C:\Program Files\OpenGuardKids` và `C:\ProgramData\OpenGuardKids` **biến mất hoàn toàn** (Agent thử xóa lại cho tới khi file `.exe` nhả khóa); trên Web, lịch sử web/app của máy đó bị xóa nên cài lại bằng mã mới là trắng như ban đầu.
 
 ---
 

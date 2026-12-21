@@ -1,6 +1,6 @@
-# Phân vùng 1 — Child View (Web): Happy Cases & Demo Báo cáo Đồ án (`CV-DEMO-01`..`07`)
+# Phân vùng 1 — Child View (Web): Happy Cases & Demo Báo cáo Đồ án (`CV-DEMO-01`..`09`)
 
-> **Phân vùng:** **Bắt buộc chạy khi Demo / Quay clip Báo cáo Đồ án** · **Số lượng:** `7 / 10` test case tối đa  
+> **Phân vùng:** **Bắt buộc chạy khi Demo / Quay clip Báo cáo Đồ án** · **Số lượng:** `9 / 10` test case tối đa  
 > **Xem tiếp Phân vùng 2 (Edge Cases — Có thể Skip):** [tc_child_view_02_edge_cases.md](./tc_child_view_02_edge_cases.md)  
 > **URL giao diện:** `http://localhost:5173` · **API:** `/auth/child-view-code`, `/auth/child-login`, `/reports/{id}/*`, `/rewards`, `/audit`
 
@@ -40,7 +40,7 @@
 | **Điều kiện tiên quyết** | - Đang ở phiên `child-view` của **Bé An** (`CV-DEMO-01`).<br>- Bé An có dữ liệu sự kiện mẫu (từ `seed_demo_data.py` hoặc Agent sync lên); thiết bị có Policy mặc định hoặc đã có chỉnh sửa. |
 | **Dữ liệu kiểm thử** | - **Phiên:** `child-view` (Bé An) |
 | **Các bước thực hiện** | 1. Tại tab **Hôm nay em đã dùng gì**, quan sát thẻ `KidTodayCard` ở trên cùng.<br>2. Cuộn xuống xem biểu đồ cột **7 ngày qua em dùng máy bao nhiêu?** (`UsageBarChart`).<br>3. Cuộn xuống thẻ **Luật hiện tại & Lịch sử thay đổi** (`KidRulesCard`). |
-| **Kết quả mong đợi** | - `KidTodayCard` diễn đạt thời lượng hôm nay, trang web hay mở và số lượt bị chặn bằng câu chữ tự nhiên dễ hiểu cho trẻ.<br>- Biểu đồ 7 ngày hiển thị đủ 7 cột theo ngày Việt Nam (tô sáng ngày hôm nay).<br>- `KidRulesCard` **luôn hiển thị mục `Luật hiện tại đang áp dụng`** (giờ ngày thường/cuối tuần, lịch tuần, nhóm web/app đang chặn, SafeSearch) dù bố mẹ chưa đổi luật bao giờ, và hiện tiếp **Lịch sử thay đổi gần đây** bên dưới nếu có chỉnh sửa. |
+| **Kết quả mong đợi** | - `KidTodayCard` diễn đạt thời lượng hôm nay, trang web hay mở và số lượt bị chặn bằng câu chữ tự nhiên dễ hiểu cho trẻ.<br>- Thời lượng tổng và của từng ứng dụng hiện **giờ phút giây** giống Tray (ví dụ `1 giờ 15 phút 30 giây`; dưới 1 phút chỉ hiện `45 giây`).<br>- Biểu đồ 7 ngày hiển thị đủ 7 cột theo ngày Việt Nam (tô sáng ngày hôm nay).<br>- `KidRulesCard` **luôn hiển thị mục `Luật hiện tại đang áp dụng`** (giờ ngày thường/cuối tuần, lịch tuần, nhóm web/app đang chặn, SafeSearch) dù bố mẹ chưa đổi luật bao giờ, và hiện tiếp **Lịch sử thay đổi gần đây** bên dưới nếu có chỉnh sửa. |
 | **Kết quả thực tế** | *(Chưa chạy — điền khi thực hiện kiểm thử)* |
 | **Trạng thái** | `Not Run` |
 
@@ -66,11 +66,11 @@
 | Trường thông tin | Nội dung |
 | --- | --- |
 | **Test Case ID** | `CV-DEMO-04` |
-| **Tiêu đề / Tóm tắt** | Trẻ xem danh sách nhiệm vụ bố mẹ giao, nhập ghi chú ngắn và bấm "Con đã làm xong" |
+| **Tiêu đề / Tóm tắt** | Trẻ xem danh sách nhiệm vụ bố mẹ giao, bấm **Làm**, nhập ghi chú ngắn rồi bấm **Hoàn thành** |
 | **Điều kiện tiên quyết** | - Phụ huynh (`phuhuynh.demo@example.com` / `DemoPassword123!`) đã giao trước 1 nhiệm vụ cho Bé An ở tab **Nhiệm vụ thưởng giờ** (ví dụ: *"Làm xong 5 bài Toán"*, `+15 phút`, trạng thái `assigned`).<br>- Đang đăng nhập phiên `child-view` của Bé An. |
 | **Dữ liệu kiểm thử** | - **Phiên:** `child-view` (Bé An)<br>- **Ghi chú của trẻ:** `Con đã làm xong hết rồi ạ!` |
-| **Các bước thực hiện** | 1. Trong phiên `child-view`, bấm tab **Nhiệm vụ thưởng giờ**.<br>2. Kiểm tra trên trang không có form **Giao nhiệm vụ mới** của phụ huynh.<br>3. Nhập ghi chú `Con đã làm xong hết rồi ạ!` vào nhiệm vụ đang chờ → bấm **Con đã làm xong** (`POST /rewards/{task_id}/submit`). |
-| **Kết quả mong đợi** | - `POST /rewards/{task_id}/submit` trả `HTTP 200` (`status: "completed_pending"`).<br>- Hiện toast: `"Đã báo hoàn thành! Đang chờ bố mẹ duyệt."`.<br>- Nhiệm vụ chuyển sang nhãn **Chờ phụ huynh duyệt** (không có nút Duyệt / Từ chối / Xóa của phụ huynh).<br>- Phụ huynh thấy hành động **Trẻ báo xong nhiệm vụ** (`submit_reward_task`) trong Nhật ký Audit. |
+| **Các bước thực hiện** | 1. Trong phiên `child-view`, bấm tab **Nhiệm vụ thưởng giờ**.<br>2. Kiểm tra trên trang không có form **Giao nhiệm vụ mới** của phụ huynh.<br>3. Ở nhiệm vụ **Mới giao**, bấm **Làm** (`POST /rewards/{task_id}/child-action`, `action: "accept"`).<br>4. Nhập ghi chú `Con đã làm xong hết rồi ạ!` → bấm **Hoàn thành** (`action: "complete"`) → bấm OK. |
+| **Kết quả mong đợi** | - Sau bước 3: nhãn **Trẻ đang làm**, nút đổi thành **Hoàn thành / Bỏ qua**.<br>- Sau bước 4: `HTTP 200` (`status: "completed_pending"`), toast `"Đã báo hoàn thành! Đang chờ bố mẹ duyệt."`, nhãn **Trẻ báo xong — chờ duyệt**.<br>- Trẻ không có nút Duyệt / Không duyệt / Xóa của phụ huynh.<br>- Nhật ký Audit có **Trẻ nhận làm nhiệm vụ** và **Trẻ báo hoàn thành nhiệm vụ**. |
 | **Kết quả thực tế** | *(Chưa chạy — điền khi thực hiện kiểm thử)* |
 | **Trạng thái** | `Not Run` |
 
@@ -116,5 +116,35 @@
 | **Dữ liệu kiểm thử** | - **Phụ huynh:** `phuhuynh.demo@example.com` / `DemoPassword123!`<br>- **Trẻ:** Phiên `child-view` của Bé An |
 | **Các bước thực hiện** | 1. Ở cửa sổ Phụ huynh, mở **Báo cáo** của Bé An.<br>2. Ở cửa sổ Trẻ em, mở **Hôm nay em đã dùng gì** → bấm **Xem báo cáo chi tiết như bố mẹ**.<br>3. So sánh Tổng phút hôm nay, Top App, Top Domain và số lượt chặn giữa 2 màn hình. |
 | **Kết quả mong đợi** | - Hai màn hình cùng gọi các API `/reports/{child_id}/*` nên số phút hôm nay, Top App, Top Domain và danh sách bị chặn **khớp hoàn toàn 100%** (trẻ và bố mẹ nhìn thấy cùng một sự thật, không giấu dữ liệu). |
+| **Kết quả thực tế** | *(Chưa chạy — điền khi thực hiện kiểm thử)* |
+| **Trạng thái** | `Not Run` |
+
+---
+
+### CV-DEMO-08 — Nhiệm vụ trên máy trẻ (Tray): thông báo → Làm → Hoàn thành → bố mẹ duyệt tùy số phút
+
+| Trường thông tin | Nội dung |
+| --- | --- |
+| **Test Case ID** | `CV-DEMO-08` |
+| **Tiêu đề / Tóm tắt** | Bố mẹ giao nhiệm vụ trên Web, máy trẻ hiện thông báo; trẻ thao tác trong mục **Nhiệm vụ của em** của Tray; bố mẹ tải lại Web và duyệt với số phút tự chọn |
+| **Điều kiện tiên quyết** | - VM máy trẻ đã cài Agent bản mới (có mục **Nhiệm vụ của em** trên menu biểu tượng khiên) và đang online.<br>- Phụ huynh đăng nhập Web. |
+| **Dữ liệu kiểm thử** | - **Nhiệm vụ:** `Dọn phòng`, `+15 phút`<br>- **Số phút khi duyệt:** `20` |
+| **Các bước thực hiện** | 1. Web phụ huynh → **Nhiệm vụ thưởng giờ** → giao `Dọn phòng` +15 phút cho Bé An.<br>2. Trên VM, chờ thông báo **"🎯 Bố mẹ giao nhiệm vụ mới"** (vài giây nếu WebSocket đang nối, tối đa ~30 giây).<br>3. Chuột phải biểu tượng khiên → **Nhiệm vụ của em** → ở thẻ `Dọn phòng` bấm **Làm**.<br>4. Bấm **Hoàn thành** → **Yes**.<br>5. Web phụ huynh bấm **Tải lại**; ở dòng `Dọn phòng` đổi ô số phút thành `20` → bấm **Duyệt & Thưởng**.<br>6. Trên VM mở lại **Nhiệm vụ của em** và xem thời gian còn lại trên Tray. |
+| **Kết quả mong đợi** | - Bước 2: thông báo có tên nhiệm vụ và "thưởng 15 phút".<br>- Bước 3: thẻ đổi sang **⏳ Em đang làm**, nút **Hoàn thành / Bỏ qua**; Web phụ huynh (sau Tải lại) thấy **Trẻ đang làm** và **không có nút Xóa**.<br>- Bước 4: thẻ **📨 Đã báo xong, chờ bố mẹ duyệt**.<br>- Bước 5: `POST /rewards/{id}/review` với `reward_minutes: 20` trả `HTTP 200`, nhãn **Đã thưởng +20p**.<br>- Bước 6: thẻ **✅ Bố mẹ đã duyệt +20 phút**; thời gian còn lại của trẻ tăng 20 phút. |
+| **Kết quả thực tế** | *(Chưa chạy — điền khi thực hiện kiểm thử)* |
+| **Trạng thái** | `Not Run` |
+
+---
+
+### CV-DEMO-09 — Từ chối / Bỏ qua nhiệm vụ & chỉ xóa được nhiệm vụ Mới giao
+
+| Trường thông tin | Nội dung |
+| --- | --- |
+| **Test Case ID** | `CV-DEMO-09` |
+| **Tiêu đề / Tóm tắt** | Trẻ từ chối hoặc bỏ qua thì Web hiện **Trẻ từ chối / bỏ qua** và giữ lại để lưu vết; bố mẹ chỉ xóa được nhiệm vụ **Mới giao**, khi đó trẻ thấy **Bố mẹ đã hủy** |
+| **Điều kiện tiên quyết** | Như `CV-DEMO-08`. |
+| **Dữ liệu kiểm thử** | - Nhiệm vụ A: `Rửa bát`<br>- Nhiệm vụ B: `Đọc sách`<br>- Nhiệm vụ C: `Tưới cây` |
+| **Các bước thực hiện** | 1. Giao 3 nhiệm vụ A, B, C.<br>2. Trên Tray: A bấm **Từ chối** → Yes. B bấm **Làm** rồi **Bỏ qua** → Yes. C không bấm gì.<br>3. Web phụ huynh bấm **Tải lại**.<br>4. Bấm **Xóa** ở C → OK.<br>5. Trên VM mở lại **Nhiệm vụ của em**. |
+| **Kết quả mong đợi** | - Bước 3: A và B có nhãn **Trẻ từ chối / bỏ qua**, **không có nút Xóa** (hiện dòng "Trẻ đã phản hồi, giữ lại để lưu vết"); chỉ C (**Mới giao**) có nút **Xóa**.<br>- Bước 4: C biến khỏi danh sách của phụ huynh; VM hiện thông báo **"🗑️ Bố mẹ đã hủy nhiệm vụ"**. A và B vẫn còn trên Web.<br>- Bước 5: Tray giữ lịch sử: A, B **🙅 Em đã từ chối / bỏ qua**, C **🗑️ Bố mẹ đã hủy**, không còn nút bấm.<br>- Gọi thẳng `DELETE /rewards/{id}` cho nhiệm vụ khác **Mới giao** trả `409`. |
 | **Kết quả thực tế** | *(Chưa chạy — điền khi thực hiện kiểm thử)* |
 | **Trạng thái** | `Not Run` |

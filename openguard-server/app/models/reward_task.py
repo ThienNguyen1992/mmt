@@ -21,10 +21,14 @@ class RewardTask(Base):
     title = Column(String(160), nullable=False)
     description = Column(Text, nullable=True)
     reward_minutes = Column(Integer, default=15, nullable=False)
-    # Trạng thái: "assigned" | "completed_pending" | "approved" | "rejected"
+    # Trạng thái: "assigned" (mới giao) | "in_progress" (trẻ bấm Làm) | "declined" (trẻ từ chối
+    # hoặc bỏ qua) | "completed_pending" (trẻ báo xong, chờ duyệt) | "approved" | "rejected"
+    # | "cancelled" (bố mẹ xóa khi trẻ chưa nhận làm)
     status = Column(String(32), default="assigned", nullable=False)
     child_note = Column(Text, nullable=True)
     parent_note = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
     completed_at = Column(DateTime(timezone=True), nullable=True)
     reviewed_at = Column(DateTime(timezone=True), nullable=True)
+    # Xóa mềm: phụ huynh ẩn nhiệm vụ khỏi danh sách của mình, trẻ vẫn thấy trong lịch sử
+    deleted_at = Column(DateTime(timezone=True), nullable=True)

@@ -23,11 +23,13 @@ export default function AdminPage() {
 
   const [parentEmail, setParentEmail] = useState("");
   const [parentPassword, setParentPassword] = useState("");
+  const [parentErrors, setParentErrors] = useState({ email: "", password: "" });
   const [creatingParent, setCreatingParent] = useState(false);
 
   const [selectedParentId, setSelectedParentId] = useState("");
   const [childName, setChildName] = useState("");
   const [childAgeGroup, setChildAgeGroup] = useState("6-11");
+  const [childErrors, setChildErrors] = useState({ parentId: "", childName: "" });
   const [creatingChild, setCreatingChild] = useState(false);
   const [unlockingId, setUnlockingId] = useState("");
   const [page, setPage] = useState(1);
@@ -64,16 +66,45 @@ export default function AdminPage() {
 
   async function handleCreateParent(e) {
     e.preventDefault();
+    const trimmedEmail = parentEmail.trim();
+    const nextErrors = { email: "", password: "" };
+
+    if (!trimmedEmail) {
+      nextErrors.email = t("errEmailRequired");
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      nextErrors.email = t("errEmailInvalid");
+    }
+
+    if (!parentPassword) {
+      nextErrors.password = t("errPasswordRequired");
+    } else if (parentPassword.length < 10) {
+      nextErrors.password = t("errPasswordTooShort", { n: parentPassword.length });
+    }
+
+    if (nextErrors.email || nextErrors.password) {
+      setParentErrors(nextErrors);
+      return;
+    }
+
+    setParentErrors({ email: "", password: "" });
     setCreatingParent(true);
     try {
-      const created = await api.adminCreateParent(parentEmail.trim(), parentPassword);
+      const created = await api.adminCreateParent(trimmedEmail, parentPassword);
       setParentEmail("");
       setParentPassword("");
       setToast({ kind: "ok", text: t("adminParentCreated", { email: created.email }) });
       await loadParents();
       setSelectedParentId(created.id);
     } catch (err) {
-      setToast({ kind: "error", text: err.message });
+      const msg = String(err.message || "");
+      const lower = msg.toLowerCase();
+      if (lower.includes("email")) {
+        setParentErrors({ email: msg, password: "" });
+      } else if (lower.includes("mật khẩu") || lower.includes("password")) {
+        setParentErrors({ email: "", password: msg });
+      } else {
+        setToast({ kind: "error", text: msg });
+      }
     } finally {
       setCreatingParent(false);
     }
@@ -81,15 +112,27 @@ export default function AdminPage() {
 
   async function handleCreateChild(e) {
     e.preventDefault();
+    const trimmedName = childName.trim();
+    const nextErrors = { parentId: "", childName: "" };
+
     if (!selectedParentId) {
-      setToast({ kind: "error", text: t("adminPickParentFirst") });
+      nextErrors.parentId = t("adminPickParentFirst");
+    }
+    if (!trimmedName) {
+      nextErrors.childName = t("errChildNameRequired");
+    }
+
+    if (nextErrors.parentId || nextErrors.childName) {
+      setChildErrors(nextErrors);
       return;
     }
+
+    setChildErrors({ parentId: "", childName: "" });
     setCreatingChild(true);
     try {
       const created = await api.adminCreateChild(
         selectedParentId,
-        childName.trim(),
+        trimmedName,
         childAgeGroup
       );
       setChildName("");
@@ -104,7 +147,7 @@ export default function AdminPage() {
       });
       await loadParents();
     } catch (err) {
-      setToast({ kind: "error", text: err.message });
+      setChildErrors({ parentId: "", childName: err.message });
     } finally {
       setCreatingChild(false);
     }
@@ -179,30 +222,47 @@ export default function AdminPage() {
             <h3>{t("adminCreateParent")}</h3>
             <p className="muted-sm">{t("adminCreateParentHint")}</p>
           </div>
-          <form onSubmit={handleCreateParent} className="auth-form">
+          <form onSubmit={handleCreateParent} className="auth-form" noValidate>
             <label>
               {t("adminParentEmail")}
               <input
-                className="input"
+                className={`input${parentErrors.email ? " input-error" : ""}`}
                 type="email"
                 autoComplete="off"
-                placeholder="phuhuynh.moi@example.com"
+                placeholder="phuhuynh@example.com"
                 value={parentEmail}
-                onChange={(e) => setParentEmail(e.target.value)}
-                required
+                onChange={(e) => {
+                  setParentEmail(e.target.value);
+                  if (parentErrors.email) {
+                    setParentErrors((prev) => ({ ...prev, email: "" }));
+                  }
+                }}
               />
+              {parentErrors.email && (
+                <span className="field-error" role="alert">
+                  {parentErrors.email}
+                </span>
+              )}
             </label>
             <label>
               {t("adminInitialPassword")}
               <input
-                className="input"
+                className={`input${parentErrors.password ? " input-error" : ""}`}
                 type="password"
                 autoComplete="new-password"
-                minLength={10}
                 value={parentPassword}
-                onChange={(e) => setParentPassword(e.target.value)}
-                required
+                onChange={(e) => {
+                  setParentPassword(e.target.value);
+                  if (parentErrors.password) {
+                    setParentErrors((prev) => ({ ...prev, password: "" }));
+                  }
+                }}
               />
+              {parentErrors.password && (
+                <span className="field-error" role="alert">
+                  {parentErrors.password}
+                </span>
+              )}
             </label>
             <button className="btn" type="submit" disabled={creatingParent}>
               {creatingParent ? t("adminCreating") : t("adminCreateParentBtn")}
@@ -215,14 +275,18 @@ export default function AdminPage() {
             <h3>{t("adminCreateChild")}</h3>
             <p className="muted-sm">{t("adminCreateChildHint")}</p>
           </div>
-          <form onSubmit={handleCreateChild} className="auth-form">
+          <form onSubmit={handleCreateChild} className="auth-form" noValidate>
             <label>
               {t("adminPickParent")}
               <select
-                className="input"
+                className={`input${childErrors.parentId ? " input-error" : ""}`}
                 value={selectedParentId}
-                onChange={(e) => setSelectedParentId(e.target.value)}
-                required
+                onChange={(e) => {
+                  setSelectedParentId(e.target.value);
+                  if (childErrors.parentId) {
+                    setChildErrors((prev) => ({ ...prev, parentId: "" }));
+                  }
+                }}
               >
                 {parents.length === 0 ? (
                   <option value="">{t("adminNoParents")}</option>
@@ -234,17 +298,31 @@ export default function AdminPage() {
                   ))
                 )}
               </select>
+              {childErrors.parentId && (
+                <span className="field-error" role="alert">
+                  {childErrors.parentId}
+                </span>
+              )}
             </label>
             <label>
               {t("adminChildName")}
               <input
-                className="input"
+                className={`input${childErrors.childName ? " input-error" : ""}`}
                 placeholder={t("adminChildNamePh")}
                 maxLength={100}
                 value={childName}
-                onChange={(e) => setChildName(e.target.value)}
-                required
+                onChange={(e) => {
+                  setChildName(e.target.value);
+                  if (childErrors.childName) {
+                    setChildErrors((prev) => ({ ...prev, childName: "" }));
+                  }
+                }}
               />
+              {childErrors.childName && (
+                <span className="field-error" role="alert">
+                  {childErrors.childName}
+                </span>
+              )}
             </label>
             <label>
               {t("adminAgeGroup")}
@@ -309,23 +387,26 @@ export default function AdminPage() {
                       </td>
                       <td>{new Date(p.created_at).toLocaleDateString(locale)}</td>
                       <td className="col-status">
-                        {p.locked ? (
-                          <div className="row-actions col-status-actions">
-                            <span className="badge badge-deny">{t("adminStatusLocked")}</span>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              disabled={unlockingId === p.id}
-                              onClick={() => handleUnlock(p)}
-                            >
-                              {t("adminUnlock")}
-                            </button>
-                          </div>
-                        ) : p.must_change_password ? (
-                          <span className="chip chip-amber">{t("adminStatusMustChange")}</span>
-                        ) : (
-                          <span className="chip chip-accent">{t("adminStatusActive")}</span>
-                        )}
+                        <div className="row-actions col-status-actions">
+                          {p.locked ? (
+                            <>
+                              <span className="badge badge-deny">{t("adminStatusLocked")}</span>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                disabled={unlockingId === p.id}
+                                onClick={() => handleUnlock(p)}
+                              >
+                                {t("adminUnlock")}
+                              </button>
+                            </>
+                          ) : (
+                            <span className="chip chip-accent">{t("adminStatusActive")}</span>
+                          )}
+                          {p.must_change_password && (
+                            <span className="chip chip-amber">{t("adminStatusMustChange")}</span>
+                          )}
+                        </div>
                       </td>
                       <td>
                         {!p.children || p.children.length === 0 ? (

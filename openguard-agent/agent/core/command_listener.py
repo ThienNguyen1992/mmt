@@ -39,6 +39,7 @@ class CommandListener(threading.Thread):
         on_unlock: Callable[[dict], None] | None = None,
         on_add_minutes: Callable[[int, dict], None] | None = None,
         on_wipe_local_cache: Callable[[dict], None] | None = None,
+        on_reward_tasks_changed: Callable[[dict], None] | None = None,
         initial_backoff_sec: float = 2.0,
         max_backoff_sec: float = 60.0,
         ping_interval: int = 25,
@@ -63,6 +64,7 @@ class CommandListener(threading.Thread):
         self.on_unlock = on_unlock
         self.on_add_minutes = on_add_minutes
         self.on_wipe_local_cache = on_wipe_local_cache
+        self.on_reward_tasks_changed = on_reward_tasks_changed
         self.initial_backoff_sec = initial_backoff_sec
         self.max_backoff_sec = max_backoff_sec
         self.ping_interval = ping_interval
@@ -161,6 +163,10 @@ class CommandListener(threading.Thread):
         if cmd_type == "wipe_local_cache":
             if self.on_wipe_local_cache:
                 self.on_wipe_local_cache(cmd)
+            return True
+        if cmd_type in ("reward_task_new", "reward_task_cancelled"):
+            if self.on_reward_tasks_changed:
+                self.on_reward_tasks_changed(cmd)
             return True
 
         logger.warning("Nhận loại lệnh WebSocket không hỗ trợ: %s", cmd_type)

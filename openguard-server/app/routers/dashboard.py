@@ -6,6 +6,7 @@ import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.csrf import csrf_protect, verify_csrf_token
@@ -17,13 +18,14 @@ from app.core.dashboard_auth import (
     get_viewer_allow_password_change,
 )
 from app.core.deps import get_current_parent
-from app.core.helpers import as_utc, get_client_ip, get_owned_device
+from app.core.helpers import as_utc, get_client_ip, get_owned_device, iso_utc
 from app.database import get_db
 from app.models.audit import AuditLog
 from app.models.child import Child, has_duplicate_child_name
 from app.models.child_request import ChildRequest
 from app.models.device import Device
 from app.models.device_alert import DeviceAlert
+from app.models.enrollment import EnrollmentCode
 from app.models.misc import Session as SessionModel
 from app.models.parent import Parent
 from app.schemas.policy import PolicyContent
@@ -36,6 +38,17 @@ router = APIRouter(tags=["dashboard"])
 
 
 # Bước 1: Trả về False nếu last_seen_at là None
+def _parse_detail(raw: str | None) -> dict | None:
+    """Đọc detail_json của cảnh báo; hỏng hoặc trống thì trả None."""
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
 # Bước 2: Chuẩn hóa last_seen_at sang UTC và kiểm tra khoảng cách tới now <= ONLINE_THRESHOLD_SEC.
 def _is_device_online(last_seen_at: datetime | None, now: datetime) -> bool:
     """Kiểm tra thiết bị có đang online dựa vào dấu thời gian heartbeat gần nhất.
@@ -127,6 +140,7 @@ def api_overview(
             db.commit()
 
     devices_by_child: dict[str, list[Device]] = {cid: [] for cid in child_ids}
+    active_enroll_by_child: dict[str, dict[str, object]] = {}
     if child_ids:
         for dev in (
             db.query(Device)
@@ -134,6 +148,27 @@ def api_overview(
             .all()
         ):
             devices_by_child[dev.child_id].append(dev)
+        if viewer.role == "parent":
+            enroll_rows = (
+                db.query(EnrollmentCode)
+                .filter(
+                    EnrollmentCode.parent_id == viewer.parent_id,
+                    EnrollmentCode.child_id.in_(child_ids),
+                    EnrollmentCode.used == False,  # noqa: E712
+                )
+                .order_by(EnrollmentCode.created_at.desc())
+                .all()
+            )
+            for row in enroll_rows:
+                if row.child_id in active_enroll_by_child:
+                    continue
+                exp = as_utc(row.expires_at)
+                if exp > now:
+                    active_enroll_by_child[row.child_id] = {
+                        "code": row.code,
+                        "expires_at": iso_utc(exp),
+                        "expires_in_sec": max(0, int((exp - now).total_seconds())),
+                    }
 
     items = []
     for child in children:
@@ -143,12 +178,14 @@ def api_overview(
                 "id": child.id,
                 "name": child.name,
                 "age_group": child.age_group,
+                "active_enrollment_code": active_enroll_by_child.get(child.id),
                 "devices": [
                     {
                         "id": d.id,
                         "name": d.name,
                         "is_active": d.is_active,
                         "is_online": d.is_active and _is_device_online(d.last_seen_at, now),
+                        "is_locked": bool(d.is_locked),
                     }
                     for d in devices
                 ],
@@ -182,7 +219,7 @@ def _fetch_unread_alerts(db: Session, child_ids: list[str]) -> list[dict]:
             DeviceAlert.acknowledged == False,  # noqa: E712
             Device.is_active == True,  # noqa: E712
         )
-        .order_by(DeviceAlert.created_at.desc())
+        .order_by(func.coalesce(DeviceAlert.last_occurred_at, DeviceAlert.created_at).desc())
         .limit(20)
         .all()
     )
@@ -199,6 +236,10 @@ def _fetch_unread_alerts(db: Session, child_ids: list[str]) -> list[dict]:
                 "alert_type": alert.alert_type,
                 "message": alert.message,
                 "created_at": ts.isoformat(),
+                "occurrences": int(alert.occurrences or 1),
+                "last_occurred_at": iso_utc(alert.last_occurred_at) or ts.isoformat(),
+                "reconnected_at": iso_utc(alert.reconnected_at),
+                "detail": _parse_detail(alert.detail_json),
             }
         )
     return result

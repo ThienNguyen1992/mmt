@@ -125,12 +125,28 @@ async def send_emergency_command(
     if command.get("type") not in ALLOWED_EMERGENCY_COMMANDS:
         raise HTTPException(status_code=422, detail="Loại lệnh khẩn không hợp lệ")
 
+    if command.get("type") == "unlock" and not device.is_locked:
+        raise HTTPException(
+            status_code=409,
+            detail="Thiết bị hiện không bị khóa (đang mở bình thường).",
+        )
+    if command.get("type") == "lock_now" and device.is_locked:
+        raise HTTPException(
+            status_code=409,
+            detail="Thiết bị hiện đang bị khóa rồi.",
+        )
+
     payload = dict(command)
     if payload.get("type") == "unlock" and "minutes" not in payload:
         payload["minutes"] = settings.unlock_default_extra_minutes
     payload["issued_at"] = datetime.now(timezone.utc).isoformat()
     # Thiết bị offline -> xếp hàng, giao qua WebSocket khi kết nối lại hoặc qua Heartbeat
     sent = await manager.enqueue_or_send_command(device_id, payload)
+    if sent:
+        if payload.get("type") == "lock_now":
+            device.is_locked = True
+        elif payload.get("type") == "unlock":
+            device.is_locked = False
 
     ip = get_client_ip(request)
     db.add(

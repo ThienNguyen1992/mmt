@@ -19,6 +19,31 @@ HEARTBEAT_TIMEOUT_SEC = 30.0
 CHECK_INTERVAL_SEC = 5.0
 
 
+def has_active_user_session() -> bool:
+    """Có người dùng đang đăng nhập (phiên Active) hay không.
+
+    Tray chết khi trẻ đăng xuất hoặc lúc máy còn ở màn hình đăng nhập là bình thường, không
+    phải bị End task, nên không báo phụ huynh. Không đọc được thì coi như có (báo an toàn hơn).
+
+    Ví dụ Output: True (trẻ đang đăng nhập) / False (màn hình đăng nhập, đã đăng xuất)
+    """
+    try:
+        import win32ts  # pyright: ignore[reportMissingModuleSource,reportMissingImports]
+    except ImportError:
+        return True
+    try:
+        server = win32ts.WTS_CURRENT_SERVER_HANDLE
+        for sess in win32ts.WTSEnumerateSessions(server):
+            if sess.get("State") != win32ts.WTSActive:
+                continue
+            user = win32ts.WTSQuerySessionInformation(server, sess["SessionId"], win32ts.WTSUserName)
+            if user:
+                return True
+        return False
+    except Exception:
+        return True
+
+
 class TrayWatchdog:
     """Theo dõi heartbeat của Tray UI trong User Session và dừng cưỡng chế nếu Tray bị tắt."""
 
@@ -30,6 +55,7 @@ class TrayWatchdog:
         check_interval_sec: float = CHECK_INTERVAL_SEC,
         time_fn: Callable[[], float] | None = None,
         heartbeat_ts_fn: Callable[[], float] | None = None,
+        user_session_fn: Callable[[], bool] | None = None,
     ) -> None:
         """Khởi tạo TrayWatchdog với thời gian ân hạn, ngưỡng timeout và chu kỳ kiểm tra.
 
@@ -42,6 +68,9 @@ class TrayWatchdog:
         self.check_interval_sec = float(check_interval_sec)
         self._time_fn = time_fn or time.time
         self._heartbeat_ts_fn = heartbeat_ts_fn or get_last_tray_heartbeat
+        self._user_session_fn = user_session_fn or has_active_user_session
+        # Đã báo phụ huynh "Tray bị tắt" cho sự cố đang diễn ra chưa
+        self._alerted = False
 
         self._started_at: float = float(self._time_fn())
         self._triggered = False
@@ -67,10 +96,31 @@ class TrayWatchdog:
                     self.timeout_sec,
                 )
                 self.runtime.stop_enforcement_only()
+                # Chỉ báo khi trẻ vẫn đang đăng nhập (Tray chết giữa phiên = bị End task/tắt),
+                # không báo lúc đăng xuất hay màn hình đăng nhập.
+                if last_hb > 0.0 and self._user_session_fn():
+                    self._alerted = True
+                    self._call_runtime("on_tray_lost")
             return True
 
+        if self._triggered:
+            logger.warning("Tray UI đã chạy lại — bật lại giám sát.")
+            self._call_runtime("resume_enforcement")
+            if self._alerted:
+                self._call_runtime("on_tray_resumed")
         self._triggered = False
+        self._alerted = False
         return False
+
+    def _call_runtime(self, name: str) -> None:
+        """Gọi một hàm của runtime nếu có, không để lỗi làm dừng watchdog."""
+        fn = getattr(self.runtime, name, None)
+        if fn is None:
+            return
+        try:
+            fn()
+        except Exception as exc:
+            logger.warning("TrayWatchdog gọi %s lỗi: %s", name, exc)
 
     def start(self) -> None:
         """Khởi động luồng nền giám sát tín hiệu heartbeat từ Tray UI."""

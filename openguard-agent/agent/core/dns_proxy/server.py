@@ -15,6 +15,7 @@ from agent.core.dns_proxy.blocklist_loader import (
 from agent.core.dns_proxy.dns_packet import (
     DNSMessage,
     DNSParseError,
+    build_nxdomain_response,
     build_servfail_response,
     parse_query,
 )
@@ -30,6 +31,10 @@ from agent.core.fail_mode import is_emergency_domain
 from agent.core.firewall.doh_domain_hook import is_doh_bootstrap_domain
 from agent.core.logger import get_logger
 from agent.core.safety_allowlist import is_always_allowed_domain
+from agent.shared_utils.tracking_domains import (
+    is_ad_tracker_domain,
+    is_hidden_from_reports,
+)
 
 logger = get_logger("dns.server")
 
@@ -175,6 +180,8 @@ class DNSProxyServer:
         Ví dụ Input: qname="docs.google.com"
         Ví dụ Output: None
         """
+        if is_hidden_from_reports(qname):
+            return  # quảng cáo/CDN do trang tự gọi, không phải trang trẻ mở
         if self.policy_bridge is not None and hasattr(self.policy_bridge, "record_domain_query"):
             self.policy_bridge.record_domain_query(extract_registrable_domain(qname))
 
@@ -186,6 +193,8 @@ class DNSProxyServer:
         Ví dụ Input: qname="www.facebook.com"
         Ví dụ Output: None
         """
+        if is_hidden_from_reports(qname):
+            return
         if self.policy_bridge is not None and hasattr(self.policy_bridge, "record_blocked_domain"):
             self.policy_bridge.record_blocked_domain(extract_registrable_domain(qname))
 
@@ -215,7 +224,7 @@ class DNSProxyServer:
     # 4. Đánh giá bằng DomainMatcher; ưu tiên custom_blocked/fail_mode_active trước, sau đó kiểm tra SafeSearch nếu bật, rồi mới áp dụng quyết định block còn lại.
     # 5. Nếu được phép thì ghi nhận allow và chuyển tiếp qua _forward_and_cache.
     def resolve(self, raw_query: bytes) -> bytes:
-        """Đánh giá gói truy vấn DNS theo thứ tự: NT6 > DoH > khóa > SafeSearch > Rule > Upstream.
+        """Đánh giá truy vấn DNS: NT6 > DoH > Quảng cáo > khóa > SafeSearch > Rule > Upstream.
 
         Ví dụ Input: raw_query=build_query("facebook.com")
         Ví dụ Output: b"..." (gói NXDOMAIN nếu bị chặn hoặc gói phản hồi A hợp lệ)
@@ -237,14 +246,21 @@ class DNSProxyServer:
             self._record_block(query.qname)
             return self.sinkhole.build_response_and_notify(query, "doh", "doh_bootstrap_blocked")
 
-        # 2. Khi thiết bị đang khóa -> chặn toàn bộ tên miền ngoài danh sách khẩn cấp
-        if self._is_locked():
-            self._record_block(query.qname)
-            return self.sinkhole.build_response_and_notify(query, None, "device_locked")
-
         domain_rules, fail_mode_active = self._get_domain_rules()
         matcher = self._build_matcher(domain_rules)
         action, category, reason = matcher.decide(query.qname)
+
+        # 1c. Quảng cáo/theo dõi do trang tự gọi: chặn im lặng (không popup, không ghi sự kiện),
+        #     trừ khi phụ huynh đã cho phép riêng tên miền đó.
+        if is_ad_tracker_domain(query.qname) and reason != "custom_allowed_override":
+            return build_nxdomain_response(query)
+
+        # 2. Khi thiết bị đang khóa -> chặn toàn bộ tên miền ngoài danh sách khẩn cấp
+        if self._is_locked():
+            if is_hidden_from_reports(query.qname):
+                return build_nxdomain_response(query)  # CDN/quảng cáo: chặn nhưng không popup
+            self._record_block(query.qname)
+            return self.sinkhole.build_response_and_notify(query, None, "device_locked")
 
         # Luật chặn riêng hoặc chế độ Fail-Closed được ưu tiên cao hơn SafeSearch
         if action == "block" and (reason == "custom_blocked" or fail_mode_active):

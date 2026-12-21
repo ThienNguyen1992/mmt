@@ -67,3 +67,13 @@ def test_3min_quota_expires_within_180_seconds(isolated_db: Path) -> None:
     counter._tick(5, now=monday)
     assert counter.get_quota_remaining_sec() == 0
     assert runtime.locked_reasons == ["quota_exceeded"]
+
+
+def test_missing_quota_fields_fall_back_to_server_defaults_90_120(isolated_db: Path) -> None:
+    # Policy chưa có trường quota (hoặc chưa tải policy) phải dùng đúng mặc định của Server
+    runtime = _DummyRuntime({})
+    counter = ScreenTimeCounter(runtime)
+    monday = datetime(2026, 4, 13, 10, 0)
+    saturday = datetime(2026, 4, 18, 10, 0)
+    assert counter._get_quota_limit_sec(runtime.policy, monday) == 90 * 60
+    assert counter._get_quota_limit_sec(runtime.policy, saturday) == 120 * 60

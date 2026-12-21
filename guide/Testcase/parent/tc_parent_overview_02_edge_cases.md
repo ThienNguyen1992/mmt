@@ -1,6 +1,6 @@
-# Phân vùng 2 — Parent (Tổng quan, Ghép đôi & Điều khiển): Edge Cases (`PAR-OV-EDGE-01`..`08`)
+# Phân vùng 2 — Parent (Tổng quan, Ghép đôi & Điều khiển): Edge Cases (`PAR-OV-EDGE-01`..`09`)
 
-> **Phân vùng:** **Chi tiết / Biên sâu — Có thể Skip khi demo nhanh; chạy đối chiếu khi Thầy hỏi kỹ** · **Số lượng:** `8 / 10` test case tối đa  
+> **Phân vùng:** **Chi tiết / Biên sâu — Có thể Skip khi demo nhanh; chạy đối chiếu khi Thầy hỏi kỹ** · **Số lượng:** `9 / 10` test case tối đa  
 > **Xem Phân vùng 1 (Happy Cases & Demo):** [tc_parent_overview_01.md](./tc_parent_overview_01.md)
 
 ## Tài khoản kiểm thử tham chiếu
@@ -127,5 +127,20 @@
 | **Dữ liệu kiểm thử** | - Chỉnh lùi đồng hồ Windows trên VM **3 giờ** (hoặc chạy với user thuộc `Administrators`) |
 | **Các bước thực hiện** | 1. Trên VM chỉnh đồng hồ Windows lùi `3 giờ` → đợi 10–20s.<br>2. Quan sát đầu trang Web Phụ huynh (`App.jsx`). |
 | **Kết quả mong đợi** | - `ClockGuard` phát hiện lệch `> 120s`, giữ nguyên quota không tăng, gửi cờ `clock_tamper_detected` trong Heartbeat.<br>- Đầu trang Web hiện banner đỏ **`Cảnh báo an ninh`** kèm thông báo chỉnh đồng hồ (không trùng lặp nhiều alert giống nhau). |
+| **Kết quả thực tế** | *(Skip khi demo nhanh — điền khi kiểm tra sâu)* |
+| **Trạng thái** | `Skip / Optional` |
+
+---
+
+### PAR-OV-EDGE-09 — Cảnh báo không lặp: gộp ngắt kết nối, "đã kết nối lại", bấm Đã hiểu không hiện lại
+
+| Trường thông tin | Nội dung |
+| --- | --- |
+| **Test Case ID** | `PAR-OV-EDGE-09` |
+| **Tiêu đề / Tóm tắt** | Dừng dịch vụ nhiều lần chỉ ra **một** thẻ có số lần và dòng kết nối lại; cảnh báo đồng hồ / admin bấm **Đã hiểu** thì không bật lại sau 20 giây |
+| **Điều kiện tiên quyết** | - VM chạy Agent bản build từ 12:51 ngày 21/12, Server đã khởi động lại. |
+| **Dữ liệu kiểm thử** | - PowerShell (Admin) trên VM: `Restart-Service OGKAgent` |
+| **Các bước thực hiện** | 1. Chạy `Restart-Service OGKAgent` 3 lần, mỗi lần cách nhau khoảng 30 giây.<br>2. Tải lại Web phụ huynh.<br>3. Bấm **Đã hiểu** trên thẻ đó rồi chạy `Restart-Service OGKAgent` thêm 1 lần.<br>4. Chỉnh lùi đồng hồ VM 3 giờ (như `PAR-OV-EDGE-08`), chờ thẻ hiện, bấm **Đã hiểu**, chờ 1 phút rồi tải lại Web. |
+| **Kết quả mong đợi** | - Bước 2: chỉ có **1** thẻ **Cảnh báo ngắt kết nối**, nội dung tiếng Việt *"Dịch vụ bảo vệ trên … đã bị tắt từ Windows Service Manager…"*, dòng *"Đã xảy ra 3 lần (lần đầu …)"* và *"✅ Máy đã kết nối lại lúc …"*.<br>- Bước 3: xuất hiện 1 thẻ mới với số lần là 1.<br>- Bước 4: sau khi bấm Đã hiểu, thẻ đồng hồ **không** tự hiện lại (chỉnh lùi đồng hồ lần nữa mới có thẻ mới).<br>- Cảnh báo tài khoản admin: bấm Đã hiểu thì 24 giờ sau mới nhắc lại nếu trẻ vẫn là admin. |
 | **Kết quả thực tế** | *(Skip khi demo nhanh — điền khi kiểm tra sâu)* |
 | **Trạng thái** | `Skip / Optional` |

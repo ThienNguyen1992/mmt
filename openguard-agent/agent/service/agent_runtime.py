@@ -57,6 +57,10 @@ class AgentRuntime:
         # Tài khoản Windows đang đăng nhập có thuộc Administrators không (Tray báo, None = chưa rõ)
         self._user_is_admin: bool | None = None
         self._clock_tamper_detected: bool = False
+        # Cờ sự cố một lần gửi kèm heartbeat (xóa sau khi Server nhận)
+        self._tray_stopped_pending: bool = False
+        self._tray_resumed_pending: bool = False
+        self._unexpected_exit_pending: bool = False
 
         self.enforcer = PolicyEnforcer(device_id=self.device_id)
         self.offline_tracker = self._init_optional("agent.core.offline_tracker", "OfflineTracker")
@@ -65,6 +69,7 @@ class AgentRuntime:
         self.workers: list = []
         self.ipc_server = None
         self.screen_time = None
+        self.reward_tasks = None
         self.app_controller_worker = None
         self.dns_proxy_worker = None
         self.tray_watchdog = None
@@ -176,7 +181,7 @@ class AgentRuntime:
         hb = HeartbeatWorker(
             self.server_base_url,
             state_provider=self.get_status_snapshot,
-            interval_sec=self.config.get("heartbeat_interval_sec", 20),
+            interval_sec=self.config.get("heartbeat_interval_sec", 5),
             verify_cert_path=self.verify_cert_path,
             pinned_cert_path=self.pinned_cert_path,
             policy_enforcer=self.enforcer,
@@ -184,6 +189,7 @@ class AgentRuntime:
             on_policy_updated=self._on_policy_updated,
             on_command=self._handle_pending_command,
             on_device_revoked=self.handle_device_removed,
+            on_security_flags_sent=self.clear_sent_security_flags,
         )
         hb.start()
         self.workers.append(hb)
@@ -196,6 +202,16 @@ class AgentRuntime:
         )
         ev_sync.start()
         self.workers.append(ev_sync)
+
+        from agent.core.reward_tasks import RewardTaskWorker
+
+        self.reward_tasks = RewardTaskWorker(
+            self.server_base_url,
+            verify_cert_path=self.verify_cert_path,
+            pinned_cert_path=self.pinned_cert_path,
+        )
+        self.reward_tasks.start()
+        self.workers.append(self.reward_tasks)
 
         cmd = CommandListener(
             ws_url=(
@@ -212,6 +228,7 @@ class AgentRuntime:
             ),
             on_add_minutes=lambda mins, _cmd: self.add_extra_minutes(mins),
             on_wipe_local_cache=lambda _cmd: self.wipe_local_data(),
+            on_reward_tasks_changed=lambda _cmd: self.refresh_reward_tasks(),
         )
         cmd.start()
         self.workers.append(cmd)
@@ -220,14 +237,22 @@ class AgentRuntime:
     # 1. Nếu có `self.screen_time`, đặt lại bộ đếm thời gian sử dụng về 0.
     # 2. Nếu thiết bị đang bị khóa do `quota_exceeded` thì mở khóa ngay.
     def _on_policy_updated(self, _content: dict) -> None:
-        """Khi phụ huynh cập nhật Policy mới, tính lại hạn mức từ 0 theo số phút mới.
+        """Áp dụng Policy mới mà GIỮ NGUYÊN thời gian trẻ đã dùng hôm nay.
 
-        Ví dụ Input: _content={"daily_limit_minutes": 120}
-        Ví dụ Output: None
+        Số phút còn lại = hạn mức mới - thời gian đã dùng. Nếu máy đang khóa vì hết giờ và hạn
+        mức mới còn dư thì mở khóa; nếu vẫn hết thì giữ khóa. Trước đây hàm này đưa bộ đếm về 0,
+        nên mỗi lần phụ huynh lưu một luật bất kỳ trẻ lại có đủ giờ từ đầu.
+
+        Ví dụ Input: _content={"quota_weekday_min": 120} khi trẻ đã dùng 95 phút
+        Ví dụ Output: None (còn 25 phút; nếu đang khóa vì hết giờ thì được mở khóa)
         """
-        if self.screen_time:
-            self.screen_time.reset_counters()
-        if self._lock_flag and self._lock_reason == "quota_exceeded":
+        if not self.screen_time:
+            return
+        if (
+            self._lock_flag
+            and self._lock_reason == "quota_exceeded"
+            and self.screen_time.get_quota_remaining_sec() > 0
+        ):
             self.unlock_device()
 
     # Các bước:
@@ -248,6 +273,8 @@ class AgentRuntime:
             self.add_extra_minutes(int(cmd.get("minutes", 15)))
         elif ctype == "wipe_local_cache":
             self.wipe_local_data()
+        elif ctype in ("reward_task_new", "reward_task_cancelled"):
+            self.refresh_reward_tasks()
         elif ctype in ("notify", "policy_updated", "request_rejected"):
             try:
                 from agent.core.notifier import push_notification
@@ -255,6 +282,25 @@ class AgentRuntime:
                 push_notification("parent_reply", {"message": cmd.get("message", "")})
             except ImportError:
                 pass
+
+    def refresh_reward_tasks(self) -> None:
+        """Hỏi lại Server danh sách nhiệm vụ ngay (khi có lệnh nhiệm vụ mới/bị hủy)."""
+        if self.reward_tasks is not None:
+            self.reward_tasks.refresh_now()
+
+    def get_reward_tasks(self) -> dict:
+        """Danh sách nhiệm vụ cho Tray: {"items": [...], "online": bool}."""
+        if self.reward_tasks is None:
+            return {"items": [], "online": False}
+        return self.reward_tasks.get_snapshot()
+
+    def reward_task_action(
+        self, task_id: str, action: str, child_note: str | None = None
+    ) -> tuple[int, dict]:
+        """Chuyển thao tác Làm/Từ chối/Hoàn thành/Bỏ qua của trẻ lên Server."""
+        if self.reward_tasks is None:
+            return 503, {"error": "Máy chưa kết nối máy chủ của bố mẹ"}
+        return self.reward_tasks.act(task_id, action, child_note)
 
     # Các bước:
     # 1. Khởi tạo và chạy ScreenTimeCounter và AppControllerWorker, thêm vào `self.workers`.
@@ -375,9 +421,51 @@ class AgentRuntime:
     # Các bước:
     # 1. Kiểm tra telemetry từ Tray có còn mới trong ngưỡng `TRAY_TELEMETRY_MAX_AGE_SEC` không.
     # 2. Nếu còn mới và `_user_is_admin` là True, thêm `FLAG_CHILD_ACCOUNT_IS_ADMIN` vào danh sách cờ trả về.
+    def on_tray_lost(self) -> None:
+        """Tray bị tắt giữa phiên đăng nhập (vd: End task): báo phụ huynh ở heartbeat tới."""
+        self._tray_resumed_pending = False
+        self._tray_stopped_pending = True
+
+    def on_tray_resumed(self) -> None:
+        """Tray đã chạy lại sau sự cố: Server ghi "đã mở lại lúc ..." lên thẻ cảnh báo."""
+        self._tray_resumed_pending = True
+
+    def mark_unexpected_exit(self) -> None:
+        """Lần chạy trước của Service không tắt đúng cách (bị End task/kill hoặc lỗi)."""
+        self._unexpected_exit_pending = True
+
+    def resume_enforcement(self) -> None:
+        """Bật lại đếm giờ, chặn ứng dụng, lọc DNS sau khi Tray chạy lại.
+
+        Trước đây watchdog chỉ dừng mà không bật lại, nên trẻ End task Tray là máy hết bị
+        quản lý tới khi khởi động lại dịch vụ.
+        """
+        if self._stop_event.is_set():
+            return
+        old = [w for w in (self.screen_time, self.app_controller_worker, self.dns_proxy_worker) if w]
+        self.workers = [w for w in self.workers if w not in old]
+        self.screen_time = None
+        self.app_controller_worker = None
+        self.dns_proxy_worker = None
+        self._start_enforcement_workers()
+
     def mark_clock_tamper(self) -> None:
         """Đánh dấu đã phát hiện gian lận đồng hồ để gửi cờ an ninh trong heartbeat."""
         self._clock_tamper_detected = True
+
+    def clear_sent_security_flags(self, sent: list[str]) -> None:
+        """Cờ sự cố một lần (chỉnh đồng hồ) đã tới Server thì xóa để không báo lại mãi.
+
+        Cờ tài khoản admin là tình trạng kéo dài nên giữ nguyên; Server tự tránh báo lặp.
+        """
+        if "clock_tamper_detected" in sent:
+            self._clock_tamper_detected = False
+        if "tray_stopped" in sent:
+            self._tray_stopped_pending = False
+        if "tray_resumed" in sent:
+            self._tray_resumed_pending = False
+        if "agent_unexpected_exit" in sent:
+            self._unexpected_exit_pending = False
 
     def get_security_flags(self) -> list[str]:
         """Danh sách cờ an ninh gửi kèm heartbeat để Server cảnh báo phụ huynh.
@@ -396,6 +484,13 @@ class AgentRuntime:
             flags.append(FLAG_CHILD_ACCOUNT_IS_ADMIN)
         if getattr(self, "_clock_tamper_detected", False):
             flags.append("clock_tamper_detected")
+        if getattr(self, "_unexpected_exit_pending", False):
+            flags.append("agent_unexpected_exit")
+        # Thứ tự quan trọng: "bị tắt" trước "đã mở lại" khi cả hai cùng chờ gửi (mất mạng)
+        if getattr(self, "_tray_stopped_pending", False):
+            flags.append("tray_stopped")
+        if getattr(self, "_tray_resumed_pending", False):
+            flags.append("tray_resumed")
         return flags
 
     # Các bước:

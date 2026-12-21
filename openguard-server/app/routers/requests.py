@@ -14,7 +14,7 @@ from app.core.dashboard_auth import (
     SESSION_COOKIE_NAME,
     get_optional_parent,
 )
-from app.core.helpers import as_utc, get_client_ip
+from app.core.helpers import as_utc, get_client_ip, iso_utc
 from app.core.ws_manager import manager
 from app.database import get_db
 from app.models.audit import AuditLog
@@ -113,7 +113,7 @@ def list_requests_json(
                 "requested_date": request_local_date(r, tz_offset_min=tz_offset_min),
                 "status": r.status,
                 "parent_note": r.parent_note,
-                "created_at": r.created_at.isoformat(),
+                "created_at": iso_utc(r.created_at),
             }
             for r in rows
         ]

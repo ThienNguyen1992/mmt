@@ -1,5 +1,6 @@
 """Trình cài đặt, cấu hình khôi phục SCM và gỡ bỏ Windows Service OGKAgent."""
 
+import os
 import subprocess
 import sys
 
@@ -8,6 +9,8 @@ from agent.core.logger import get_logger
 logger = get_logger("install_service")
 # Tên định danh Windows Service của OpenGuard Kids Agent trong SCM.
 SERVICE_NAME = "OGKAgent"
+# Số lần thử xóa thư mục khi tự gỡ (mỗi lần cách ~2s, tổng ~30s chờ file exe nhả khóa)
+SELF_UNINSTALL_RMDIR_RETRIES = 15
 
 
 # Các bước:
@@ -141,6 +144,19 @@ def trigger_self_uninstall(service_name: str = SERVICE_NAME, spawner=subprocess.
         logger.info("Bỏ qua self-uninstall vì không chạy ở chế độ Windows Service đã cài đặt.")
         return False
 
+    # Thử xóa lại nhiều lần: file .exe thường còn bị khóa vài giây sau khi kill tiến trình nên một
+    # lần rmdir duy nhất sẽ thất bại âm thầm và để lại thư mục. Dữ liệu cục bộ (DB sự kiện, cấu
+    # hình, log, IPC) cũng bị xóa để cài lại sạch như ban đầu.
+    install_dir = "%ProgramFiles%\\OpenGuardKids"
+    data_dir = "%ProgramData%\\OpenGuardKids"
+    remove_dirs = (
+        f'for /L %i in (1,1,{SELF_UNINSTALL_RMDIR_RETRIES}) do ('
+        f'(if exist "{install_dir}" rmdir /S /Q "{install_dir}" >nul 2>&1) & '
+        f'(if exist "{data_dir}" rmdir /S /Q "{data_dir}" >nul 2>&1) & '
+        f'(if exist "{install_dir}" ping -n 3 127.0.0.1 >nul) & '
+        f'(if exist "{data_dir}" ping -n 3 127.0.0.1 >nul))'
+    )
+
     cmd_script = (
         "ping -n 3 127.0.0.1 >nul & "
         "taskkill /F /IM OGKAgentTray.exe >nul 2>&1 & "
@@ -152,13 +168,14 @@ def trigger_self_uninstall(service_name: str = SERVICE_NAME, spawner=subprocess.
         'schtasks /Delete /TN "OpenGuardKids_Tray" /F >nul 2>&1 & '
         'schtasks /Delete /TN "OpenGuardKids_Runtime" /F >nul 2>&1 & '
         "taskkill /F /IM OGKAgent.exe >nul 2>&1 & "
-        'rmdir /S /Q "%ProgramFiles%\\OpenGuardKids" >nul 2>&1'
+        "ping -n 3 127.0.0.1 >nul & " + remove_dirs
     )
     creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
         subprocess, "CREATE_NO_WINDOW", 0
     )
     spawner(
         ["cmd.exe", "/c", cmd_script],
+        cwd=os.environ.get("SystemRoot", "C:\\Windows"),  # không đứng trong thư mục sắp xóa
         creationflags=creationflags,
         close_fds=True,
         stdout=subprocess.DEVNULL,

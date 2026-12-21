@@ -60,7 +60,7 @@ def _set_session_cookie(response: Response, session_token: str) -> None:
         value=session_token,
         httponly=True,
         secure=settings.cookie_secure,
-        samesite="lax",
+        samesite=settings.cookie_samesite,
         max_age=settings.session_expire_hours * 3600,
     )
 
@@ -185,7 +185,13 @@ def logout(
     """
     db_session.revoked = True
     db.commit()
-    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
+    )
     return {"message": "Đã đăng xuất"}
 
 
@@ -350,10 +356,18 @@ def setup_totp(
         name=parent.email,
         issuer_name="OpenGuard Kids",
     )
-    svg_img = qrcode.make(otpauth_uri, image_factory=qrcode.image.svg.SvgPathImage)
+    qr = qrcode.QRCode(
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=10,
+        border=4,
+    )
+    qr.add_data(otpauth_uri)
+    qr.make(fit=True)
+    svg_img = qr.make_image(image_factory=qrcode.image.svg.SvgPathFillImage)
     buf = io.BytesIO()
     svg_img.save(buf)
-    qr_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    svg_bytes = buf.getvalue().replace(b"<path ", b'<path shape-rendering="crispEdges" ')
+    qr_b64 = base64.b64encode(svg_bytes).decode("ascii")
     return {
         "secret": secret,
         "otpauth_uri": otpauth_uri,

@@ -45,6 +45,122 @@ def is_session_zero() -> bool:
         return False
 
 
+# Hằng số WTSQuerySessionInformation để đọc cờ khóa của một phiên (độc lập với OpenInputDesktop)
+WTS_CURRENT_SERVER_HANDLE = 0
+WTS_CURRENT_SESSION = 0xFFFFFFFF
+WTS_SESSION_INFO_EX = 25
+# Trạng thái kết nối phiên: 0 = đang hoạt động, 4 = đã ngắt kết nối (đóng cửa sổ Hyper-V/RDP)
+WTS_ACTIVE = 0
+WTS_DISCONNECTED = 4
+# Cờ khóa trong WTSINFOEX_LEVEL1: 0 = đang khóa, 1 = đã mở khóa (Windows 8 trở lên)
+WTS_SESSIONSTATE_LOCK = 0
+WTS_SESSIONSTATE_UNLOCK = 1
+
+
+# Đọc (trạng thái kết nối, cờ khóa) của một phiên qua WTSSessionInfoEx:
+# 1. Gọi WTSQuerySessionInformationW; thất bại thì trả về None (không đoán).
+# 2. Đọc SessionState/SessionFlags tại offset 12/16 của WTSINFOEXW (union căn lề 8 byte).
+def query_wts_session(session_id: int = WTS_CURRENT_SESSION) -> tuple[int, int] | None:
+    """Trả về ``(session_state, session_flags)`` của phiên, hoặc None nếu không đọc được.
+
+    Ví dụ Output: (0, 1) = phiên đang hoạt động và đã mở khóa; (0, 0) = đang ở màn hình khóa.
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        from ctypes import wintypes
+
+        wtsapi = ctypes.windll.wtsapi32
+        buf = ctypes.c_void_p()
+        size = wintypes.DWORD()
+        ok = wtsapi.WTSQuerySessionInformationW(
+            WTS_CURRENT_SERVER_HANDLE,
+            session_id,
+            WTS_SESSION_INFO_EX,
+            ctypes.byref(buf),
+            ctypes.byref(size),
+        )
+        if not ok or not buf.value:
+            return None
+        try:
+            fields = (ctypes.c_int32 * 5).from_address(buf.value)
+            return int(fields[3]), int(fields[4])
+        finally:
+            wtsapi.WTSFreeMemory(buf)
+    except Exception:
+        return None
+
+
+# Phiên người dùng hiện tại có đang khóa hoặc đã ngắt kết nối không (gọi từ Tray):
+# 1. Đọc trạng thái phiên của chính tiến trình qua WTS.
+# 2. Khóa khi cờ = LOCK hoặc phiên đã ngắt kết nối; không đọc được thì coi là chưa khóa.
+def is_current_session_locked_wts() -> bool:
+    """Kiểm tra phiên của chính tiến trình đang ở màn hình khóa hoặc đã bị ngắt kết nối.
+
+    Ví dụ Output: True khi bấm Start > tên tài khoản > Lock trong Hyper-V.
+    """
+    info = query_wts_session(WTS_CURRENT_SESSION)
+    if info is None:
+        return False
+    state, flags = info
+    return state == WTS_DISCONNECTED or flags == WTS_SESSIONSTATE_LOCK
+
+
+# Trạng thái khóa tin cậy dùng cho Tray: OpenInputDesktop HOẶC cờ khóa của WTS
+def is_user_session_locked() -> bool:
+    """Phiên người dùng đang khóa theo ít nhất một trong hai phép đo độc lập.
+
+    Ví dụ Output: True (đang ở màn hình khóa), False (đang dùng máy)
+    """
+    return is_workstation_locked() or is_current_session_locked_wts()
+
+
+class _WtsSessionInfo(ctypes.Structure):
+    """Cấu trúc WTS_SESSION_INFOW trả về từ WTSEnumerateSessionsW."""
+
+    _fields_ = [
+        ("SessionId", ctypes.c_uint32),
+        ("pWinStationName", ctypes.c_wchar_p),
+        ("State", ctypes.c_int32),
+    ]
+
+
+# Service (Session 0) hỏi: có phiên người dùng nào đang hoạt động VÀ chưa khóa không?
+# 1. Liệt kê các phiên, chỉ xét phiên ở trạng thái Active (bỏ Session 0).
+# 2. Có ít nhất một phiên chưa khóa -> True; không còn phiên nào -> False; lỗi API -> None.
+def has_active_unlocked_user_session() -> bool | None:
+    """Cho biết có người đang thực sự ngồi dùng máy (phiên Active, chưa khóa) hay không.
+
+    Là phép đo độc lập với Tray nên vẫn đúng khi Tray báo sai hoặc không chạy.
+
+    Ví dụ Output: False khi đang ở màn hình khóa / đã ngắt kết nối / chưa đăng nhập;
+        True khi đang dùng; None khi không gọi được API (không được dùng để chặn).
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        wtsapi = ctypes.windll.wtsapi32
+        sessions = ctypes.POINTER(_WtsSessionInfo)()
+        count = ctypes.c_uint32(0)
+        if not wtsapi.WTSEnumerateSessionsW(
+            WTS_CURRENT_SERVER_HANDLE, 0, 1, ctypes.byref(sessions), ctypes.byref(count)
+        ):
+            return None
+        try:
+            for i in range(count.value):
+                info = sessions[i]
+                if info.SessionId == 0 or info.State != WTS_ACTIVE:
+                    continue
+                ex = query_wts_session(info.SessionId)
+                if ex is None or ex[1] != WTS_SESSIONSTATE_LOCK:
+                    return True
+            return False
+        finally:
+            wtsapi.WTSFreeMemory(sessions)
+    except Exception:
+        return None
+
+
 def is_workstation_locked() -> bool:
     """Kiểm tra trực tiếp qua Win32 Desktop xem màn hình có đang bị khóa (Win+L) không.
 
@@ -108,8 +224,14 @@ class SessionLockMonitor:
         Ví dụ Input: override_session_locked=True
         Ví dụ Output: True
         """
+        if override_session_locked:
+            return True
+        # Service tự đối chiếu qua WTS: Tray báo "chưa khóa" nhưng thực tế đang ở màn hình khóa
+        # (hoặc đã ngắt kết nối) thì vẫn phải dừng trừ giờ.
+        if self._hook_os and is_session_zero() and has_active_unlocked_user_session() is False:
+            return True
         if override_session_locked is not None:
-            return bool(override_session_locked)
+            return False
         with self._lock:
             if self._locked:
                 return True

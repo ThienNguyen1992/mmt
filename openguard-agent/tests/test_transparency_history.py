@@ -103,6 +103,38 @@ def test_policy_history_keeps_full_history_with_diffs(tmp_path, monkeypatch) -> 
     assert "lần đầu" in oldest_text
 
 
+def test_policy_history_skips_noop_versions_before_pagination(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(agent_config, "DATA_DIR", str(tmp_path / "data"))
+    with get_connection() as conn:
+        ensure_policy_history_table(conn)
+        # 12 thay đổi thực + xen kẽ 2 bản trùng nội dung không làm hụt trang
+        versions = [
+            (1, 10),
+            (2, 10),
+            (3, 20),
+            (4, 20),
+        ] + [(v, v * 10) for v in range(5, 15)]
+        for version, quota in versions:
+            conn.execute(
+                "INSERT INTO policy_history "
+                "(device_id, policy_id, version, content_json, signature, applied_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    "dev-history",
+                    f"pol-n-{version}",
+                    version,
+                    json.dumps({"quota_weekday_min": quota}),
+                    "sig",
+                    f"2026-12-{version:02d}T10:00:00+00:00",
+                ),
+            )
+        conn.commit()
+
+    handler = _handler()
+    first = handler._query_policy_history(1)
+    assert (first["page"], first["pages"], first["total"], len(first["items"])) == (1, 2, 12, 10)
+
+
 def test_transparency_page_renders_history_sections_and_pager(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(agent_config, "DATA_DIR", str(tmp_path / "data"))
     stamp = _iso(datetime.now().astimezone())
@@ -129,3 +161,31 @@ def test_transparency_page_renders_history_sections_and_pager(tmp_path, monkeypa
     assert "Trang 1/2" in page
     assert "sites_page=2" in page and "tok-123" in page
     assert "dotabuff.com" in page
+
+
+def test_today_sites_hide_background_and_ad_domains_even_if_already_stored(
+    tmp_path, monkeypatch
+) -> None:
+    # Bản ghi cũ (lưu trước khi DNS Proxy có bộ lọc) cũng phải bị ẩn khỏi trang minh bạch
+    monkeypatch.setattr(agent_config, "DATA_DIR", str(tmp_path / "data"))
+    stamp = _iso(datetime.now().astimezone())
+    for subject in (
+        "vnexpress.net",
+        "googleapis.com",
+        "gvt2.com",
+        "msedge.net",
+        "footprintdns.com",
+        "onenote.net",
+        "deepintent.com",
+    ):
+        enqueue_event("domain_query", subject=subject, ts=stamp)
+    enqueue_event("blocked_domain", subject="facebook.com", ts=stamp)
+    enqueue_event("blocked_domain", subject="smaato.net", ts=stamp)
+
+    handler = _handler()
+    sites = handler._query_today_sites(1)
+    assert [s["name"] for s in sites["items"]] == ["vnexpress.net"]
+    assert sites["total"] == 1
+    assert [b["name"] for b in handler._query_today_blocked(1)["items"]] == ["facebook.com"]
+    usage = IPCHandler._query_today_usage(handler)["items"]
+    assert {i["subject"] for i in usage if i["type"] == "domain_query"} == {"vnexpress.net"}

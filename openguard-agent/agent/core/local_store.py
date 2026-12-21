@@ -257,6 +257,37 @@ def purge_synced_events(older_than_days: int = 7) -> int:
         return cur.rowcount
 
 
+# Xóa lịch sử web/app của lần cài trước khi ghép đôi lại (cài lại dùng chung thư mục ProgramData):
+# 1. Xóa hàng đợi sự kiện `pending_events` (kể cả bản chưa gửi của lần cài cũ) và thông báo còn treo.
+# 2. Giữ nguyên `agent_state` (giờ đã dùng hôm nay) để cài lại không thành cách "hồi" thêm giờ chơi.
+def clear_activity_for_new_install() -> int:
+    """Đặt lại bộ đếm web/app để Tray chỉ tính từ lúc cài xong.
+
+    Ví dụ Input: Không có tham số.
+    Ví dụ Output: 37 (số sự kiện cũ đã xóa)
+    """
+    with _write_lock, get_connection() as conn:
+        removed = conn.execute("DELETE FROM pending_events").rowcount
+        conn.execute("DELETE FROM notifications")
+        conn.commit()
+    return int(removed or 0)
+
+
+# Đặt lại mốc phiên bản chính sách khi ghép đôi lại:
+# 1. Agent từ chối chính sách có phiên bản thấp hơn bản đang lưu (chống phát lại bản cũ), nên khi
+#    phụ huynh chủ động ghép đôi lại (kể cả sau khi khôi phục server từ bản sao lưu) phải bắt đầu
+#    lại từ đầu thay vì kẹt ở phiên bản cũ.
+def clear_policy_cache() -> None:
+    """Xóa chính sách đang lưu đệm để lần đồng bộ kế tiếp nhận bản của server làm mốc mới.
+
+    Ví dụ Input: Không có tham số.
+    Ví dụ Output: None
+    """
+    with _write_lock, get_connection() as conn:
+        conn.execute("DELETE FROM policy_cache")
+        conn.commit()
+
+
 def clear_all_local_data() -> None:
     """F3: Thực thi khi phụ huynh bấm 'Xóa toàn bộ dữ liệu của con tôi'."""
     with _write_lock, get_connection() as conn:

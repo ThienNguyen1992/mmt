@@ -189,6 +189,42 @@ def get_foreground_app_group(
     return proc_base, "other"
 
 
+def app_limit_key(value: str | None) -> str:
+    """Khóa đếm phút riêng của một ứng dụng: tên tiến trình chữ thường, bỏ đuôi ``.exe``.
+
+    Ví dụ Input: value="C:/Apps/Notepad++.EXE"
+    Ví dụ Output: "notepad++"
+    """
+    base = os.path.basename(str(value or "").strip().lower())
+    return base[:-4] if base.endswith(".exe") else base
+
+
+def find_app_limit(content: dict[str, Any], process_name: str | None) -> tuple[str, int] | None:
+    """Tìm luật Allow theo tên có ``daily_limit_min`` khớp với tiến trình ``process_name``.
+
+    Ví dụ Input: content={"app_rules": {"rules": [{"match_type": "name", "value": "notepad.exe",
+        "action": "allow", "daily_limit_min": 10}]}}, process_name="notepad.exe"
+    Ví dụ Output: ("notepad", 10)
+    """
+    key = app_limit_key(process_name)
+    if not key:
+        return None
+    for rule in (content.get("app_rules") or {}).get("rules") or []:
+        if not isinstance(rule, dict):
+            continue
+        if str(rule.get("match_type", "name")).lower() != "name":
+            continue
+        if str(rule.get("action", "allow")).lower() != "allow":
+            continue
+        try:
+            limit = int(rule.get("daily_limit_min") or 0)
+        except (TypeError, ValueError):
+            continue
+        if limit > 0 and app_limit_key(rule.get("value")) == key:
+            return key, limit
+    return None
+
+
 class AppSessionTracker:
     """Phát cặp sự kiện ``app_start`` và ``app_stop`` kèm thời lượng sử dụng tiền cảnh chính xác."""
 

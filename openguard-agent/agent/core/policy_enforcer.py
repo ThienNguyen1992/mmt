@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from agent.core.config import load_config
 from agent.core.local_store import _write_lock, ensure_policy_history_table, get_connection
 from agent.core.logger import get_logger
+from agent.shared_utils.policy_envelope import build_policy_envelope
 
 logger = get_logger("policy_enforcer")
 
@@ -44,6 +45,24 @@ def verify_policy_signature_pem(content_json: str, signature_b64: str, pub_pem_s
         return True
     except Exception:
         return False
+
+
+# Các bước:
+# 1. Dựng lại phong bì (device_id CỦA AGENT + version + content) giống hệt phía server.
+# 2. Xác thực chữ ký Ed25519 trên phong bì đó; nội dung hoặc phiên bản bị đổi/chuyển máy khác đều sai.
+def verify_bound_policy_signature_pem(
+    device_id: str, version: int, content: dict, signature_b64: str, pub_pem_str: str
+) -> bool:
+    """Xác thực chữ ký phủ cả device_id và version để chặn phát lại chính sách cũ/của máy khác.
+
+    Ví dụ Input: device_id="dev-1", version=3, content={"quota_weekday_min": 90}, signature_b64="..."
+    Ví dụ Output: True (đúng thiết bị, đúng phiên bản, đúng nội dung) hoặc False
+    """
+    try:
+        message = build_policy_envelope(device_id, version, content)
+    except (TypeError, ValueError):
+        return False
+    return verify_policy_signature_pem(message, signature_b64, pub_pem_str)
 
 
 class PolicyEnforcer:
@@ -91,13 +110,30 @@ class PolicyEnforcer:
         if not row:
             return
         pub = self._get_pub_key()
-        if not pub or not verify_policy_signature_pem(row["content_json"], row["signature"], pub):
+        try:
+            content = json.loads(row["content_json"])
+        except ValueError:
+            content = None
+        # Cache do bản agent cũ ghi chỉ có chữ ký phủ content: vẫn chấp nhận để nâng cấp mượt
+        # (tệp nằm trong DATA_DIR chỉ SYSTEM/Admin ghi); mọi policy tải từ mạng thì bắt buộc dùng
+        # chữ ký ràng buộc thiết bị + phiên bản (xem apply_new_policy).
+        trusted = (
+            bool(pub)
+            and isinstance(content, dict)
+            and (
+                verify_bound_policy_signature_pem(
+                    self.device_id, row["version"], content, row["signature"], pub
+                )
+                or verify_policy_signature_pem(row["content_json"], row["signature"], pub)
+            )
+        )
+        if not trusted:
             logger.critical("Policy trong cache local bị sửa đổi trái phép — bỏ qua cache!")
             return
         self.current_policy = {
             "policy_id": row["policy_id"],
             "version": row["version"],
-            "content": json.loads(row["content_json"]),
+            "content": content,
             "signature": row["signature"],
         }
 
@@ -115,6 +151,9 @@ class PolicyEnforcer:
     ) -> bool:
         """Xác thực chữ ký Ed25519 cho policy mới, lưu vào `policy_cache` và áp dụng ngay.
 
+        `signature` là chữ ký PHONG BÌ (device_id + version + content), không phải chữ ký content.
+        Từ chối chính sách có phiên bản thấp hơn bản đang áp dụng (chống phát lại bản cũ).
+
         Ví dụ Input: version=5, content={"quota_weekday_min": 90}, signature="base64...",
             policy_id="pol-5"
         Ví dụ Output: True (chữ ký hợp lệ và đã lưu) hoặc False (từ chối policy)
@@ -123,11 +162,31 @@ class PolicyEnforcer:
         if not pub:
             logger.error("Chưa có policy_public_key_pem để xác thực policy")
             return False
+        if not self.device_id:
+            logger.error("TỪ CHỐI policy version=%s: agent chưa có device_id", version)
+            return False
+
+        # Kiểm tra chữ ký TRƯỚC khi so phiên bản: số phiên bản chỉ đáng tin khi đã được ký.
+        if not verify_bound_policy_signature_pem(self.device_id, version, content, signature, pub):
+            logger.error(
+                "TỪ CHỐI policy version=%s: chữ ký Ed25519 không hợp lệ hoặc không gắn với "
+                "thiết bị/phiên bản này!",
+                version,
+            )
+            return False
+
+        current_version = self.get_current_version()
+        if version < current_version:
+            logger.error(
+                "TỪ CHỐI policy version=%s: thấp hơn bản đang áp dụng (version=%s) — nghi ngờ "
+                "bị phát lại chính sách cũ. Nếu server vừa được khôi phục từ bản sao lưu cũ, hãy "
+                "ghép đôi lại thiết bị.",
+                version,
+                current_version,
+            )
+            return False
 
         content_json = canonical_json(content)
-        if not verify_policy_signature_pem(content_json, signature, pub):
-            logger.error("TỪ CHỐI policy version=%s: chữ ký Ed25519 không hợp lệ!", version)
-            return False
 
         with _write_lock, get_connection() as conn:
             conn.execute(

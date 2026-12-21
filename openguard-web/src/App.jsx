@@ -21,7 +21,21 @@ import {
 } from "./icons";
 
 // Cảnh báo an ninh (khác cảnh báo mất kết nối): có nội dung dịch sẵn theo alert_type
-const SECURITY_ALERT_TYPES = new Set(["child_account_is_admin", "clock_tamper_detected"]);
+const SECURITY_ALERT_TYPES = new Set([
+  "child_account_is_admin",
+  "clock_tamper_detected",
+  "tray_stopped",
+  "agent_unexpected_exit",
+]);
+// Cảnh báo ngắt kết nối có câu tiếng Việt dịch sẵn và dòng "đã kết nối lại"
+const DISCONNECT_ALERT_TYPES = new Set(["service_manager_stop", "max_restarts_exceeded"]);
+// Thẻ có dòng "đã chạy lại / chưa chạy lại" và khóa câu tương ứng
+const RECOVERY_LINE_KEYS = {
+  service_manager_stop: ["alertReconnected", "alertNotReconnected"],
+  max_restarts_exceeded: ["alertReconnected", "alertNotReconnected"],
+  tray_stopped: ["alertTrayResumed", "alertTrayNotResumed"],
+};
+const fmtAlertTime = (iso) => (iso ? new Date(iso).toLocaleString("vi-VN") : "");
 
 const PAGE_META = {
   overview: {
@@ -422,14 +436,38 @@ export default function App() {
                         {a.child_name} · {a.device_name}
                       </strong>
                       <span className="muted-xs">
-                        {new Date(a.created_at).toLocaleString("en-US")}
+                        {fmtAlertTime(a.last_occurred_at || a.created_at)}
                       </span>
                     </div>
                     <p className="disconnect-alert-msg">
-                      {SECURITY_ALERT_TYPES.has(a.alert_type)
-                        ? t(`alertMsg_${a.alert_type}`, { device: a.device_name })
-                        : a.message}
+                      {a.alert_type === "offline_while_using" && a.detail
+                        ? t("alertMsg_offline_while_using", {
+                            device: a.device_name,
+                            since: fmtAlertTime(a.detail.offline_since),
+                            until: fmtAlertTime(a.detail.offline_until),
+                            used: Math.round((a.detail.used_sec || 0) / 60),
+                          })
+                        : SECURITY_ALERT_TYPES.has(a.alert_type) ||
+                            DISCONNECT_ALERT_TYPES.has(a.alert_type)
+                          ? t(`alertMsg_${a.alert_type}`, { device: a.device_name })
+                          : a.message}
                     </p>
+                    {(a.occurrences > 1 || RECOVERY_LINE_KEYS[a.alert_type]) && (
+                      <p className="muted-xs" style={{ margin: "4px 0 0" }}>
+                        {a.occurrences > 1 &&
+                          t("alertRepeated", {
+                            n: a.occurrences,
+                            first: fmtAlertTime(a.created_at),
+                          })}
+                        {a.occurrences > 1 && RECOVERY_LINE_KEYS[a.alert_type] && " · "}
+                        {RECOVERY_LINE_KEYS[a.alert_type] &&
+                          (a.reconnected_at
+                            ? t(RECOVERY_LINE_KEYS[a.alert_type][0], {
+                                time: fmtAlertTime(a.reconnected_at),
+                              })
+                            : t(RECOVERY_LINE_KEYS[a.alert_type][1]))}
+                      </p>
+                    )}
                   </div>
                   {isParent && (
                     <button

@@ -5,8 +5,18 @@ import json
 from sqlalchemy.orm import Session
 
 from app.core.security import sign_policy
+from app.models.device import Device
 from app.models.policy import Policy
-from app.schemas.policy import PolicyContent
+from app.schemas.policy import DomainRulesConfig, PolicyContent
+
+# Hạn mức mặc định của mọi policy đầu tiên (đề bài: ví dụ 90 phút; cuối tuần cho thêm).
+DEFAULT_QUOTA_WEEKDAY_MIN = 90
+DEFAULT_QUOTA_WEEKEND_MIN = 120
+# Nhóm nội dung chặn sẵn theo độ tuổi (khớp DEFAULT_PRESET_BLOCKED phía Agent).
+AGE_PRESET_BLOCKED_CATEGORIES: dict[str, list[str]] = {
+    "6-11": ["social_media", "inappropriate"],
+    "12-15": ["inappropriate"],
+}
 
 
 # Chuẩn hóa nội dung PolicyContent hoặc dict thành chuỗi JSON tất định để ký/xác thực:
@@ -93,3 +103,69 @@ def create_new_policy_version(
     else:
         db.flush()
     return new_policy
+
+
+# Dựng nội dung policy mặc định theo độ tuổi của trẻ:
+# 1. Chuẩn hóa age_group (chỉ nhận "6-11" hoặc "12-15", còn lại coi là "6-11").
+# 2. Đặt hạn mức 90 phút ngày thường / 120 phút cuối tuần và nhóm chặn sẵn theo độ tuổi.
+def build_default_policy_content(age_group: str | None) -> PolicyContent:
+    """Tạo PolicyContent mặc định cho một trẻ theo nhóm tuổi.
+
+    Ví dụ Input: age_group="12-15"
+    Ví dụ Output: PolicyContent(quota_weekday_min=90, quota_weekend_min=120,
+                  domain_rules.age_preset="12-15", blocked_categories=["inappropriate"])
+    """
+    preset = age_group if age_group in AGE_PRESET_BLOCKED_CATEGORIES else "6-11"
+    return PolicyContent(
+        quota_weekday_min=DEFAULT_QUOTA_WEEKDAY_MIN,
+        quota_weekend_min=DEFAULT_QUOTA_WEEKEND_MIN,
+        domain_rules=DomainRulesConfig(
+            age_preset=preset,
+            blocked_categories=list(AGE_PRESET_BLOCKED_CATEGORIES[preset]),
+        ),
+    )
+
+
+# Bảo đảm thiết bị vừa ghép đôi luôn có policy v1 đã ký, gắn với trẻ:
+# 1. Nếu thiết bị đã có policy (cài lại cùng máy) thì giữ nguyên, trả None.
+# 2. Nếu trẻ đã có máy khác đang hoạt động có policy thì chép policy mới nhất của máy đó.
+# 3. Ngược lại dùng policy mặc định theo độ tuổi (90/120 phút).
+# 4. Tạo phiên bản ký Ed25519 (chưa commit) và trả kèm nguồn gốc.
+def ensure_initial_policy(
+    db: Session,
+    device: Device,
+    age_group: str | None,
+) -> tuple[Policy, str] | None:
+    """Tạo policy đầu tiên cho thiết bị mới; trả (policy, nguồn) hoặc None nếu đã có.
+
+    Ví dụ Input: device=Device(id="dev-2", child_id="c-1"), age_group="6-11"
+    Ví dụ Output: (Policy(version=1, ...), "copy:dev-1") hoặc (Policy(version=1), "default:6-11")
+    """
+    if get_latest_policy(db, device.id) is not None:
+        return None
+
+    siblings = (
+        db.query(Device)
+        .filter(
+            Device.child_id == device.child_id,
+            Device.id != device.id,
+            Device.is_active == True,  # noqa: E712
+        )
+        .all()
+    )
+    source_policy: Policy | None = None
+    for sibling in siblings:
+        candidate = get_latest_policy(db, sibling.id)
+        if candidate is not None and (
+            source_policy is None or candidate.created_at > source_policy.created_at
+        ):
+            source_policy = candidate
+
+    if source_policy is not None:
+        content = PolicyContent.model_validate(json.loads(source_policy.content_json))
+        source = f"copy:{source_policy.device_id}"
+    else:
+        content = build_default_policy_content(age_group)
+        source = f"default:{content.domain_rules.age_preset}"
+
+    return create_new_policy_version(db, device.id, content, commit=False), source

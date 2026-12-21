@@ -52,7 +52,7 @@
 | **Điều kiện tiên quyết** | - Đang ở trang **Tổng quan** (`phuhuynh.demo@example.com` / `DemoPassword123!`).<br>- Đã xác định `<HOST_VETH_IP>` của Windows Host (ví dụ `172.20.160.1`). |
 | **Dữ liệu kiểm thử** | - **Đồng thuận:** Tick checkbox *"Tôi là cha mẹ/người giám hộ..."*<br>- **IP Server:** `<HOST_VETH_IP>` (ví dụ `172.20.160.1`) |
 | **Các bước thực hiện** | 1. Tick checkbox đồng thuận Nghị định 13/2023 trên thẻ **Bé An**.<br>2. Bấm **+ Tạo mã ghép đôi** (`POST /enroll/create-code`).<br>3. Nhập IP Server `<HOST_VETH_IP>` → bấm **⬇ Tải Bộ cài Agent (.zip)** (`GET /enroll/agent-bundle`). |
-| **Kết quả mong đợi** | - Sinh ra mã 8 ký tự (bỏ `0/O/1/I`, có đồng hồ đếm ngược 10 phút), lưu bằng chứng `parent_consent_confirmed=True` trong DB.<br>- Tải về file `OpenGuardKids-Agent-Setup.zip` chứa `OGKAgent.exe`, `OGKAgentTray.exe`, `setup.bat`, `certs/ca.crt`, `certs/server.crt`, `agent_bootstrap.json` cấu hình đúng IP Server. |
+| **Kết quả mong đợi** | - Sinh ra mã 8 ký tự (bỏ `0/O/1/I`, có đồng hồ đếm ngược 10 phút), lưu bằng chứng `consent_confirmed=True` trong DB.<br>- Tải về file `OpenGuardKids-Agent-Setup.zip` chứa `OGKAgent.exe`, `OGKAgentTray.exe`, `setup.bat`, `certs/ca.crt`, `certs/server.crt`, `agent_bootstrap.json` cấu hình đúng IP Server. |
 | **Kết quả thực tế** | *(Chưa chạy — điền khi thực hiện kiểm thử)* |
 | **Trạng thái** | `Not Run` |
 

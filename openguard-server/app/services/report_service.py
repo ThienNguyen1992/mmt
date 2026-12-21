@@ -9,8 +9,51 @@ from sqlalchemy.orm import Session
 
 from app.core.helpers import as_utc
 from app.models.app_name import AppDisplayName
+from app.models.device import Device
 from app.models.event import Event, EventType
 from app.shared_utils.app_names import resolve_app_display_name
+from app.shared_utils.tracking_domains import is_hidden_from_reports
+
+# Loại sự kiện tên miền: bỏ quảng cáo/CDN do trang tự gọi, chỉ giữ trang trẻ chủ động mở
+_DOMAIN_EVENT_TYPES = (EventType.domain_query, EventType.blocked_domain)
+
+
+# Dung sai lệch đồng hồ giữa máy trẻ và Server khi so với mốc cài đặt
+_INSTALL_CLOCK_SKEW = timedelta(minutes=2)
+
+
+# Lấy mốc "cài xong" của từng máy của trẻ:
+# 1. Đọc enrolled_at của các thiết bị (máy cũ chưa có mốc thì không lọc).
+# 2. Trừ dung sai lệch đồng hồ để không mất sự kiện đầu tiên sau khi cài.
+def _install_cutoffs(db: Session, child_id: str) -> dict[str, datetime]:
+    """Trả về ``{device_id: mốc bắt đầu đếm}`` theo lần ghép đôi gần nhất của từng máy.
+
+    Ví dụ Output: {"dev-1": datetime(2026, 12, 20, 15, 58, tzinfo=timezone.utc)}
+    """
+    rows = db.query(Device.id, Device.enrolled_at).filter(Device.child_id == child_id).all()
+    return {dev_id: as_utc(ts) - _INSTALL_CLOCK_SKEW for dev_id, ts in rows if ts is not None}
+
+
+# Chỉ giữ sự kiện đếm được trong báo cáo:
+# 1. Bỏ sự kiện xảy ra trước lần cài gần nhất của máy đó (cài lại cùng máy dùng chung device_id).
+# 2. Bỏ sự kiện tên miền quảng cáo/theo dõi/CDN (kể cả dữ liệu ghi trước khi Agent có bộ lọc).
+def _visible_events(db: Session, child_id: str, events: list[Event]) -> list[Event]:
+    """Lọc sự kiện trước lúc cài và tên miền không phải trang trẻ chủ động mở.
+
+    Ví dụ Input: [Event(type=domain_query, subject="vnexpress.net"),
+                  Event(type=domain_query, subject="deepintent.com")]
+    Ví dụ Output: [Event(type=domain_query, subject="vnexpress.net")]
+    """
+    cutoffs = _install_cutoffs(db, child_id) if events else {}
+    visible: list[Event] = []
+    for ev in events:
+        cutoff = cutoffs.get(ev.device_id)
+        if cutoff is not None and as_utc(ev.ts) < cutoff:
+            continue
+        if ev.type in _DOMAIN_EVENT_TYPES and is_hidden_from_reports(ev.subject):
+            continue
+        visible.append(ev)
+    return visible
 
 
 # Nạp ánh xạ tên tiến trình sang tên hiển thị ứng dụng cho một trẻ:
@@ -87,7 +130,7 @@ def _fetch_child_events(
     start_dt = datetime(start_date.year, start_date.month, start_date.day, tzinfo=tz)
     end_dt = datetime(end_date.year, end_date.month, end_date.day, tzinfo=tz) + timedelta(days=1)
     types = event_type if isinstance(event_type, tuple) else (event_type,)
-    return (
+    events = (
         db.query(Event)
         .filter(
             Event.child_id == child_id,
@@ -97,6 +140,7 @@ def _fetch_child_events(
         )
         .all()
     )
+    return _visible_events(db, child_id, events)
 
 
 def _aggregate_daily_app_usage(
@@ -174,6 +218,7 @@ def get_daily_report(
     return {
         "date": day.isoformat(),
         "total_minutes": round(total_sec / 60.0, 1),
+        "total_seconds": total_sec,  # chính xác đến giây để trang của trẻ hiện giống Tray
         "blocked_count": blocked_count,
         "apps": _aggregate_daily_app_usage(events, names),
         "hourly": _aggregate_daily_hourly(events, day, tz_offset_min),
@@ -315,6 +360,7 @@ def get_daily_summary(
     return {
         "date": day.isoformat(),
         "total_minutes": round(total_sec / 60.0, 1),
+        "total_seconds": total_sec,
         "blocked_count": blocked_count,
     }
 
@@ -551,7 +597,9 @@ def get_activity_slots(
         EventType.blocked_app,
         EventType.blocked_domain,
     )
-    events = (
+    events = _visible_events(
+        db,
+        child_id,
         db.query(Event)
         .filter(
             Event.child_id == child_id,

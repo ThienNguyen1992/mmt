@@ -11,12 +11,15 @@ from typing import Any, Callable
 from agent.core.clock_guard import ClockGuard
 from agent.core.config import load_config
 from agent.core.event_queue import enqueue_event
-from agent.core.foreground_app import get_foreground_app_group
+from agent.core.foreground_app import app_limit_key, find_app_limit, get_foreground_app_group
 from agent.core.idle_detector import IdleDetector
 from agent.core.local_store import get_states, set_states
+from agent.core.logger import get_logger
 from agent.core.notifier import push_notification
 from agent.core.session_lock_monitor import SessionLockMonitor
 from agent.shared_utils.schedule_utils import is_allowed_now
+
+logger = get_logger("screen_time")
 
 # Chu kỳ mỗi nhịp đếm thời gian sử dụng máy (giây)
 TICK_INTERVAL_SEC = 5
@@ -26,6 +29,9 @@ SCHEDULE_CHECK_INTERVAL_SEC = 1
 WARNING_MARKS_MIN = [10, 5, 1]
 # Thời gian ân hạn mặc định (giây) để trẻ lưu bài trước khi khóa cứng máy
 GRACE_PERIOD_SEC = 60
+# Hạn mức mặc định khi policy thiếu trường quota — trùng với mặc định của Server (90/120 phút).
+DEFAULT_QUOTA_WEEKDAY_MIN = 90
+DEFAULT_QUOTA_WEEKEND_MIN = 120
 # Telemetry Tray cũ hơn ngưỡng này (giây) bị bỏ qua, quay về đo trực tiếp từ OS
 TRAY_TELEMETRY_MAX_AGE_SEC = 30
 
@@ -54,12 +60,16 @@ class ScreenTimeCounter:
         self._thread: threading.Thread | None = None
         self._lock = threading.RLock()
 
-        self.clock_guard = ClockGuard(on_tamper_event=self._on_clock_tamper)
+        self.clock_guard = ClockGuard(
+            on_tamper_event=self._on_clock_tamper, on_forward_jump=self._on_clock_forward_jump
+        )
         self.idle_detector = IdleDetector()
         self.session_lock_monitor = SessionLockMonitor()
         self._current_date = self._safe_today_str()
         self._quota_used_sec: int = 0
         self._quota_used_sec_by_group: dict[str, int] = {}
+        # Giây đã dùng theo từng ứng dụng có giới hạn phút riêng, khóa = app_limit_key()
+        self._quota_used_sec_by_app: dict[str, int] = {}
         self._schedule_locked: bool = False
         self._schedule_override_until: datetime | None = None
         self._locked_emitted_reason: str | None = None
@@ -72,6 +82,22 @@ class ScreenTimeCounter:
     # Các bước:
     # 1. Đọc cấu hình và trích xuất `drift_sec` từ `info`.
     # 2. Đẩy thông báo `clock_tamper`, gắn cờ an ninh trên runtime và xếp hàng sự kiện `quota_warning` chuẩn F3.
+    def _on_clock_forward_jump(self, info: dict[str, Any]) -> None:
+        """Đồng hồ nhảy tới trước (Hyper-V/NTP): chỉ ghi log và sự kiện, không báo gian lận.
+
+        Ví dụ Input: info={"kind": "forward_jump", "drift_sec": 30111.0}
+        Ví dụ Output: None
+        """
+        drift_sec = int(info.get("drift_sec", 0))
+        logger.warning("Đồng hồ hệ thống nhảy tới trước %ds (đồng bộ giờ); theo giờ mới", drift_sec)
+        cfg = load_config()
+        enqueue_event(
+            event_type="quota_warning",
+            subject=f"clock_forward_jump:{drift_sec}s",
+            device_id=cfg.get("device_id") or None,
+            child_id=cfg.get("child_id") or None,
+        )
+
     def _on_clock_tamper(self, info: dict[str, Any]) -> None:
         """Xử lý sự kiện phát hiện gian lận đồng hồ: đẩy cảnh báo NT4, cờ an ninh và log sự kiện.
 
@@ -153,9 +179,9 @@ class ScreenTimeCounter:
         """
         is_weekend = now.weekday() >= 5
         base_min = int(
-            content.get("quota_weekend_min", 180)
+            content.get("quota_weekend_min", DEFAULT_QUOTA_WEEKEND_MIN)
             if is_weekend
-            else content.get("quota_weekday_min", 120)
+            else content.get("quota_weekday_min", DEFAULT_QUOTA_WEEKDAY_MIN)
         )
         extra_min = max(0, int(getattr(self.runtime, "_extra_minutes_today", 0) or 0))
         return max(0, (base_min + extra_min) * 60)
@@ -194,6 +220,15 @@ class ScreenTimeCounter:
 
     # Các bước:
     # 1. Gọi `get_group_remaining_sec(group)` và kiểm tra xem giá trị khác None và `<= 0` hay không.
+    def get_app_used_sec(self, app_name: str) -> int:
+        """Số giây hôm nay đã dùng ứng dụng có giới hạn phút riêng (theo tên .exe).
+
+        Ví dụ Input: app_name="notepad.exe"
+        Ví dụ Output: 540
+        """
+        with self._lock:
+            return int(self._quota_used_sec_by_app.get(app_limit_key(app_name), 0))
+
     def is_group_exhausted(self, group: str) -> bool:
         """Kiểm tra nhóm ứng dụng `group` đã dùng hết ngân sách thời gian trong ngày chưa.
 
@@ -226,7 +261,9 @@ class ScreenTimeCounter:
     # 2. Nếu khác ngày thì đặt bộ đếm về 0 và lưu lại vào SQLite.
     def _load_today_usage(self) -> None:
         """Nạp thời lượng đã dùng trong ngày hôm nay từ bảng `agent_state` của SQLite."""
-        states = get_states(["usage_date", "quota_used_sec", "quota_used_sec_by_group"])
+        states = get_states(
+            ["usage_date", "quota_used_sec", "quota_used_sec_by_group", "quota_used_sec_by_app"]
+        )
         saved_date = states.get("usage_date", "")
         if saved_date == self._current_date:
             self._quota_used_sec = int(states.get("quota_used_sec") or 0)
@@ -239,9 +276,19 @@ class ScreenTimeCounter:
                     self._quota_used_sec_by_group = {}
             except (ValueError, TypeError):
                 self._quota_used_sec_by_group = {}
+            try:
+                parsed_apps = json.loads(states.get("quota_used_sec_by_app") or "{}")
+                self._quota_used_sec_by_app = (
+                    {str(k): int(v) for k, v in parsed_apps.items()}
+                    if isinstance(parsed_apps, dict)
+                    else {}
+                )
+            except (ValueError, TypeError):
+                self._quota_used_sec_by_app = {}
         else:
             self._quota_used_sec = 0
             self._quota_used_sec_by_group = {}
+            self._quota_used_sec_by_app = {}
             self._save_today_usage()
 
     # Các bước:
@@ -253,6 +300,7 @@ class ScreenTimeCounter:
                 "usage_date": self._current_date,
                 "quota_used_sec": str(self._quota_used_sec),
                 "quota_used_sec_by_group": json.dumps(self._quota_used_sec_by_group),
+                "quota_used_sec_by_app": json.dumps(self._quota_used_sec_by_app),
             }
         )
 
@@ -261,6 +309,7 @@ class ScreenTimeCounter:
         self._current_date = today_str
         self._quota_used_sec = 0
         self._quota_used_sec_by_group = {}
+        self._quota_used_sec_by_app = {}
         self._sent_warnings.clear()
         self._locked_emitted_reason = None
         self._in_grace = False
@@ -438,17 +487,39 @@ class ScreenTimeCounter:
                 self._emit_lock("outside_weekly_schedule", policy_id=policy_id)
                 return True
 
-            if self._schedule_locked:
+            # Máy đang khóa vì "ngoài khung giờ" nhưng giờ đã được phép: luôn mở khóa, kể cả khi
+            # cờ `_schedule_locked` đã bị xóa (vd. reset_counters() lúc nhận policy mới đổi B -> A).
+            # Thiếu nhánh này thì `_lock_flag` kẹt True và Tray cứ gọi LockWorkStation() mãi.
+            stale_schedule_lock = bool(getattr(self.runtime, "_lock_flag", False)) and (
+                getattr(self.runtime, "_lock_reason", "") == "outside_weekly_schedule"
+            )
+            if self._schedule_locked or stale_schedule_lock:
                 self._schedule_locked = False
                 if getattr(self.runtime, "_lock_reason", "") == "outside_weekly_schedule":
                     self.runtime.unlock_device()
                     self._locked_emitted_reason = None
+                    logger.info("Mở khóa: đã vào khung giờ được phép theo lịch tuần")
             return False
 
     # Các bước:
     # 1. Giữ khóa `_lock`, kiểm tra `clock_guard`, xử lý chuyển ngày mới và kiểm tra lịch tuần/trạng thái khóa.
     # 2. Đọc telemetry từ Tray để kiểm tra khóa phiên và trạng thái idle; nếu đang dùng máy thì cộng `elapsed_sec` vào tổng và nhóm foreground.
     # 3. Lưu số liệu xuống SQLite và gọi `_check_warnings_and_lock` để cảnh báo hoặc khóa máy khi hết giờ.
+    def _note_pause(self, reason: str | None) -> None:
+        """Ghi log mỗi lần đổi trạng thái đếm giờ (tạm dừng do khóa/rảnh hoặc tiếp tục).
+
+        Ví dụ Input: reason="session_locked" -> log "Tạm dừng trừ giờ: phiên đang khóa"
+        """
+        if reason == getattr(self, "_pause_reason", None):
+            return
+        self._pause_reason = reason
+        text = {
+            "session_locked": "Tạm dừng trừ giờ: phiên đang khóa hoặc đã ngắt kết nối",
+            "idle": "Tạm dừng trừ giờ: không thao tác quá ngưỡng rảnh",
+            None: "Tiếp tục trừ giờ: trẻ đang dùng máy",
+        }[reason]
+        logger.info("%s (đã dùng %ds)", text, self._quota_used_sec)
+
     def _tick(self, elapsed_sec: int = TICK_INTERVAL_SEC, now: datetime | None = None) -> None:
         """Thực hiện một nhịp kiểm tra lịch tuần, trạng thái khóa/idle và cộng dồn thời lượng.
 
@@ -478,13 +549,31 @@ class ScreenTimeCounter:
             # báo "đang khóa" và làm bộ đếm không bao giờ trừ.
             override_session, override_idle, override_fg = self._tray_telemetry()
             if self.session_lock_monitor.is_locked(override_session):
+                self._note_pause("session_locked")
                 return
 
             if self.idle_detector.is_idle(override_idle_sec=override_idle):
+                self._note_pause("idle")
                 return
+            self._note_pause(None)
 
             inc = max(0, int(elapsed_sec))
-            _, fg_group = get_foreground_app_group(content, override_process_name=override_fg)
+            # Đang mất kết nối Server: ghi lại để khi có mạng báo phụ huynh trẻ vẫn dùng máy
+            tracker = getattr(self.runtime, "offline_tracker", None)
+            if tracker is not None:
+                try:
+                    tracker.add_offline_use(inc)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Không ghi được thời gian dùng khi mất mạng: %s", exc)
+            fg_proc, fg_group = get_foreground_app_group(
+                content, override_process_name=override_fg
+            )
+            app_limit = find_app_limit(content, fg_proc)
+            if app_limit is not None:
+                app_key = app_limit[0]
+                self._quota_used_sec_by_app[app_key] = (
+                    self._quota_used_sec_by_app.get(app_key, 0) + inc
+                )
             group_quotas = (content.get("app_rules") or {}).get("group_quotas_min") or {}
             # Nhóm học tập ("study") không bị giới hạn riêng được miễn trừ khỏi tổng quota ngày (F1)
             study_unlimited = fg_group == "study" and "study" not in group_quotas
