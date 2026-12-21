@@ -90,7 +90,7 @@ const VI_TEXT = {
     kidRuleCategoryRemoved: "Bỏ chặn nhóm nội dung: {names}.",
     kidRuleDomainAdded: "Chặn thêm trang web: {names}.",
     kidRuleDomainRemoved: "Cho phép lại trang web: {names}.",
-    kidRuleAllowAdded: "Thêm trang luôn được phép: {names}.",
+    kidRuleAllowAdded: "Cho phép trang web (luôn mở được): {names}.",
     kidRuleAllowRemoved: "Bỏ trang khỏi danh sách luôn được phép: {names}.",
     kidRuleSafeOn: "Bật tìm kiếm an toàn cho Google, YouTube, Bing.",
     kidRuleSafeOff: "Tắt tìm kiếm an toàn.",

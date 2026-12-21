@@ -153,19 +153,23 @@ def summarize_policy_change(
         names = ", ".join(CATEGORY_VI.get(c, c) for c in removed_cats)
         changes.append(("✅", f"Bỏ chặn nhóm nội dung: {names}."))
 
-    for key, label_added, label_removed in (
-        ("custom_blocked_domains", "Chặn thêm trang web", "Cho phép lại trang web"),
+    # Biểu tượng theo đúng ý nghĩa: 🔒/🔓 cho danh sách chặn, ⭐/➖ cho danh sách luôn được phép
+    # (trước đây cả hai dùng 🔒 nên "Thêm trang luôn được phép" trông như bị chặn).
+    for key, label_added, label_removed, icon_added, icon_removed in (
+        ("custom_blocked_domains", "Chặn thêm trang web", "Cho phép lại trang web", "🔒", "🔓"),
         (
             "custom_allowed_domains",
-            "Thêm trang luôn được phép",
+            "Cho phép trang web (luôn mở được)",
             "Bỏ trang khỏi danh sách luôn được phép",
+            "⭐",
+            "➖",
         ),
     ):
         added, removed = _domain_diff(old_domains.get(key), new_domains.get(key))
         if added:
-            changes.append(("🔒", f"{label_added}: {_short_list(added)}."))
+            changes.append((icon_added, f"{label_added}: {_short_list(added)}."))
         if removed:
-            changes.append(("🔓", f"{label_removed}: {_short_list(removed)}."))
+            changes.append((icon_removed, f"{label_removed}: {_short_list(removed)}."))
 
     old_safe = bool(old_domains.get("safesearch_enforce"))
     new_safe = bool(new_domains.get("safesearch_enforce"))

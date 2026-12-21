@@ -3209,42 +3209,121 @@ td.col-status {
   color: #6ee7b7;
 }
 
-/* ---------- Audit table layout ---------- */
+/* ---------- Audit log: danh sách thẻ, chữ tự xuống hàng ---------- */
 
-.audit-table {
-  width: 100%;
-  min-width: 860px;
-  table-layout: fixed;
+.audit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
 }
 
-.audit-table th,
-.audit-table td {
-  vertical-align: top;
+.audit-item {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
 }
 
-.audit-col-time {
-  width: 155px;
-  white-space: nowrap;
+.audit-item:last-child {
+  border-bottom: none;
 }
 
-.audit-col-role {
-  width: 105px;
-  white-space: nowrap;
+.audit-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
 }
 
-.audit-col-action {
-  width: 175px;
+.audit-action {
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 
-.audit-col-ip {
-  width: 125px;
-  white-space: nowrap;
+.audit-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  font-size: 0.78rem;
+  color: var(--muted);
 }
 
-.audit-col-val {
+.audit-dot {
+  color: var(--dim);
+}
+
+.audit-values {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+@media (min-width: 900px) {
+  .audit-values.has-both {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.audit-val {
+  min-width: 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+.audit-values.has-both .audit-val {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.audit-val-label {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.audit-changes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.audit-changes li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
   min-width: 0;
+}
+
+.audit-changes li > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.audit-change-icon {
+  flex: 0 0 auto;
+  width: 1.4em;
+  text-align: center;
+}
+
+.audit-item .json-cell {
+  margin-top: 6px;
 }
 
 

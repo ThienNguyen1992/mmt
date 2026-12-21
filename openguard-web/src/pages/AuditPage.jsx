@@ -169,21 +169,101 @@ export default function AuditPage({ childId = "" }) {
       .replace(/\b\w/g, (ch) => ch.toUpperCase());
   }
 
-  function renderCell(log, rawValue, side) {
-    if (!rawValue) return <span className="muted-xs">—</span>;
-    const friendly = humanizeAuditValue(log, rawValue, side, t);
+  // Dữ liệu kỹ thuật (JSON gốc) để trong khối thu gọn, không làm vỡ bố cục
+  function renderTech(rawValue, friendly) {
     const rawPretty = prettyValue(rawValue);
-    const showTech = rawPretty && rawPretty !== friendly;
+    if (!rawPretty || rawPretty === friendly) return null;
     return (
-      <div>
-        <div>{friendly}</div>
-        {showTech && (
-          <details className="json-cell" style={{ marginTop: 4 }}>
-            <summary className="muted-xs">{t("auditTechDetails")}</summary>
-            <pre>{rawPretty}</pre>
-          </details>
+      <details className="json-cell">
+        <summary className="muted-xs">{t("auditTechDetails")}</summary>
+        <pre>{rawPretty}</pre>
+      </details>
+    );
+  }
+
+  function renderValue(log, rawValue, side) {
+    if (!rawValue) return null;
+    const isPolicy = log.action === "update_policy" || log.action === "create_initial_policy";
+    if (isPolicy && side === "new") {
+      const changes = buildChanges(log.old_value, log.new_value, t);
+      if (changes.length > 0) {
+        return (
+          <>
+            <ul className="audit-changes">
+              {changes.map((c, i) => (
+                <li key={i}>
+                  <span className="audit-change-icon" aria-hidden="true">
+                    {c.icon}
+                  </span>
+                  <span>{c.text}</span>
+                </li>
+              ))}
+            </ul>
+            {renderTech(rawValue, null)}
+          </>
+        );
+      }
+    }
+    const friendly = humanizeAuditValue(log, rawValue, side, t);
+    return (
+      <>
+        <div className="audit-text">{friendly}</div>
+        {renderTech(rawValue, friendly)}
+      </>
+    );
+  }
+
+  function renderEntry(l) {
+    const isPolicy = l.action === "update_policy" || l.action === "create_initial_policy";
+    // Với thay đổi luật, "giá trị cũ" chỉ là bản luật trước đó: phần khác biệt đã nằm ở danh sách thay đổi
+    const showOld = Boolean(l.old_value) && !isPolicy;
+    const roleText =
+      l.actor_role === "agent" && isRewardAction(l.action)
+        ? t("roleChildOnDevice")
+        : roleLabels[l.actor_role] || l.actor_role;
+    return (
+      <li key={l.id} className="audit-item">
+        <div className="audit-item-head">
+          <span className="audit-action" title={l.action}>
+            {formatActionLabel(l.action)}
+          </span>
+          <span className="audit-meta">
+            <span className="audit-role">{roleText}</span>
+            <span className="audit-dot" aria-hidden="true">
+              ·
+            </span>
+            <time dateTime={l.created_at}>
+              {new Date(l.created_at).toLocaleString(lang === "vi" ? "vi-VN" : "en-US")}
+            </time>
+            {l.ip_address && (
+              <>
+                <span className="audit-dot" aria-hidden="true">
+                  ·
+                </span>
+                <span className="audit-ip">
+                  {t("ipCol")} <code className="mono">{l.ip_address}</code>
+                </span>
+              </>
+            )}
+          </span>
+        </div>
+        {(showOld || l.new_value) && (
+          <div className={`audit-values ${showOld && l.new_value ? "has-both" : ""}`}>
+            {showOld && (
+              <div className="audit-val audit-val-old">
+                <span className="audit-val-label">{t("oldValueCol")}</span>
+                {renderValue(l, l.old_value, "old")}
+              </div>
+            )}
+            {l.new_value && (
+              <div className="audit-val audit-val-new">
+                {showOld && <span className="audit-val-label">{t("newValueCol")}</span>}
+                {renderValue(l, l.new_value, "new")}
+              </div>
+            )}
+          </div>
         )}
-      </div>
+      </li>
     );
   }
 
@@ -231,50 +311,11 @@ export default function AuditPage({ childId = "" }) {
 
       {err && <div className="alert alert-error">{err}</div>}
 
-      <div className="table-wrap">
-        <table className="audit-table">
-          <thead>
-            <tr>
-              <th className="audit-col-time">{t("timeCol")}</th>
-              <th className="audit-col-role">{t("roleCol")}</th>
-              <th className="audit-col-action">{t("actionCol")}</th>
-              <th className="audit-col-val">{t("oldValueCol")}</th>
-              <th className="audit-col-val">{t("newValueCol")}</th>
-              <th className="audit-col-ip">{t("ipCol")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {visibleLogs.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="empty-cell">
-                  {t("noAuditRecords")}
-                </td>
-              </tr>
-            ) : (
-              visibleLogs.map((l) => (
-                <tr key={l.id}>
-                  <td className="audit-col-time">
-                    {new Date(l.created_at).toLocaleString(lang === "vi" ? "vi-VN" : "en-US")}
-                  </td>
-                  <td className="audit-col-role">
-                    {l.actor_role === "agent" && isRewardAction(l.action)
-                      ? t("roleChildOnDevice")
-                      : roleLabels[l.actor_role] || l.actor_role}
-                  </td>
-                  <td className="audit-col-action" title={l.action}>
-                    {formatActionLabel(l.action)}
-                  </td>
-                  <td className="audit-col-val">{renderCell(l, l.old_value, "old")}</td>
-                  <td className="audit-col-val">{renderCell(l, l.new_value, "new")}</td>
-                  <td className="audit-col-ip">
-                    <code className="mono">{l.ip_address}</code>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      {visibleLogs.length === 0 ? (
+        <div className="empty-cell">{t("noAuditRecords")}</div>
+      ) : (
+        <ul className="audit-list">{visibleLogs.map(renderEntry)}</ul>
+      )}
     </div>
   );
 }
