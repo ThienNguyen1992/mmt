@@ -157,7 +157,7 @@ class DomainRulesConfig(BaseModel):
     """Cấu hình lọc tên miền DNS theo nhóm nội dung, danh sách tùy chỉnh và SafeSearch."""
 
     # 6 nhóm: education, entertainment, social_media, gaming, inappropriate, uncategorized
-    blocked_categories: List[str] = Field(default_factory=lambda: ["social_media", "inappropriate"])
+    blocked_categories: List[str] = Field(default_factory=lambda: ["social_media", "gaming", "inappropriate"])
     custom_blocked_domains: List[str] = Field(default_factory=list)
     custom_allowed_domains: List[str] = Field(default_factory=list)
     custom_block_reasons: Dict[str, str] = Field(default_factory=dict)

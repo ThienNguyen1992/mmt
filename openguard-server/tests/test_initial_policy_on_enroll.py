@@ -92,6 +92,7 @@ def test_new_device_gets_signed_default_policy_90_120(env) -> None:
     assert pol["content"]["domain_rules"]["age_preset"] == "6-11"
     assert set(pol["content"]["domain_rules"]["blocked_categories"]) == {
         "social_media",
+        "gaming",
         "inappropriate",
     }
     assert verify_policy_signature(canonical_policy_json(pol["content"]), pol["signature"])

@@ -14,7 +14,7 @@ DEFAULT_QUOTA_WEEKDAY_MIN = 90
 DEFAULT_QUOTA_WEEKEND_MIN = 120
 # Nhóm nội dung chặn sẵn theo độ tuổi (khớp DEFAULT_PRESET_BLOCKED phía Agent).
 AGE_PRESET_BLOCKED_CATEGORIES: dict[str, list[str]] = {
-    "6-11": ["social_media", "inappropriate"],
+    "6-11": ["social_media", "gaming", "inappropriate"],
     "12-15": ["inappropriate"],
 }
 

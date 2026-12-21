@@ -20,7 +20,7 @@ REQUIRED_CATEGORIES = (
 
 # Nhóm tên miền bị chặn mặc định theo từng độ tuổi (age_preset) khi không cấu hình riêng.
 DEFAULT_PRESET_BLOCKED: dict[str, set[str]] = {
-    "6-11": {"social_media", "inappropriate"},
+    "6-11": {"social_media", "gaming", "inappropriate"},
     "12-15": {"inappropriate"},
 }
 
@@ -101,7 +101,7 @@ def get_blocked_categories_for_policy(domain_rules: dict | None) -> set[str]:
     """Lấy tập hợp các nhóm nội dung bị chặn từ chính sách ``domain_rules`` hoặc preset tuổi.
 
     Ví dụ Input: domain_rules={"age_preset": "6-11"}
-    Ví dụ Output: {"social_media", "inappropriate"}
+    Ví dụ Output: {"social_media", "gaming", "inappropriate"}
     """
     rules = domain_rules or {}
     explicit = rules.get("blocked_categories")

@@ -106,6 +106,35 @@ def test_50_domain_acceptance_plus_10_simulated_inappropriate(isolated_env: Path
     assert block_rate >= 0.95
 
 
+def test_50_domain_acceptance_with_default_6_11_policy_only(isolated_env: Path) -> None:
+    """F2.3 phải đạt ngay với chính sách mặc định của trẻ 6-11 tuổi (không cấu hình thêm)."""
+    csv_path = (
+        Path(__file__).resolve().parents[2] / "openguard-server" / "data" / "test_domains_50.csv"
+    )
+    with csv_path.open("r", encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+
+    server = DNSProxyServer(
+        resolver=_StubUpstream(),
+        policy_bridge=_AcceptanceRuntime({"domain_rules": {"age_preset": "6-11"}}),
+    )
+
+    targets = hits = edu_false_positives = 0
+    for row in rows:
+        domain = row["domain"].strip()
+        is_blocked = parse_full_message(server.resolve(build_query(domain))).rcode == RCODE_NXDOMAIN
+        if row["category"].strip() == "education" and is_blocked:
+            edu_false_positives += 1
+        if row["expected_action"].strip() == "block":
+            targets += 1
+            hits += int(is_blocked)
+        else:
+            assert not is_blocked, f"{domain} bị chặn nhầm"
+
+    assert edu_false_positives == 0
+    assert hits / targets >= 0.95, f"chỉ chặn {hits}/{targets}"
+
+
 def test_dns_proxy_worker_start_stop_and_crash_dns_recovery(
     isolated_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
