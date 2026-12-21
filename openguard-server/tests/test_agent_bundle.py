@@ -4,22 +4,52 @@ import io
 import json
 import zipfile
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.main import app
 
 
-def test_download_agent_bundle_requires_auth_and_returns_valid_zip():
+@pytest.fixture
+def isolated_db():
+    """Database SQLite riêng trong bộ nhớ, không ghi vào openguard.db thật."""
+    import app.models as _models  # noqa: F401  (đăng ký bảng; không đè biến app)
+    from app.database import Base, get_db
+
+    engine = create_engine(
+        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(bind=engine)
+    TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+    def override_get_db():
+        sess = TestingSession()
+        try:
+            yield sess
+        finally:
+            sess.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        yield TestingSession
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        engine.dispose()
+
+
+def test_download_agent_bundle_requires_auth_and_returns_valid_zip(isolated_db):
     client = TestClient(app, base_url="https://testserver")
 
     unauth = client.get("/enroll/agent-bundle")
     assert unauth.status_code == 401
 
     from app.core.security import hash_password
-    from app.database import SessionLocal
     from app.models.parent import Parent
 
-    db = SessionLocal()
+    db = isolated_db()
     try:
         if not db.query(Parent).filter(Parent.email == "bundle.parent@example.com").first():
             db.add(
