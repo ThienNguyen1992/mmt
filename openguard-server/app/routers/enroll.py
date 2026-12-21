@@ -571,6 +571,17 @@ def download_agent_bundle(
         "sc stop OGKAgent >nul 2>&1\r\n"
         "OGKAgent.exe --uninstall\r\n"
         "taskkill /F /IM OGKAgent.exe >nul 2>&1\r\n"
+        # Service bị dừng đột ngột nên không kịp tự dọn: gỡ rule Firewall OpenGuardKids_* (chặn DNS 53,
+        # DoT/DoH) và trả DNS về DHCP cho card đang trỏ về proxy 127.0.0.1 / ::1, nếu không máy mất mạng.
+        "echo        Removing firewall rules and restoring DNS...\r\n"
+        'powershell -NoProfile -ExecutionPolicy Bypass -Command "'
+        "Get-NetFirewallRule -DisplayName 'OpenGuardKids_*' -ErrorAction SilentlyContinue"
+        " | Remove-NetFirewallRule; "
+        "Get-DnsClientServerAddress | Where-Object { $_.ServerAddresses -contains '127.0.0.1'"
+        " -or $_.ServerAddresses -contains '::1' } | ForEach-Object"
+        ' { Set-DnsClientServerAddress -InterfaceIndex $_.InterfaceIndex -ResetServerAddresses }"'
+        " >nul 2>&1\r\n"
+        "ipconfig /flushdns >nul 2>&1\r\n"
         "echo [3/5] [######----] 60%% - Removing Windows startup entries (Registry/Task)...\r\n"
         'reg delete "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" '
         "/v OpenGuardKidsTray /f >nul 2>&1\r\n"
