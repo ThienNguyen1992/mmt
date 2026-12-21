@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import hashlib
 import ipaddress
 from datetime import datetime, timedelta, timezone
@@ -182,6 +183,9 @@ def main() -> None:
     Ví dụ Output:
         None (in đường dẫn và mã SHA-256 fingerprint ra stdout)
     """
+    # Console/pipe trên Windows có thể là cp1252: in tiếng Việt sẽ lỗi sau khi đã sinh xong cert
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Sinh TLS certs cho môi trường Lab OpenGuard Kids")
     parser.add_argument(
         "--out-dir",
