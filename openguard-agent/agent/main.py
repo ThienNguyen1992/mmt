@@ -42,6 +42,7 @@ def run_enroll_mode(
     ca_cert: str,
     pinned_cert: str,
     device_name: str | None,
+    public_ca: bool = False,
 ) -> int:
     """Chạy chế độ ghép đôi thiết bị với máy chủ bằng mã pairing 8 ký tự.
 
@@ -58,12 +59,22 @@ def run_enroll_mode(
         logger.error("Ma ghep doi khong duoc rong")
         return 1
 
-    ca_abs, pinned_abs = _resolve_cert_paths(ca_cert, pinned_cert)
     cfg = load_config()
     cfg["server_host"] = host
     cfg["server_port"] = int(port)
-    cfg["ca_cert_path"] = ca_abs
-    cfg["pinned_cert_path"] = pinned_abs
+    if public_ca:
+        # Server online (vd Render) dùng chứng chỉ do CA công khai cấp và tự gia hạn định kỳ:
+        # xác thực bằng bộ CA công khai + kiểm tra tên miền, không ghim fingerprint.
+        ca_abs, pinned_abs = None, None
+        cfg["tls_mode"] = "public_ca"
+        cfg["ca_cert_path"] = ""
+        cfg["pinned_cert_path"] = ""
+        cfg.pop("pinned_cert_sha256", None)
+    else:
+        ca_abs, pinned_abs = _resolve_cert_paths(ca_cert, pinned_cert)
+        cfg["tls_mode"] = "pinned"
+        cfg["ca_cert_path"] = ca_abs
+        cfg["pinned_cert_path"] = pinned_abs
     save_config(cfg)
 
     url = f"https://{host}:{int(port)}"
@@ -104,6 +115,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ca-cert", default="./certs/ca.crt", help="Duong dan ca.crt")
     parser.add_argument("--pinned-cert", default="./certs/server.crt", help="Duong dan server.crt")
     parser.add_argument("--device-name", default=None, help="Ten thiet bi hien thi")
+    parser.add_argument(
+        "--public-ca",
+        action="store_true",
+        help="Server dung chung chi CA cong khai (vd Render): khong ghim fingerprint",
+    )
     parser.add_argument("--no-dns", action="store_true", help="Tat DNSProxyWorker khi dev")
 
     args, _unknown = parser.parse_known_args(argv)
@@ -116,6 +132,7 @@ def main(argv: list[str] | None = None) -> int:
             ca_cert=args.ca_cert,
             pinned_cert=args.pinned_cert,
             device_name=args.device_name,
+            public_ca=args.public_ca,
         )
 
     if args.setup_acl:

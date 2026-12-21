@@ -297,7 +297,7 @@ def _handle_uninstall() -> None:
 
 
 # Các bước:
-# 1. Phân tích các cờ `--code`, `--host`, `--port`, `--ca-cert`, `--pinned-cert`, `--device-name` từ `args`.
+# 1. Phân tích các cờ `--code`, `--host`, `--port`, `--ca-cert`, `--pinned-cert`, `--device-name`, `--public-ca` từ `args`.
 # 2. Gọi `run_enroll_mode(...)` và trả về mã thoát.
 def _handle_enroll(args: list[str]) -> int:
     """Phân tích tham số dòng lệnh ``--enroll`` và thực hiện ghép nối thiết bị với Server.
@@ -316,6 +316,7 @@ def _handle_enroll(args: list[str]) -> int:
     parser.add_argument("--ca-cert", default="./certs/ca.crt")
     parser.add_argument("--pinned-cert", default="./certs/server.crt")
     parser.add_argument("--device-name", default=None)
+    parser.add_argument("--public-ca", action="store_true")
     parsed, _ = parser.parse_known_args(args)
     return run_enroll_mode(
         code=parsed.code,
@@ -324,6 +325,7 @@ def _handle_enroll(args: list[str]) -> int:
         ca_cert=parsed.ca_cert,
         pinned_cert=parsed.pinned_cert,
         device_name=parsed.device_name,
+        public_ca=parsed.public_ca,
     )
 
 

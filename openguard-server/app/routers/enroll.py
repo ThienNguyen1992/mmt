@@ -395,21 +395,33 @@ def download_agent_bundle(
     """
     # Xác định địa chỉ server đích để nhúng vào bootstrap và script cài đặt.
     # Giá trị này được ghép vào setup.bat chạy quyền Administrator nên chỉ nhận IP/hostname.
-    target_host = (server_host or "").strip() or (request.url.hostname or "127.0.0.1")
+    # Khi deploy online, Server tự biết tên miền công khai của mình (AGENT_SERVER_HOST) nên bỏ qua ô nhập.
+    target_host = (
+        settings.agent_server_host.strip()
+        or (server_host or "").strip()
+        or (request.url.hostname or "127.0.0.1")
+    )
     if not _is_safe_host(target_host):
         raise HTTPException(
             status_code=422,
             detail="server_host phải là địa chỉ IP hoặc tên miền hợp lệ (vd 192.168.1.10)",
         )
-    target_port = int(settings.server_port)
+    target_port = int(settings.agent_server_port or settings.server_port)
+    public_ca = settings.agent_tls_mode == "public_ca"
+    enroll_tls_flag = " --public-ca" if public_ca else ""
 
     ca_path = settings.resolve_path("./certs/ca.crt")
     srv_cert_path = settings.resolve_path(settings.tls_cert_path)
-    agent_exe_path = settings.resolve_path("../openguard-agent/dist/OGKAgent.exe")
-    tray_exe_path = settings.resolve_path("../openguard-agent/dist/OGKAgentTray.exe")
+    dist_dir = settings.resolve_path(settings.agent_dist_dir)
+    agent_exe_path = dist_dir / "OGKAgent.exe"
+    tray_exe_path = dist_dir / "OGKAgentTray.exe"
 
     bootstrap_json = json.dumps(
-        {"server_host": target_host, "server_port": target_port},
+        {
+            "server_host": target_host,
+            "server_port": target_port,
+            "tls_mode": settings.agent_tls_mode,
+        },
         indent=2,
     )
     # Đoạn kiểm tra quyền Administrator (dùng `net session`, chỉ chạy thành công khi Run as administrator)
@@ -475,7 +487,7 @@ def download_agent_bundle(
         'cd /d "%INSTALL_DIR%"\r\n'
         "echo [3/6] [#####-----] 50%% - Pairing device with Server...\r\n"
         'set /p CODE="Enter 8-character pairing code from Web Dashboard: "\r\n'
-        f'OGKAgent.exe --enroll --code "%CODE%" --host {target_host} --port {target_port}\r\n'
+        f'OGKAgent.exe --enroll --code "%CODE%" --host {target_host} --port {target_port}{enroll_tls_flag}\r\n'
         "if errorlevel 1 (\r\n"
         "  echo Pairing failed! Please verify the code and server connection.\r\n"
         "  pause\r\n"
@@ -611,20 +623,23 @@ def download_agent_bundle(
         zf.writestr("README_INSTALL.txt", readme_txt)
 
         # Nếu đã build sẵn OGKAgent.exe (Windows Service + CLI) thì copy vào zip
+        # (lưu nguyên không nén: exe PyInstaller đã nén sẵn, nén lại chỉ tốn CPU của Server)
         if agent_exe_path.is_file():
-            zf.write(agent_exe_path, arcname="OGKAgent.exe")
+            zf.write(agent_exe_path, arcname="OGKAgent.exe", compress_type=zipfile.ZIP_STORED)
 
         # Nếu đã build sẵn OGKAgentTray.exe (giao diện khay hệ thống) thì copy vào zip
         if tray_exe_path.is_file():
-            zf.write(tray_exe_path, arcname="OGKAgentTray.exe")
+            zf.write(tray_exe_path, arcname="OGKAgentTray.exe", compress_type=zipfile.ZIP_STORED)
 
-        # Đóng gói chứng chỉ Root CA công khai vào thư mục certs/ để Agent xác thực TLS
-        if ca_path.is_file():
-            zf.write(ca_path, arcname="certs/ca.crt")
+        # Chế độ public_ca không cần chứng chỉ tự ký: Agent xác thực bằng bộ CA công khai
+        if not public_ca:
+            # Đóng gói chứng chỉ Root CA công khai vào thư mục certs/ để Agent xác thực TLS
+            if ca_path.is_file():
+                zf.write(ca_path, arcname="certs/ca.crt")
 
-        # Đóng gói chứng chỉ Server công khai vào certs/ để Agent kiểm tra Certificate Pinning
-        if srv_cert_path.is_file():
-            zf.write(srv_cert_path, arcname="certs/server.crt")
+            # Đóng gói chứng chỉ Server công khai vào certs/ để Agent kiểm tra Certificate Pinning
+            if srv_cert_path.is_file():
+                zf.write(srv_cert_path, arcname="certs/server.crt")
 
     return Response(
         content=buf.getvalue(),

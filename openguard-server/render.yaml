@@ -40,3 +40,15 @@ services:
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
+      # Gói cài Agent tải từ Dashboard online: Agent trên máy trẻ nối thẳng tới Render qua 443.
+      # Chứng chỉ của Render do CA công khai cấp và tự gia hạn -> Agent dùng chế độ public_ca
+      # (xác thực bằng bộ CA công khai + tên miền, không ghim fingerprint như bản Lab local).
+      - key: AGENT_SERVER_HOST
+        value: openguard-kid-server.onrender.com
+      - key: AGENT_SERVER_PORT
+        value: "443"
+      - key: AGENT_TLS_MODE
+        value: public_ca
+      # OGKAgent.exe / OGKAgentTray.exe build sẵn, commit trong repo server để đóng vào gói cài
+      - key: AGENT_DIST_DIR
+        value: ./agent_dist

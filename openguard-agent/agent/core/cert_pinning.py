@@ -39,6 +39,18 @@ def load_expected_fingerprint(pem_path: str) -> str:
     return compute_cert_fingerprint(cert_der)
 
 
+# Bộ CA công khai (Mozilla, gói certifi) dùng khi Server có chứng chỉ do CA công khai cấp
+# (vd Render). Đi kèm exe nên không phụ thuộc kho chứng chỉ của Windows trên máy trẻ.
+def _public_ca_bundle() -> str | None:
+    """Trả về đường dẫn bộ CA certifi, hoặc None để dùng kho CA mặc định của hệ thống."""
+    try:
+        import certifi
+
+        return certifi.where()
+    except Exception:  # noqa: BLE001 - thiếu certifi thì dùng kho CA của hệ thống
+        return None
+
+
 # Các bước:
 # 1. Tạo `SSLContext` mặc định kèm `cafile` nếu `ca_cert_path` được cung cấp.
 # 2. Ép phiên bản TLS tối thiểu là `TLSv1_2` và trả về đối tượng `SSLContext`.
@@ -48,11 +60,7 @@ def create_pinned_ssl_context(ca_cert_path: str | None = None) -> ssl.SSLContext
     Ví dụ Input: ca_cert_path="./certs/ca.crt"
     Ví dụ Output: Đối tượng ssl.SSLContext đã đặt minimum_version=TLSv1_2
     """
-    ctx = (
-        ssl.create_default_context(cafile=ca_cert_path)
-        if ca_cert_path
-        else ssl.create_default_context()
-    )
+    ctx = ssl.create_default_context(cafile=ca_cert_path or _public_ca_bundle())
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     return ctx
 

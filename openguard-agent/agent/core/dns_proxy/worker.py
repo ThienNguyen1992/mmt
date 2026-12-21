@@ -54,11 +54,13 @@ class DNSProxyWorker:
         self.port = int(port)
         self.configure_os_dns = configure_os_dns
         self.bridge = DNSPolicyBridge(runtime=runtime)
+        server_domain = (getattr(runtime, "config", None) or {}).get("server_host")
         self.server = DNSProxyServer(
             host=self.host,
             port=self.port,
             resolver=resolver,
             policy_bridge=self.bridge,
+            server_domain=server_domain,
         )
         # Windows được trỏ DNS IPv6 về ::1, nên proxy phải nghe cả [::1]:53 (dùng chung
         # resolver/sinkhole) để truy vấn qua IPv6 cũng bị lọc thay vì bị lỗi hoặc né proxy.
@@ -72,6 +74,7 @@ class DNSProxyWorker:
                 sinkhole=self.server.sinkhole,
                 policy_bridge=self.bridge,
                 category_map=self.server._category_map,
+                server_domain=server_domain,
             )
             if listen_ipv6
             else None

@@ -5,6 +5,8 @@ import TotpCard from "../components/TotpCard";
 import { useI18n } from "../i18n.jsx";
 import { IconInbox, IconMonitor, IconUsers, IconWifi } from "../icons";
 
+const AGENT_HOST_FIXED = import.meta.env.VITE_AGENT_HOST_FIXED === "1";
+
 function initialsOf(value) {
   const parts = String(value || "")
     .trim()
@@ -49,6 +51,10 @@ export default function OverviewPage({
   const [showConsentModal, setShowConsentModal] = useState(false);
   const defaultHost = getBackendHost("172.27.32.1");
   const [serverHost, setServerHost] = useState(defaultHost);
+  // Bản online (Vercel + Render): Server tự điền tên miền công khai vào gói cài, không cần nhập IP.
+  const agentBundleUrl = AGENT_HOST_FIXED
+    ? apiUrl("/enroll/agent-bundle")
+    : apiUrl(`/enroll/agent-bundle?server_host=${encodeURIComponent(serverHost)}`);
   const [enrollByChild, setEnrollByChild] = useState({});
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [childCodeResult, setChildCodeResult] = useState(null);
@@ -383,7 +389,7 @@ export default function OverviewPage({
                   {consentChecked ? (
                     <a
                       className="btn btn-sm"
-                      href={apiUrl(`/enroll/agent-bundle?server_host=${encodeURIComponent(serverHost)}`)}
+                      href={agentBundleUrl}
                       download="OpenGuardKids-Agent-Setup.zip"
                       style={{ textDecoration: "none" }}
                     >
@@ -540,17 +546,19 @@ export default function OverviewPage({
               </label>
               <p className="muted-xs">{t("consentNote")}</p>
               <div className="form-inline" style={{ marginTop: 10 }}>
-                <input
-                  className="input"
-                  value={serverHost}
-                  onChange={(e) => setServerHost(e.target.value)}
-                  placeholder={t("serverIpPlaceholder")}
-                  title={t("serverIpTitle")}
-                />
+                {!AGENT_HOST_FIXED && (
+                  <input
+                    className="input"
+                    value={serverHost}
+                    onChange={(e) => setServerHost(e.target.value)}
+                    placeholder={t("serverIpPlaceholder")}
+                    title={t("serverIpTitle")}
+                  />
+                )}
                 {consentChecked ? (
                   <a
                     className="btn"
-                    href={apiUrl(`/enroll/agent-bundle?server_host=${encodeURIComponent(serverHost)}`)}
+                    href={agentBundleUrl}
                     download="OpenGuardKids-Agent-Setup.zip"
                     style={{ textDecoration: "none", whiteSpace: "nowrap" }}
                   >

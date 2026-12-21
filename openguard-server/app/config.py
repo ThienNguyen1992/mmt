@@ -109,6 +109,19 @@ class Settings(BaseSettings):
     admin_email: str = "admin.demo@example.com"
     admin_password: str = "AdminDemo123!"
 
+    # --- 10. Gói cài Agent tải từ Dashboard ---
+    # Tên miền/IP Agent dùng để nối Server. Rỗng = lấy theo ô nhập trên Web (IP LAN khi chạy local).
+    # Khi deploy online (vd Render) đặt tên miền công khai, vd openguard-kid-server.onrender.com.
+    agent_server_host: str = ""
+    # Cổng HTTPS Agent dùng. 0 = dùng server_port (8443 khi chạy local; Render dùng 443).
+    agent_server_port: int = 0
+    # 'pinned': Agent ghim chứng chỉ tự ký của Server (Lab, F5).
+    # 'public_ca': Server có chứng chỉ của CA công khai, tự gia hạn (Render) -> Agent xác thực
+    # bằng bộ CA công khai + tên miền, không ghim fingerprint.
+    agent_tls_mode: Literal["pinned", "public_ca"] = "pinned"
+    # Thư mục chứa OGKAgent.exe / OGKAgentTray.exe đã build để đóng vào gói cài.
+    agent_dist_dir: str = "../openguard-agent/dist"
+
     @model_validator(mode="after")
     def _validate_security_settings(self) -> "Settings":
         """Kiểm tra tính hợp lệ của các khóa bảo mật và cấu hình bắt buộc theo môi trường.

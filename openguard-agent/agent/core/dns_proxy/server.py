@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import ipaddress
 import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -53,6 +54,18 @@ def _clean_rules(raw: object) -> set[str]:
     return {r for r in (normalize_rule_domain(str(d)) for d in raw) if r}
 
 
+def _normalize_server_domain(host: str | None) -> str | None:
+    """Chuẩn hóa tên miền Server; trả None nếu rỗng hoặc là địa chỉ IP (không cần DNS)."""
+    cleaned = (host or "").strip().lower().rstrip(".")
+    if not cleaned:
+        return None
+    try:
+        ipaddress.ip_address(cleaned)
+        return None
+    except ValueError:
+        return cleaned
+
+
 class DNSProxyServer:
     """Máy chủ UDP DNS Proxy đa luồng (ThreadPool) lắng nghe trên loopback (127.0.0.1:53)."""
 
@@ -68,6 +81,7 @@ class DNSProxyServer:
         policy_bridge: Any = None,
         category_map: dict[str, str] | None = None,
         block_doh: bool = True,
+        server_domain: str | None = None,
     ) -> None:
         """Khởi tạo máy chủ DNS Proxy với cấu hình cổng, resolver, sinkhole và policy bridge.
 
@@ -80,6 +94,7 @@ class DNSProxyServer:
         self.sinkhole = sinkhole or DomainSinkhole()
         self.policy_bridge = policy_bridge
         self.block_doh = block_doh
+        self.server_domain = _normalize_server_domain(server_domain)
         self._category_map = (
             category_map if category_map is not None else load_category_map(include_doh=True)
         )
@@ -95,6 +110,13 @@ class DNSProxyServer:
 
     # Các bước thực hiện:
     # 1. Gọi policy_bridge.is_locked() nếu có policy_bridge, ngược lại trả về False.
+    def _is_server_domain(self, qname: str) -> bool:
+        """True nếu ``qname`` là tên miền Server (hoặc tên miền con của nó)."""
+        if not self.server_domain:
+            return False
+        cleaned = (qname or "").strip().lower().rstrip(".")
+        return cleaned == self.server_domain or cleaned.endswith(f".{self.server_domain}")
+
     def _is_locked(self) -> bool:
         """Kiểm tra trạng thái khóa thiết bị thông qua ``policy_bridge``.
 
@@ -239,6 +261,12 @@ class DNSProxyServer:
         #    đang khóa máy hay Fail-Closed (tổng đài 111, trường học, cứu hộ khẩn cấp).
         if is_always_allowed_domain(query.qname) or is_emergency_domain(query.qname):
             self._record_allow(query.qname)
+            return self._forward_and_cache(raw_query, query)
+
+        # 1a. Tên miền Server của chính Agent (vd *.onrender.com) không bao giờ bị chặn,
+        #     nếu không Agent sẽ mất kết nối khi máy bị khóa hoặc tên miền rơi vào danh mục chặn.
+        #     Không ghi vào báo cáo của trẻ vì đây là lưu lượng của Agent.
+        if self._is_server_domain(query.qname):
             return self._forward_and_cache(raw_query, query)
 
         # 1b. Chặn các tên miền khởi tạo DoH công cộng ngay ở tầng DNS (OGK-104)
